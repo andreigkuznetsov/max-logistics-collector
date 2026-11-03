@@ -1,8 +1,9 @@
 # Контракты модулей
 
 Модели и методы — технический проект. Правила конфликтов имени и объединения
-времени **согласованы пользователем 2026-11-03**. Реализованы только open_store,
-Store.close и context manager; будущие методы ниже не существуют даже как заглушки.
+времени **согласованы пользователем 2026-11-03**. Реализованы open_store, Store.close,
+context manager и start_run/get_run/finish_run/mark_interrupted с моделями запусков.
+Методы сообщений ниже остаются проектом и не существуют даже как заглушки.
 Схема и ограничения проверены отдельно от ещё не реализованных алгоритмов.
 Базовые утверждённые требования перечислены в [решении 001](decisions/001-storage-scope.md).
 
@@ -14,6 +15,12 @@ Store.close и context manager; будущие методы ниже не сущ
 `RunScope(source_system, identity_namespace, chat_id)` и
 `RequestedPeriod(requested_from, requested_to)` — один чат, один период [from,to).
 Период целиком отсутствует либо обе границы aware и from < to.
+RunScope и RequestedPeriod реализованы как frozen dataclass. Границы RequestedPeriod
+принимают aware datetime либо корректную ISO 8601 строку с поясом; проверяются
+календарь/время и сравнение моментов после нормализации в UTC. Регистр/строки chat_id
+не нормализуются; пустой ID и нулевой байт запрещены. Вход adapter — browser/bot,
+как строка или Adapter. RunStatus/CoverageStatus — StrEnum, API также принимает их строки.
+Модели чтения сообщений ниже пока не реализованы.
 
 `TextReading(state, value)`:
 - `absent`: value отсутствует;
@@ -100,7 +107,7 @@ payload с тем же ключом — IdempotencyConflictError. Новый б�
 
 | Метод | Результат и обязательства |
 | --- | --- |
-| `open_store(path, create=False)` | Store; без create отсутствие файла — ошибка, родительский каталог должен существовать |
+| `open_store(path, create=False, *, clock=None)` | Store; без create отсутствие файла — ошибка, родительский каталог должен существовать; clock управляет только служебным временем запусков |
 | `start_run(scope, adapter, requested_period=None)` | run_id; отдельная транзакция, running/unknown |
 | `observe(run_id, observation_key, observation)` | ObservationResult; одна атомарная транзакция, повтор проверяется прежде running/давности |
 | `finish_run(run_id, status, coverage_status='unknown', coverage_reason=None, error_code=None)` | RunRecord; только succeeded/failed, один переход из running |
@@ -111,8 +118,9 @@ payload с тем же ключом — IdempotencyConflictError. Новый б�
 | `get_run(run_id)` | RunRecord либо RunNotFoundError |
 | `close()` | Закрыть соединение; не завершает запуск успешно и не фиксирует незавершённую операцию |
 
-Статус методов: open_store/close и context manager реализованы; остальные строки
-таблицы — проект следующих этапов. Ошибки текущего API: ValidationError,
+Статус методов: open_store/close, context manager, start_run/get_run/finish_run/
+mark_interrupted реализованы. Остальные строки — проект следующих этапов.
+Ошибки текущего API: ValidationError, RunNotFoundError, RunStateError,
 DatabaseNotFoundError, UnsupportedSchemaError, StorageBusyError, StorageError.
 Подробности безопасного открытия и фактические проверки: [этап v1](storage-schema-v1.md).
 
@@ -120,6 +128,40 @@ DatabaseNotFoundError, UnsupportedSchemaError, StorageBusyError, StorageError.
 откатывает текущую транзакцию. Автоматического finish_run на выходе нет.
 Вызов finish_run/mark_interrupted на терминальном запуске — RunStateError;
 исключение для идемпотентного повтора предусмотрено только у observe.
+
+### Точный контракт реализованных запусков
+
+- start_run возвращает int run_id; область RunScope, adapter и период после создания
+  не изменяются ни одной публичной операцией. Начало running/unknown, finished_at=NULL.
+- get_run возвращает frozen RunRecord со всеми 13 полями runs; даты возвращаются
+  как aware datetime UTC, status/coverage/adapter — enum. Неизвестный положительный
+  run_id → RunNotFoundError; неверный тип/диапазон (включая bool) → ValidationError.
+- finish_run допускает только succeeded/failed. running/interrupted как цель
+  finish_run → RunStateError; interrupted достигается только mark_interrupted.
+- Любой терминальный запуск при новом завершении → RunStateError, даже с теми же
+  аргументами. При потере ответа результат проверяется get_run, не повтором finish.
+- Без периода допустим только coverage=unknown, даже partial запрещён. Это правило
+  API строже CHECK v1, который запрещает без периода только complete; DDL не менялся.
+- partial/complete требуют непустого, не состоящего только из пробелов основания;
+  complete разрешён только succeeded с периодом. Unknown может иметь необязательное
+  осмысленное основание. Строка основания сохраняется без изменения. SQL-успех не доказательство полноты.
+- failed требует непустой error_code, для других статусов error_code запрещён.
+  За отсутствие секретов в основании/коде отвечает вызывающий модуль; ошибки API
+  не включают входные значения в собственную диагностику.
+- Служебное время берётся из datetime.now(UTC), не из периода и не из публикаций.
+  Для тестов clock — функция без аргументов, возвращающая aware datetime; open/get
+  её не вызывают. На запись время приводится к UTC и формату с шестью знаками микросекунд.
+  Если часы завершения раньше started_at — ValidationError без изменений, без
+  подстановки выдуманного времени; равное время допустимо.
+- Каждая запись — отдельные BEGIN IMMEDIATE/COMMIT/ROLLBACK. Ошибка валидации,
+  перехода или SQL не оставляет частичных строк/изменений. Timeout/LOCKED/BUSY →
+  StorageBusyError, другие SQL-ошибки → StorageError. Истёкшее ожидание не делает
+  запуск failed автоматически. Прямые SQL-изменения таблиц вне API не поддерживаются.
+- mark_interrupted меняет только выбранный running и только по явному вызову после
+  подтверждения отсутствия активного исполнителя. Возраст запуска не доказывает сбой;
+  open_store не восстанавливает статусы. Это не recovery журнала SQLite.
+
+[Выполненный этап и команды проверок](run-lifecycle.md).
 
 `ObservationResult(message_id, observation_id, result, effective_revision, conflicts)`.
 result: inserted/updated/no_change; conflicts: пустой список либо коды
