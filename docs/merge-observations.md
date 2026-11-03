@@ -74,7 +74,7 @@ deleted_confirmed. Только явный вход deleted_confirmed со св�
 
 Ошибки формы, области, статуса, ключа, давности и SQL не считаются успешной записью.
 StorageBusyError/StorageError и timeout сохраняют контракт предыдущего этапа.
-Методы get_message/list_versions/list_run_observations пока не добавлены.
+Последующим этапом добавлены [get_message/list_versions/list_run_observations](read-api.md).
 
 ## Последовательность updated, no_change, retry и отката
 

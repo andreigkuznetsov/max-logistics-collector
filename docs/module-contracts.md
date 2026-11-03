@@ -5,7 +5,8 @@
 context manager и start_run/get_run/finish_run/mark_interrupted с моделями запусков.
 Также реализованы модели наблюдения и observe: первое наблюдение, объединение
 существующего сообщения и точный retry. [Точный объём и последовательность](merge-observations.md).
-Остальные методы сообщений остаются проектом и не существуют даже как заглушки.
+Также реализованы get_message/list_versions/list_run_observations и
+[модели чтения](read-api.md); все методы таблицы ниже реализованы.
 SQL-ограничения и алгоритмы объединения проверяются отдельно на синтетических данных.
 Базовые утверждённые требования перечислены в [решении 001](decisions/001-storage-scope.md).
 
@@ -22,7 +23,7 @@ RunScope и RequestedPeriod реализованы как frozen dataclass. Гр
 календарь/время и сравнение моментов после нормализации в UTC. Регистр/строки chat_id
 не нормализуются; пустой ID и нулевой байт запрещены. Вход adapter — browser/bot,
 как строка или Adapter. RunStatus/CoverageStatus — StrEnum, API также принимает их строки.
-Входные модели наблюдений ниже реализованы; модели чтения снимков пока отсутствуют.
+Входные модели наблюдений и модели чтения снимков реализованы.
 
 `TextReading(state, value)`:
 - `absent`: value отсутствует;
@@ -117,14 +118,15 @@ payload с тем же ключом — IdempotencyConflictError. Новый б�
 | `observe(run_id, observation_key, observation)` | inserted/updated/no_change; одна атомарная транзакция, retry прежде running/области/давности; существующее сообщение объединяется по согласованным правилам |
 | `finish_run(run_id, status, coverage_status='unknown', coverage_reason=None, error_code=None)` | RunRecord; только succeeded/failed, один переход из running |
 | `mark_interrupted(run_id, coverage_status='unknown', coverage_reason=None)` | RunRecord; явное восстановление running после подтверждения отсутствия активного писателя |
-| `get_message(key)` | MessageRecord с текущей версией или None |
-| `list_versions(key)` | Снимки по revision, без изменения БД |
-| `list_run_observations(run_id)` | Наблюдения по id, включая no_change и конфликты |
+| `get_message(key)` | MessageRecord с вложенной current_version или None; один снимок чтения |
+| `list_versions(key)` | Полный list[MessageVersionRecord] по revision ASC, неизвестный ключ → [] |
+| `list_run_observations(run_id)` | Полный list[ObservationRecord] по id ASC; историческая effective_revision, новый payload, диагностика; неизвестный run → RunNotFoundError, пустой → [] |
 | `get_run(run_id)` | RunRecord либо RunNotFoundError |
 | `close()` | Закрыть соединение; не завершает запуск успешно и не фиксирует незавершённую операцию |
 
 Статус методов: open_store/close, context manager, start_run/get_run/finish_run/
-mark_interrupted и observe реализованы. Остальные строки — проект следующих этапов.
+mark_interrupted, observe и три метода чтения реализованы. Порядок, объём и
+границы согласованности чтения определены в [контракте чтения](read-api.md).
 Ошибки текущего API: ValidationError, RunNotFoundError, RunStateError,
 DatabaseNotFoundError, UnsupportedSchemaError, StorageBusyError, StorageError,
 ScopeMismatchError, IdempotencyConflictError, StaleObservationError.

@@ -18,7 +18,8 @@
 | --- | --- | --- |
 | `storage/models.py` | Реализованы RunScope, RequestedPeriod, RunRecord и enum запусков | dataclasses, datetime, enum |
 | `storage/observations.py` | Входные модели первого наблюдения, календарная валидация, канонический payload, ObservationResult | dataclasses, datetime, json, re, models |
-| `storage/sqlite.py` | Открытие, схема, закрытие, запуски, наблюдения и версии; атомарная запись и retry | sqlite3, pathlib, schema, errors, models, observations, merge |
+| `storage/records.py` | Frozen-модели чтения MessageRecord/MessageVersionRecord/ObservationRecord, независимый payload | dataclasses, datetime, typing |
+| `storage/sqlite.py` | Открытие, схема, запуски, наблюдения и версии; атомарная запись, retry и согласованное публичное чтение | sqlite3, pathlib, schema, errors, models, observations, merge, records |
 | `storage/merge.py` | Чистые правила объединения текста/автора/времени/свидетельств и доступности | dataclasses, models |
 | `storage/schema.py` | Реализован DDL четырёх STRICT-таблиц и индексов v1 | Стандартная библиотека |
 | `storage/errors.py` | Реализованы ошибки текущего API открытия | Стандартная библиотека |
@@ -35,13 +36,14 @@ flowchart LR
     STORE --> MERGE[storage/merge.py: объединение реализовано]
     STORE --> OBS
     STORE --> MODEL[storage/models.py: модели запусков реализованы]
+    STORE --> READ[storage/records.py: модели чтения реализованы]
     STORE --> DDL[storage/schema.py: реализован]
     STORE --> SQL[sqlite3]
     SQL --> DB[(Локальная SQLite)]
 ```
 
 Импорт пакета, моделей или модуля хранения не создаёт соединение и каталоги.
-Модели чтения снимков и вызывающий модуль сбора остаются проектом; входные модели наблюдений уже существуют.
+Модели чтения снимков реализованы; вызывающий модуль сбора остаётся проектом.
 CLI не вызывает хранилище, в том числе при запуске без аргументов. Сохраняются
 stdout/код 0 для справки и версии, stderr/код 2 для неизвестных аргументов,
 UTF-8 и запрет сокращений параметров.
