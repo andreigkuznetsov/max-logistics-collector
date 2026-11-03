@@ -30,7 +30,7 @@ def _expected_schema() -> list[tuple]:
         connection.close()
 
 
-def _check_schema(connection: sqlite3.Connection) -> bool:
+def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = True) -> bool:
     """True для пустой БД; чужую/более новую/изменённую схему не исправляем."""
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     actual = _schema(connection)
@@ -38,7 +38,7 @@ def _check_schema(connection: sqlite3.Connection) -> bool:
         return True
     if version != SCHEMA_VERSION or actual != _expected_schema():
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
-    if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+    if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
     if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
         raise UnsupportedSchemaError("Нарушена целостность SQLite-БД.")
@@ -50,6 +50,30 @@ def _check_schema(connection: sqlite3.Connection) -> bool:
 def _check_sidecars(path: Path) -> None:
     if any(Path(str(path) + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
         raise StorageBusyError("Рядом с БД есть журнал/WAL; автоматическое восстановление запрещено.")
+
+
+def _preflight(path: Path) -> bool:
+    """Проверить приватный снимок без открытия исходного файла через SQLite.
+
+    Требуется неподвижный исходный файл без журналов и активного писателя.
+    Файловое чтение само по себе не даёт согласованный снимок изменяемой БД.
+    """
+    image = path.read_bytes()
+    if image.startswith(b"SQLite format 3\x00") and image[18:20] != b"\x01\x01":
+        # Read/write format versions: 1 — rollback journal, 2 — WAL.
+        raise UnsupportedSchemaError("Поддерживается только rollback-формат SQLite, не WAL.")
+    snapshot = sqlite3.connect(":memory:", autocommit=True)
+    try:
+        if image:
+            if not hasattr(snapshot, "deserialize"):
+                raise StorageError("Сборка sqlite3 не поддерживает проверку снимка в памяти.")
+            snapshot.deserialize(image)
+        # Память имеет journal_mode=memory; формат исходника проверен по заголовку.
+        return _check_schema(snapshot, check_journal_mode=False)
+    except sqlite3.DatabaseError as exc:
+        raise UnsupportedSchemaError("Повреждённый или неподдерживаемый снимок SQLite-БД.") from exc
+    finally:
+        snapshot.close()
 
 
 def _initialize(connection: sqlite3.Connection) -> None:
@@ -89,14 +113,9 @@ def open_store(path: str | Path, create: bool = False) -> Store:
         _check_sidecars(target)
         existed = target.exists()
         if existed:
-            # mode=ro не создаёт файл и не выполняет writable journal recovery.
-            probe = sqlite3.connect(target.as_uri() + "?mode=ro", uri=True, autocommit=True)
-            try:
-                empty = _check_schema(probe)
-                if empty and not create:
-                    raise UnsupportedSchemaError("Пустой файл не содержит схему хранилища.")
-            finally:
-                probe.close()
+            empty = _preflight(target)
+            if empty and not create:
+                raise UnsupportedSchemaError("Пустой файл не содержит схему хранилища.")
         elif not create:
             raise DatabaseNotFoundError("SQLite-БД отсутствует; создание не разрешено.")
 

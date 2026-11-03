@@ -12,6 +12,14 @@ from max_logistics_collector.storage import (
 import max_logistics_collector.storage.sqlite as storage_module
 
 T = "2030-01-02T12:34:00.000000Z"
+# SQLite extended result code; некоторые сборки Python называют его 'unknown'.
+STRICT_DATATYPE = 3091  # https://www.sqlite.org/rescode.html#constraint_datatype
+
+
+def directory_image(directory):
+    """Имена и байты всех файлов, включая уже существующие журналы."""
+    return {p.name: ("file", p.read_bytes()) if p.is_file() else ("directory", None)
+            for p in directory.iterdir()}
 
 
 @pytest.fixture
@@ -120,12 +128,10 @@ def test_reject_without_modification(tmp_path, kind, create):
             con.execute("INSERT INTO unrelated VALUES ('synthetic')")
         con.commit()
         con.close()
-    before = path.read_bytes()
-    names = set(tmp_path.iterdir())
+    before = directory_image(tmp_path)
     with pytest.raises(UnsupportedSchemaError):
         open_store(path, create=create)
-    assert path.read_bytes() == before
-    assert set(tmp_path.iterdir()) == names
+    assert directory_image(tmp_path) == before
     # Windows не позволит заменить файл с оставшимся открытым дескриптором.
     path.rename(tmp_path / "released.sqlite3")
 
@@ -167,23 +173,33 @@ def test_identifiers_unique_case_sensitive_and_chat_scoped(db):
     message(con, key="AbC")
     message(con, id=2, key="abc")
     message(con, id=3, chat="other", key="AbC")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         message(con, id=4, key="AbC")
-    with pytest.raises(sqlite3.IntegrityError):
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+    with pytest.raises(sqlite3.IntegrityError) as error:
         message(con, id=5, key="AbC", identity_namespace="unverified_bot")
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_CHECK
 
 
 @pytest.mark.parametrize("fields", [
     {"chat_id": ""}, {"source_system": "other"}, {"adapter": "unknown"},
-    {"started_at": None}, {"status": "invalid"}, {"coverage_status": "invalid"},
+    {"started_at": None}, {"status": "invalid", "finished_at": T},
+    {"coverage_status": "invalid", "status": "succeeded", "finished_at": T,
+     "coverage_reason": "synthetic"},
     {"status": "running", "finished_at": T}, {"status": "succeeded"},
     {"requested_from": T}, {"requested_from": T, "requested_to": T},
-    {"coverage_status": "partial"}, {"status": "failed", "finished_at": T},
+    {"coverage_status": "partial", "status": "succeeded", "finished_at": T},
+    {"status": "failed", "finished_at": T},
     {"error_code": "unexpected"}, {"id": "not-an-integer"}, {"chat_id": b"blob"},
 ])
 def test_run_constraints(db, fields):
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         run(db[1], **fields)
+    expected = (sqlite3.SQLITE_MISMATCH if "id" in fields
+                else STRICT_DATATYPE if isinstance(fields.get("chat_id"), bytes)
+                else sqlite3.SQLITE_CONSTRAINT_NOTNULL if fields.get("started_at", T) is None
+                else sqlite3.SQLITE_CONSTRAINT_CHECK)
+    assert error.value.sqlite_errorcode == expected
 
 
 @pytest.mark.parametrize("status", ["running", "succeeded", "failed", "interrupted"])
@@ -203,8 +219,9 @@ def test_status_coverage_matrix(db, status, coverage):
     if allowed:
         run(db[1], **fields)
     else:
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError) as error:
             run(db[1], **fields)
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_CHECK
 
 
 def test_deferred_sequence_and_unresolved_commit(db):
@@ -213,8 +230,9 @@ def test_deferred_sequence_and_unresolved_commit(db):
     message(con)
     con.execute("BEGIN")
     observation(con)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         con.execute("COMMIT")
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
     assert con.in_transaction
     con.execute("ROLLBACK")
     assert con.execute("SELECT count(*) FROM observations").fetchone() == (0,)
@@ -233,17 +251,20 @@ def test_composite_foreign_keys(db, mismatch):
     message(con, id=2, chat="other")
     con.execute("BEGIN")
     try:
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError) as error:
             if mismatch == "run_chat":
                 observation(con, id=2, run_id=2)
             elif mismatch == "message_chat":
                 observation(con, id=2, message_id=2)
             elif mismatch == "creator_message":
-                version(con, message_id=2, creator=1)
+                # Наблюдение 2 принадлежит сообщению 1 и ещё не создавало версию.
+                observation(con, id=2, result="no_change")
+                version(con, message_id=2, creator=2)
             else:
                 # Область верна, но у сообщения 2 нет своей revision 1.
                 observation(con, id=2, run_id=2, message_id=2, chat="other")
                 con.execute("COMMIT")
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
     finally:
         if con.in_transaction:
             con.execute("ROLLBACK")
@@ -254,7 +275,8 @@ def test_composite_foreign_keys(db, mismatch):
     {"availability": "missing"}, {"author_name": "synthetic"},
     {"author_name_origin": "profile"},
     {"author_name": "synthetic", "author_name_origin": "guessed"},
-    {"message_time_precision": "millisecond"},
+    {"message_time_precision": "millisecond", "message_time_value": "2030-01-02",
+     "message_time_raw": "synthetic"},
     {"message_time_value": "2030-01-02"},
     {"message_time_precision": "minute", "message_time_value": "2030-01-02T12:34"},
     {"message_time_precision": "date", "message_time_value": "2030-01-02",
@@ -270,8 +292,12 @@ def test_version_constraints(db, fields):
     con.execute("BEGIN")
     observation(con)
     try:
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError) as error:
             version(con, **fields)
+        expected = (STRICT_DATATYPE if isinstance(fields.get("text"), bytes)
+                    else sqlite3.SQLITE_CONSTRAINT_NOTNULL if fields.get("recorded_at", T) is None
+                    else sqlite3.SQLITE_CONSTRAINT_CHECK)
+        assert error.value.sqlite_errorcode == expected
     finally:
         con.execute("ROLLBACK")
 
@@ -284,15 +310,20 @@ def test_version_constraints(db, fields):
 def test_observation_constraints(db, fields):
     _, con = db
     pair(con)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         observation(con, id=2, **fields)
+    assert error.value.sqlite_errorcode == (
+        sqlite3.SQLITE_CONSTRAINT_NOTNULL if fields.get("run_id", 1) is None
+        else sqlite3.SQLITE_CONSTRAINT_CHECK
+    )
 
 
 def test_observation_key_unique_but_not_global(db):
     _, con = db
     pair(con)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         observation(con, id=2, observation_key="op-1")
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
     run(con, id=2)
     observation(con, id=2, run_id=2, observation_key="op-1", result="no_change")
     observation(con, id=3, observation_key="OP-1", result="no_change")
@@ -311,15 +342,16 @@ def test_close_rolls_back_and_open_does_not_recover_runs(db):
     assert con.execute("SELECT status FROM runs").fetchone() == ("running",)
 
 
-def test_sidecar_rejection_is_read_only(db):
+@pytest.mark.parametrize("suffixes", [("-journal",), ("-wal",), ("-shm",), ("-wal", "-shm")])
+@pytest.mark.parametrize("create", [False, True])
+def test_sidecar_rejection_is_read_only(db, suffixes, create):
     path, _ = db
-    before = path.read_bytes()
-    journal = Path(str(path) + "-journal")
-    journal.write_bytes(b"synthetic unfinished journal")
+    for suffix in suffixes:
+        Path(str(path) + suffix).write_bytes(b"synthetic sidecar " + suffix.encode())
+    before = directory_image(path.parent)
     with pytest.raises(StorageBusyError):
-        open_store(path)
-    assert path.read_bytes() == before
-    assert journal.read_bytes() == b"synthetic unfinished journal"
+        open_store(path, create=create)
+    assert directory_image(path.parent) == before
 
 
 def test_invalid_parent_and_arguments(tmp_path):
@@ -341,8 +373,11 @@ def test_invalid_parent_and_arguments(tmp_path):
     {"first_seen_at": None},
 ])
 def test_message_constraints(db, fields):
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         message(db[1], **fields)
+    expected = (sqlite3.SQLITE_CONSTRAINT_NOTNULL if any(v is None for v in fields.values())
+                else sqlite3.SQLITE_CONSTRAINT_CHECK)
+    assert error.value.sqlite_errorcode == expected
 
 
 def test_unique_revision_creator_and_restrict_delete(db):
@@ -350,15 +385,19 @@ def test_unique_revision_creator_and_restrict_delete(db):
     pair(con)
     con.execute("BEGIN")
     observation(con, id=2, result="no_change")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         version(con, creator=2)  # Та же revision другого создающего наблюдения.
-    with pytest.raises(sqlite3.IntegrityError):
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
+    with pytest.raises(sqlite3.IntegrityError) as error:
         version(con, revision=2)  # Один creator не может создать две версии.
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
     con.execute("ROLLBACK")
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(sqlite3.IntegrityError) as error:
         con.execute("DELETE FROM messages WHERE id=1")
-    with pytest.raises(sqlite3.IntegrityError):
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+    with pytest.raises(sqlite3.IntegrityError) as error:
         con.execute("DELETE FROM runs WHERE id=1")
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
 
 
 def test_full_snapshot_fields_roundtrip(db):
@@ -409,22 +448,55 @@ def test_busy_releases_failed_open_connection(db):
 def test_no_missing_index_repair(db):
     path, con = db
     con.execute("DROP INDEX observations_message_order")
-    before = path.read_bytes()
+    before = directory_image(path.parent)
     with pytest.raises(UnsupportedSchemaError):
         open_store(path, create=True)
-    assert path.read_bytes() == before
+    assert directory_image(path.parent) == before
 
 
-def test_wal_file_not_converted(tmp_path):
+@pytest.mark.parametrize("kind", ["supported_schema", "foreign", "empty"])
+@pytest.mark.parametrize("create", [False, True])
+def test_wal_file_not_converted(tmp_path, kind, create):
     path = tmp_path / "wal.sqlite3"
-    open_store(path, create=True).close()
+    if kind == "supported_schema":
+        open_store(path, create=True).close()
     con = sqlite3.connect(path, autocommit=True)
+    if kind == "foreign":
+        con.execute("CREATE TABLE foreign_data(value TEXT)")
+        con.execute("INSERT INTO foreign_data VALUES ('synthetic')")
     con.execute("PRAGMA journal_mode=WAL")
     con.close()
-    before = path.read_bytes()
+    assert not Path(str(path) + "-wal").exists()
+    assert not Path(str(path) + "-shm").exists()
+    before = directory_image(tmp_path)
     with pytest.raises(UnsupportedSchemaError):
-        open_store(path)
-    assert path.read_bytes() == before
+        open_store(path, create=create)
+    assert directory_image(tmp_path) == before
+
+
+def test_active_wal_writer_rejected_without_touching_files(tmp_path, monkeypatch):
+    path = tmp_path / "live-wal.sqlite3"
+    con = sqlite3.connect(path, autocommit=True)
+    try:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE synthetic(value TEXT)")
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("INSERT INTO synthetic VALUES ('uncommitted')")
+        # Windows запрещает обычное чтение части залоченного -shm. Этот тест
+        # проверяет отказ ДО снимка; побайтовая инвариантность статичных sidecars
+        # проверяется test_sidecar_rejection_is_read_only.
+        before = {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
+        def forbidden_preflight(path):
+            raise AssertionError("Нельзя читать снимок при существующих WAL/SHM")
+        monkeypatch.setattr(storage_module, "_preflight", forbidden_preflight)
+        assert Path(str(path) + "-wal").exists()
+        assert Path(str(path) + "-shm").exists()
+        with pytest.raises(StorageBusyError):
+            open_store(path, create=True)
+        assert {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in tmp_path.iterdir()} == before
+    finally:
+        con.execute("ROLLBACK")
+        con.close()
 
 
 def test_cli_cannot_open_sqlite(tmp_path):
