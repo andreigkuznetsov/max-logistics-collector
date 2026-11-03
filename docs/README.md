@@ -35,6 +35,8 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 - [Объединение наблюдений и последующие версии](merge-observations.md)
 - [Публичное чтение и модели результатов](read-api.md)
 - [Проект безопасного открытия после аварии — предложение](recovery-design.md)
+- [Регистрация, maintenance, evidence и активация — предложение](recovery-control.md)
+- [Прикладная целостность истории recovery-кандидата — проект](recovery-history-checks.md)
 - [Контракты модулей и API](module-contracts.md)
 - [Сбор и границы известных фактов](collection.md)
 - [Эксплуатация и восстановление](operations.md)

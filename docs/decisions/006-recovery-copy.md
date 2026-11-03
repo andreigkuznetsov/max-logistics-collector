@@ -16,6 +16,11 @@ single-file происхождение, gate, Windows freeze handles, immutable 
 изолированный work, штатное recovery SQLite, проверка v1/integrity/FK, backup в
 новый standalone candidate. Оригинал не заменяется, новый путь активируется отдельно
 под вновь полученной защитой и проверкой неизменности source относительно manifest.
+После review четырёх P2 предложен минимум: один локальный store.json вместо общего
+реестра, один управляемый профиль и одна активная сессия на Windows SID. Дескриптор
+разделяет storage_id, path и Windows file identity, задаёт единственный active-путь;
+при активации используется pending/active и возрастающее поколение. Это новые
+**продуктовые предложения для согласования**, не принятые решения.
 Сигнатура open_store не получает автоматического recovery; координация gate до
 проверок — отдельное будущее изменение реализации с тестами совместимости.
 
@@ -29,6 +34,12 @@ single-file происхождение, gate, Windows freeze handles, immutable 
 - Гарантия относится к исходному файлу и его sidecars при соблюдении предпосылок,
   не к абсолютной защите от администратора/raw-disk вмешательства и порчи железа.
 - При ошибке нет READY, пустого fallback, удаления журналов или изменения runs.
+- Проверки SQLite дополняются [инвариантами истории](../recovery-history-checks.md):
+  схема/integrity/FK не обнаруживают все пропуски revision и неверные no_change-ссылки.
+- Evidence сохраняется постоянно вне Git/temp в LocalAppData, отдельно от work и
+  candidate, без автоочистки. Активные/pending/единственные пригодные копии не удаляются.
+- Первый PR реализации — общий gate/freeze и процессные тесты, не готовый recovery.
+  Descriptor, capture, worker/recovery, активация и возобновление — следующие этапы.
 - Issue #7 — отдельная задача обнаружения запуска и защиты активного исполнителя;
   gate/SQLite-lock/recovery не закрывают её и не переводят running в interrupted.
 
@@ -43,6 +54,10 @@ COMMIT и recovery копии; COMMIT с потерянным ответом и 
 зарегистрированных single-file наборов, обязательный offline-режим и хранение
 evidence. Выбор примитива gate/изоляции — технический POC. Полная матрица,
 план этапов и неподтверждённые сценарии — в проекте; код этим ADR не добавляется.
+Уточнённые форматы регистрации, атомарность, bootstrap существующей БД, перенос/
+потеря регистрации, A0–A6 активации и политика evidence — в
+[recovery-control.md](../recovery-control.md). Полный порядок до возобновления и
+ацикличные зависимости относительно Issue #7 — в [плане](../recovery-design.md#8-атомарные-pr-и-отсутствие-циклических-зависимостей).
 
 Основания: [SQLite locking](https://www.sqlite.org/lockingv3.html),
 [SQLite backups](https://www.sqlite.org/howtocorrupt.html#backup_or_restore_while_a_transaction_is_active),
