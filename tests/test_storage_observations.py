@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
+import sqlite3
 
 import pytest
 
@@ -148,6 +149,79 @@ def test_deferred_commit_failure_rolls_back(store):
     assert caught.value.__cause__.sqlite_errorname == 'SQLITE_CONSTRAINT_FOREIGNKEY'
     assert snapshot(opened) == before
     assert not opened._connection.in_transaction
+    opened._connection.execute('DROP TRIGGER synthetic_commit_failure')
+    result = opened.observe(run_id, 'key', reading())
+    assert (result.result, result.effective_revision) == ('inserted', 1)
+    for table in ('messages', 'observations', 'message_versions'):
+        assert opened._connection.execute(f'SELECT count(*) FROM {table}').fetchone() == (1,)
+    assert opened._connection.execute('PRAGMA foreign_key_check').fetchall() == []
+    committed = snapshot(opened)
+    assert opened.observe(run_id, 'key', reading()) == result
+    assert snapshot(opened) == committed
+
+
+def test_retry_commit_failure_cannot_return_success(store):
+    opened, run_id = store
+    original = opened.observe(run_id, 'key', reading())
+    opened.finish_run(run_id, 'succeeded')
+    before = snapshot(opened)
+    denied = []
+
+    def deny_commit(action, arg1, arg2, database, trigger):
+        if action == sqlite3.SQLITE_TRANSACTION and arg1 == 'COMMIT':
+            denied.append(arg1)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    opened._connection.set_authorizer(deny_commit)
+    try:
+        with pytest.raises(StorageError) as caught:
+            opened.observe(run_id, 'key', reading())
+        assert caught.value.__cause__.sqlite_errorcode == sqlite3.SQLITE_AUTH
+    finally:
+        opened._connection.set_authorizer(None)
+    assert denied == ['COMMIT']
+    assert not opened._connection.in_transaction
+    assert snapshot(opened) == before
+    assert opened.observe(run_id, 'key', reading()) == original
+    assert snapshot(opened) == before
+
+
+@pytest.mark.parametrize('change', [
+    {'author': AuthorReading('Автор', 'profile')},
+    {'message_time': MessageTimeReading('12:34', '2030-01-01T12:34', 'minute', '+03:00', True)},
+    {'message_time': MessageTimeReading('другое оформление', '2030-01-01T12:34', 'minute', '+03:00')},
+    {'message_time': MessageTimeReading('12:34', '2030-01-01T12:35', 'minute', '+03:00')},
+    {'message_time': MessageTimeReading('12:34', '2030-01-01T12:34:00', 'second', '+03:00')},
+    {'message_time': MessageTimeReading('12:34', '2030-01-01T12:34', 'minute', '+04:00')},
+    {'availability': AvailabilityReading('present', 'extraction_error', 'changed evidence')},
+    {'source_edit': SourceEditEvidence('other-event', 'synthetic signal',
+                                      MessageTimeReading('edit time', '2030-01-01T12:30', 'minute'))},
+    {'source_edit': SourceEditEvidence('event', 'changed signal',
+                                      MessageTimeReading('edit time', '2030-01-01T12:30', 'minute'))},
+    {'source_edit': SourceEditEvidence('event', 'synthetic signal',
+                                      MessageTimeReading('edit time', '2030-01-01T12:31', 'minute'))},
+], ids=['author-origin', 'same-context', 'time-raw', 'time-value', 'time-precision',
+        'time-zone', 'availability-evidence', 'edit-event-key', 'edit-raw', 'edit-time'])
+def test_nested_payload_changes_conflict_on_retry(store, change):
+    opened, run_id = store
+    observation = reading(
+        author=AuthorReading('Автор', 'message_header'),
+        message_time=MessageTimeReading('12:34', '2030-01-01T12:34', 'minute', '+03:00'),
+        availability=AvailabilityReading('present', 'extraction_error', 'original evidence'),
+        source_edit=SourceEditEvidence('event', 'synthetic signal',
+                                       MessageTimeReading('edit time', '2030-01-01T12:30', 'minute')),
+    )
+    original = opened.observe(run_id, 'key', observation)
+    opened.finish_run(run_id, 'succeeded')
+    changed = replace(observation, **change)  # Валидная модель, а не ошибка валидации.
+    before = snapshot(opened)
+    with pytest.raises(IdempotencyConflictError):
+        opened.observe(run_id, 'key', changed)
+    assert snapshot(opened) == before
+    assert not opened._connection.in_transaction
+    assert opened.observe(run_id, 'key', observation) == original
+    assert snapshot(opened) == before
 
 
 def test_case_sensitive_ids_and_keys(store):

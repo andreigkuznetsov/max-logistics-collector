@@ -28,16 +28,23 @@ test_storage_observations.py. Прочие сценарии observe ниже о�
 | Полный сравнимый вход | Отдельно меняются ключ, observed_at, text/state, author, message_time, availability, source_edit |
 | Нет чужих/недопустимых записей | Неизвестный run, чужой чат, завершённый run; снимок БД без изменений |
 | Транзакция целиком | AFTER INSERT сбой каждой таблицы; отдельный deferred FK вызывает реальный отказ COMMIT, вся запись откатывается |
+| Пригодность соединения после отказа COMMIT | Удаление синтетического триггера, успешная запись и retry на том же соединении, целостность FK |
+| Отказ COMMIT точного retry | SQLite authorizer запрещает COMMIT, возвращается StorageError с причиной SQLITE_AUTH; запрет снят, исходный результат возвращается, все записи неизменны |
+| Значимые вложенные поля retry | Валидные изменения author.origin, same_context_confirmed, полей времени, availability.evidence и source_edit, включая edited_time, дают IdempotencyConflictError; снимок таблиц неизменен |
 | Символы и неизвестные поля | Различие регистра ID/ключей, Unicode/NUL/пробелы текста; absent/partial/complete-empty, неизвестные имя/время, календарная валидация |
 | Не реализованный update не выдаётся за успех | Новое наблюдение прежнего сообщения в том же и другом run вызывает UnsupportedObservationError без изменений |
 | Служебное время и точность сообщения | UTC observed_at, эквивалентные offset при retry, исходные date/minute/second/unknown и zone без достраивания |
 
 Фактически: обычная установка wheel в локальную .venv успешна, установленный код
 сверен с исходниками. CPython **3.14.10 AMD64**, SQLite **3.50.4**,
-Windows 10 x64 **10.0.19045**. Финальные целевые тесты: **50 passed за 15.88 s**;
-полный набор: **242 passed за 88.48 s**; pip check: **No broken requirements found**.
+Windows 10 x64 **10.0.19045**. После добавления регрессий review:
+целевые тесты — **61 passed за 22.19 s**; полный набор — **253 passed за 86.88 s**;
+pip check: **No broken requirements found**. Ранее, до этих регрессий:
+50 целевых и 242 полных теста прошли; это результаты предыдущего запуска.
 Существующие 192 теста (включая CLI) вошли в полный набор. Только искусственные
 данные; Windows Server 2019/2022, MAX и браузер не проверялись.
+Аварийное завершение процесса и физические ошибки диска не проверялись;
+синтетические SQL-триггеры и authorizer не заменяют эти проверки.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install ".[test]"
@@ -47,6 +54,10 @@ $fullTemp = Join-Path (Get-Location) ('.venv\observe-full-' + [guid]::NewGuid())
 .\.venv\Scripts\python.exe -m pytest -q --tb=short --basetemp $fullTemp
 .\.venv\Scripts\python.exe -m pip check
 ```
+
+Выполненные при добавлении регрессий команды использовали временные каталоги
+`.venv/observe-review-target-1` и `.venv/observe-review-full-1` соответственно;
+установка пакета не повторялась, поскольку код и конфигурация не менялись.
 
 ### Выполненный этап схемы
 
