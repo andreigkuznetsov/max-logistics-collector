@@ -3,10 +3,10 @@
 Модели и методы — технический проект. Правила конфликтов имени и объединения
 времени **согласованы пользователем 2026-11-03**. Реализованы open_store, Store.close,
 context manager и start_run/get_run/finish_run/mark_interrupted с моделями запусков.
-Также реализованы модели наблюдения и ограниченный observe: первое наблюдение
-нового сообщения либо точный retry. [Точный объём и последовательность](first-observation.md).
+Также реализованы модели наблюдения и observe: первое наблюдение, объединение
+существующего сообщения и точный retry. [Точный объём и последовательность](merge-observations.md).
 Остальные методы сообщений остаются проектом и не существуют даже как заглушки.
-Схема и ограничения проверены отдельно от ещё не реализованных алгоритмов.
+SQL-ограничения и алгоритмы объединения проверяются отдельно на синтетических данных.
 Базовые утверждённые требования перечислены в [решении 001](decisions/001-storage-scope.md).
 
 ## Входные модели
@@ -111,7 +111,7 @@ payload с тем же ключом — IdempotencyConflictError. Новый б�
 | --- | --- |
 | `open_store(path, create=False, *, clock=None)` | Store; без create отсутствие файла — ошибка, родительский каталог должен существовать; clock управляет только служебным временем запусков |
 | `start_run(scope, adapter, requested_period=None)` | run_id; отдельная транзакция, running/unknown |
-| `observe(run_id, observation_key, observation)` | Реализовано первое наблюдение нового сообщения и retry; одна атомарная транзакция, повтор прежде running/области; новое наблюдение существующего сообщения пока отклоняется |
+| `observe(run_id, observation_key, observation)` | inserted/updated/no_change; одна атомарная транзакция, retry прежде running/области/давности; существующее сообщение объединяется по согласованным правилам |
 | `finish_run(run_id, status, coverage_status='unknown', coverage_reason=None, error_code=None)` | RunRecord; только succeeded/failed, один переход из running |
 | `mark_interrupted(run_id, coverage_status='unknown', coverage_reason=None)` | RunRecord; явное восстановление running после подтверждения отсутствия активного писателя |
 | `get_message(key)` | MessageRecord с текущей версией или None |
@@ -121,10 +121,10 @@ payload с тем же ключом — IdempotencyConflictError. Новый б�
 | `close()` | Закрыть соединение; не завершает запуск успешно и не фиксирует незавершённую операцию |
 
 Статус методов: open_store/close, context manager, start_run/get_run/finish_run/
-mark_interrupted и ограниченный observe реализованы. Остальные строки — проект следующих этапов.
+mark_interrupted и observe реализованы. Остальные строки — проект следующих этапов.
 Ошибки текущего API: ValidationError, RunNotFoundError, RunStateError,
 DatabaseNotFoundError, UnsupportedSchemaError, StorageBusyError, StorageError,
-ScopeMismatchError, IdempotencyConflictError, UnsupportedObservationError.
+ScopeMismatchError, IdempotencyConflictError, StaleObservationError.
 Подробности безопасного открытия и фактические проверки: [этап v1](storage-schema-v1.md).
 
 Предлагается context manager Store: выход закрывает соединение, исключение
@@ -167,7 +167,7 @@ ScopeMismatchError, IdempotencyConflictError, UnsupportedObservationError.
 [Выполненный этап и команды проверок](run-lifecycle.md).
 
 `ObservationResult(message_id, observation_id, result, effective_revision, conflicts)`.
-result: inserted/updated/no_change (сейчас только inserted); conflicts: tuple кодов
+result: inserted/updated/no_change; conflicts: tuple кодов
 author_name_conflict/message_time_conflict/message_time_ambiguous/
 source_edit_evidence_conflict/source_edit_unkeyed.
 Точный повтор возвращает те же значения.
@@ -184,7 +184,6 @@ RunRecord/MessageRecord используют имена полей из [сло�
 | RunStateError | Новая запись в завершённый запуск или неверный переход |
 | ScopeMismatchError | Наблюдение другого чата/источника/пространства |
 | IdempotencyConflictError | Тот же ключ операции, другой сравнимый вход |
-| UnsupportedObservationError | Новое наблюдение существующего сообщения пока не поддерживается; записей нет |
 | StaleObservationError | Новая операция старше last_seen_at сообщения |
 | StorageBusyError | Истекло ожидание блокировки |
 | StorageError | Остальные ошибки SQLite/IO/целостности, с исходной причиной без payload в сообщении |

@@ -9,7 +9,9 @@ from typing import Callable
 import json
 
 from .observations import MessageObservation, ObservationResult
-from .errors import ScopeMismatchError, IdempotencyConflictError, UnsupportedObservationError
+from .errors import ScopeMismatchError, IdempotencyConflictError
+from .errors import StaleObservationError
+from .merge import merge_snapshot
 
 from .errors import (
     DatabaseNotFoundError, StorageBusyError, StorageError,
@@ -110,7 +112,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
 
 
 class Store:
-    """Владеет соединением и жизненным циклом запусков; операций сообщений нет."""
+    """Владеет соединением, запусками и атомарной историей наблюдений сообщений."""
 
     def __init__(self, connection: sqlite3.Connection, *, clock: Callable[[], datetime] = _now_utc):
         self._connection = connection
@@ -186,7 +188,7 @@ class Store:
 
     def observe(self, run_id: int, observation_key: str,
                 observation: MessageObservation) -> ObservationResult:
-        """Первое наблюдение нового сообщения либо точный retry; всё атомарно."""
+        """Атомарное наблюдение: inserted/updated/no_change либо точный retry."""
         _run_id(run_id)
         _nonempty(observation_key)
         if not isinstance(observation, MessageObservation):
@@ -212,11 +214,12 @@ class Store:
                 raise ScopeMismatchError('Наблюдение не принадлежит области запуска.')
             if run.status != RunStatus.RUNNING:
                 raise RunStateError('Новое наблюдение требует running-запуска.')
-            if self._connection.execute(
-                'SELECT 1 FROM messages WHERE source_system=? AND identity_namespace=? '
+            message = self._connection.execute(
+                'SELECT id,last_seen_at,last_present_at FROM messages WHERE source_system=? AND identity_namespace=? '
                 'AND chat_id=? AND source_message_id=?', (*scope, key.source_message_id),
-            ).fetchone() is not None:
-                raise UnsupportedObservationError('Новое наблюдение существующего сообщения пока не поддерживается.')
+            ).fetchone()
+            if message is not None:
+                return self._observe_existing(run_id, observation_key, observation, payload, message)
             if observation.availability.state != 'present':
                 raise ValidationError('Новое сообщение требует present.')
             recorded = _utc_text(self._service_time())
@@ -255,6 +258,56 @@ class Store:
             )
             result = ObservationResult(message_id, observation_id, 'inserted', 1, conflicts)
         return result
+
+    def _observe_existing(self, run_id, observation_key, observation, payload, message):
+        """Вызывается только внутри защищённой транзакции observe."""
+        message_id, last_seen, last_present = message
+        observed = _utc_text(observation.observed_at)
+        if observation.observed_at < _utc(last_seen):
+            raise StaleObservationError('Наблюдение старше последнего принятого для сообщения.')
+        cursor = self._connection.execute(
+            'SELECT * FROM message_versions WHERE message_id=? ORDER BY revision DESC LIMIT 1', (message_id,))
+        row = cursor.fetchone()
+        if row is None:
+            raise StorageError('У сообщения отсутствует принятая версия.')
+        version = dict(zip((column[0] for column in cursor.description), row))
+        revision = version.pop('revision')
+        for name in ('message_id', 'created_by_observation_id', 'recorded_at'):
+            version.pop(name)
+        previous_event = None
+        edit = observation.source_edit
+        if edit is not None and edit.event_key is not None:
+            # Ищем по всей истории сообщения, включая разные run_id.
+            for (historical_payload,) in self._connection.execute(
+                    'SELECT payload_json FROM observations WHERE message_id=? ORDER BY id', (message_id,)):
+                candidate = json.loads(historical_payload)['source_edit']
+                if candidate is not None and candidate['event_key'] == edit.event_key:
+                    previous_event = candidate
+                    break
+        merged, conflicts = merge_snapshot(version, observation, previous_event)
+        changed = merged != version
+        effective_revision = revision + int(changed)
+        outcome = 'updated' if changed else 'no_change'
+        recorded = _utc_text(self._service_time())
+        scope = observation.key
+        observation_id = self._connection.execute(
+            'INSERT INTO observations(run_id,message_id,source_system,identity_namespace,chat_id,'
+            'observation_key,observed_at,recorded_at,payload_json,result,effective_revision,conflicts_json) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            (run_id, message_id, scope.source_system, scope.identity_namespace, scope.chat_id,
+             observation_key, observed, recorded, payload, outcome, effective_revision, json.dumps(conflicts)),
+        ).lastrowid
+        if changed:
+            values = dict(message_id=message_id, revision=effective_revision,
+                          created_by_observation_id=observation_id, recorded_at=recorded, **merged)
+            columns = ','.join(values)
+            placeholders = ','.join('?' for _ in values)
+            self._connection.execute(f'INSERT INTO message_versions({columns}) VALUES({placeholders})',
+                                     tuple(values.values()))
+        self._connection.execute(
+            'UPDATE messages SET last_seen_at=?,last_present_at=? WHERE id=?',
+            (observed, observed if observation.availability.state == 'present' else last_present, message_id))
+        return ObservationResult(message_id, observation_id, outcome, effective_revision, conflicts)
 
     def finish_run(self, run_id: int, status: str | RunStatus,
                    coverage_status: str | CoverageStatus = CoverageStatus.UNKNOWN,
