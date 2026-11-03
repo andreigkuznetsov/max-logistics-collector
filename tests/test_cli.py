@@ -55,7 +55,10 @@ def test_version_matches_installed_and_source_metadata(tmp_path):
     assert run_cli(tmp_path, "--version") == (
         0, f"max-logistics-collector {installed}\n", ""
     )
-    assert metadata("max-logistics-collector")["Requires-Python"] == ">=3.14,<3.15"
+    # Порядок ограничений при сборке может нормализоваться setuptools.
+    assert set(metadata("max-logistics-collector")["Requires-Python"].split(",")) == {
+        ">=3.14", "<3.15"
+    }
 
 
 @pytest.mark.parametrize("argument", ["--unknown", "--ver", "рейс", "--version=1"])
@@ -90,6 +93,12 @@ def test_no_network_or_browser_calls(tmp_path):
     )
     env = os.environ.copy()
     env["PYTHONPATH"] = str(tmp_path)
+    probe = subprocess.run(
+        [sys.executable, "-c", "import socket; socket.socket()"],
+        cwd=tmp_path, env=env, capture_output=True, timeout=10,
+    )
+    assert probe.returncode != 0
+    assert b"External operation forbidden: socket.__new__" in probe.stderr
     for args in ([], ["--help"], ["-h"], ["--version"], ["--unknown"]):
         result = subprocess.run(
             [sys.executable, "-m", "max_logistics_collector", *args],
