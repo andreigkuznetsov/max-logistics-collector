@@ -7,6 +7,7 @@
 Также реализованы первое наблюдение нового сообщения и retry с тестами
 test_storage_observations.py. Объединение и последующие версии реализованы с
 test_storage_merge.py. Сводная матрица ниже содержит также отложенные сценарии;
+публичное чтение и модели результатов проверяет test_storage_reads.py;
 конкретно выполненные проверки перечислены отдельно по этапам.
 Правила конфликта имён и консервативного объединения времени согласованы пользователем
 2026-11-03; ожидаемые результаты соответствующих сценариев теперь утверждены для
@@ -15,6 +16,42 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 тестами схемы. [Среда, команды и ограничения этапа](storage-schema-v1.md).
 
 ## Матрица проверок по этапам
+
+### Этап публичного чтения
+
+Реализованы get_message/list_versions/list_run_observations и frozen-модели чтения.
+[Контракт, порядок, объём и границы снимка](read-api.md).
+
+| Сценарий | Проверка в test_storage_reads.py |
+| --- | --- |
+| Первое сохранение и неизвестные ID | MessageRecord с первой версией; неизвестное сообщение None/[], неизвестный run RunNotFoundError, существующий пустой run [] |
+| updated → no_change → updated | Текущая revision 3; история 1/2/3, observation effective_revision 1/2/2/3, связь исторического наблюдения с версией 2, не 3 |
+| Полный ключ и регистр | Разные chat_id/source_message_id и их регистр; фиксированные max/max_link, другие source/namespace не легализуются чтением |
+| Порядок и объём | Равные времена, обратный лексический порядок ключей, версии по revision ASC, наблюдения по id ASC; 105 записей без усечения |
+| Значения | NULL, partial, полный пустой текст, Unicode/NUL, raw/value/precision/zone без достраивания UTC/секунд, origin и диагностика |
+| Отсоединённые результаты | Frozen-модели доступны после close; изменение вложенного payload и списка не влияет на БД и следующее чтение |
+| Неизменность | Снимки всех таблиц и sqlite_sequence, байты файла, состав каталога, total_changes, статусы и seen; часы при чтении не вызываются |
+| Согласованный составной результат | После закрытия первого курсора между SELECT get_message второй писатель не может COMMIT в DELETE-режиме; после завершения чтения успешная запись |
+| Повторное открытие | Модели равны сохранённым результатам до close, включая исторические версии и наблюдения |
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install ".[test]"
+$targetTemp = Join-Path (Get-Location) ('.venv\reads-target-' + [guid]::NewGuid())
+.\.venv\Scripts\python.exe -m pytest tests/test_storage_reads.py -q --tb=short --basetemp $targetTemp
+$fullTemp = Join-Path (Get-Location) ('.venv\reads-full-' + [guid]::NewGuid())
+.\.venv\Scripts\python.exe -m pytest -q --tb=short --basetemp $fullTemp
+.\.venv\Scripts\python.exe -m pip check
+```
+
+Финальные результаты: **19 passed за 22.73 s** (basetemp `.venv/reads-target-2`),
+полный набор **334 passed за 145.00 s** (basetemp `.venv/reads-full-2`),
+pip check — **No broken requirements found**. CPython **3.14.10 AMD64**,
+SQLite **3.50.4**, Windows 10 x64 **10.0.19045**. Обычная установка wheel
+успешна, установленный sqlite.py/records.py сверены с исходниками.
+DDL v1, CLI, конфигурация и алгоритмы записи/объединения не менялись.
+Только временные БД
+и синтетические данные. Issue #7, recovery журналов, аварийное завершение процесса,
+физические ошибки диска, Windows Server 2019/2022 и реальный MAX этим этапом не проверяются.
 
 ### Этап объединения наблюдений
 

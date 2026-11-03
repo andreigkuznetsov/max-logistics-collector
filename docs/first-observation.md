@@ -6,7 +6,7 @@ MessageObservation, ObservationResult и Store.observe(run_id, observation_key, 
 Схема v1 не изменена. Этот документ описывает начальный этап PR #8.
 Последующим этапом добавлены [объединение и последующие версии](merge-observations.md):
 новое наблюдение известного ключа теперь поддерживается, а не отклоняется.
-get_message/list_versions/list_run_observations пока не реализованы.
+В последующем этапе реализованы [get_message/list_versions/list_run_observations](read-api.md).
 
 ## Вход и результат
 

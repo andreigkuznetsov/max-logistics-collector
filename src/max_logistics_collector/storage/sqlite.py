@@ -8,7 +8,8 @@ import sqlite3
 from typing import Callable
 import json
 
-from .observations import MessageObservation, ObservationResult
+from .observations import MessageKey, MessageObservation, ObservationResult
+from .records import MessageRecord, MessageVersionRecord, ObservationRecord
 from .errors import ScopeMismatchError, IdempotencyConflictError
 from .errors import StaleObservationError
 from .merge import merge_snapshot
@@ -160,6 +161,86 @@ class Store:
             )
             result = cursor.lastrowid
         return result
+
+    @contextmanager
+    def _read(self):
+        """Один согласованный снимок на вызов, без резервирования записи."""
+        try:
+            self._connection.execute('BEGIN')
+            try:
+                yield
+                self._connection.execute('COMMIT')
+            except BaseException:
+                if self._connection.in_transaction:
+                    self._connection.execute('ROLLBACK')
+                raise
+        except sqlite3.Error as exc:
+            raise _sql_error(exc) from exc
+        except (ValueError, TypeError, ValidationError) as exc:
+            raise StorageError('Некорректное сохранённое представление данных.') from exc
+
+    @staticmethod
+    def _message_key(key):
+        if not isinstance(key, MessageKey):
+            raise ValidationError('Ожидается MessageKey.')
+        return (key.source_system, key.identity_namespace, key.chat_id, key.source_message_id)
+
+    @staticmethod
+    def _record_values(cursor, row, time_fields):
+        values = dict(zip((column[0] for column in cursor.description), row))
+        for name in time_fields:
+            if values[name] is not None:
+                values[name] = _utc(values[name])
+        return values
+
+    def _version_records(self, cursor):
+        return [MessageVersionRecord(**self._record_values(cursor, row, (
+            'recorded_at', 'last_content_change_detected_at', 'last_source_edit_detected_at',
+        ))) for row in cursor.fetchall()]
+
+    def get_message(self, key: MessageKey) -> MessageRecord | None:
+        """Полный ключ, текущая версия и метки сообщения в одном снимке чтения."""
+        identity = self._message_key(key)
+        with self._read():
+            cursor = self._connection.execute(
+                'SELECT * FROM messages WHERE source_system=? AND identity_namespace=? '
+                'AND chat_id=? AND source_message_id=?', identity)
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            values = self._record_values(cursor, row, ('first_seen_at', 'last_seen_at', 'last_present_at'))
+            versions = self._version_records(self._connection.execute(
+                'SELECT * FROM message_versions WHERE message_id=? ORDER BY revision DESC LIMIT 1',
+                (values['id'],)))
+            if not versions:
+                raise StorageError('У сообщения отсутствует текущая версия.')
+            return MessageRecord(**values, current_version=versions[0])
+
+    def list_versions(self, key: MessageKey) -> list[MessageVersionRecord]:
+        """Все версии по возрастанию revision, без пагинации."""
+        identity = self._message_key(key)
+        with self._read():
+            cursor = self._connection.execute(
+                'SELECT v.* FROM message_versions v JOIN messages m ON m.id=v.message_id '
+                'WHERE m.source_system=? AND m.identity_namespace=? AND m.chat_id=? '
+                'AND m.source_message_id=? ORDER BY v.revision ASC', identity)
+            return self._version_records(cursor)
+
+    def list_run_observations(self, run_id: int) -> list[ObservationRecord]:
+        """Все наблюдения выбранного запуска по id, с исходной effective_revision."""
+        _run_id(run_id)
+        with self._read():
+            self._fetch_run(run_id)  # Отличаем неизвестный запуск от существующего пустого.
+            cursor = self._connection.execute(
+                'SELECT o.*,m.source_message_id FROM observations o JOIN messages m ON m.id=o.message_id '
+                'WHERE o.run_id=? ORDER BY o.id ASC', (run_id,))
+            result = []
+            for row in cursor.fetchall():
+                values = self._record_values(cursor, row, ('observed_at', 'recorded_at'))
+                values['payload'] = json.loads(values.pop('payload_json'))
+                values['conflicts'] = tuple(json.loads(values.pop('conflicts_json')))
+                result.append(ObservationRecord(**values))
+            return result
 
     def _fetch_run(self, run_id: int) -> RunRecord:
         row = self._connection.execute(
