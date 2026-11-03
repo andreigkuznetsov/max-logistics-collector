@@ -34,6 +34,62 @@
 | CLI-регрессия | Существующие 14 тестов; запрет sqlite3.connect при справке/версии; нет БД, профиля, логов, рабочих каталогов |
 | Установка | Обычная установка, pip check, запуск вне репозитория, отсутствие новых runtime-зависимостей |
 
+## Конкретные сценарии: запланированы, не выполнены
+
+В таблице существующее сообщение имеет revision=r, запуск running, ключ операции
+новый, observed_at не старше last_seen. Имена и даты — искусственные. Без новой
+версии всё равно сохраняется принятое наблюдение. Для времени без пояса C означает
+same_context_confirmed; по умолчанию false.
+
+| Сценарий | Ожидаемый результат |
+| --- | --- |
+| unknown → date | Новая дата, updated, r+1 |
+| date → совпадающая minute без пояса, C=true | Новая minute, updated, r+1 |
+| minute 2030-01-02T12:34 +03:00 → second 12:34:56 без пояса той же даты | Прежнее время, no_change, r, message_time_ambiguous |
+| Тот же случай плюс complete новый текст | Новый текст, прежнее время, updated, r+1, message_time_ambiguous |
+| second → совпадающая date | Прежняя группа, no_change, r |
+| second без пояса → совпадающая minute с поясом | Прежняя группа, новый пояс не присоединяется, no_change, r |
+| minute без пояса → та же minute с +03:00, C=true | Новая группа, updated, r+1 |
+| То же при C=false | Прежняя группа, no_change, r, message_time_ambiguous |
+| minute без пояса → second без пояса, C=false | Прежняя группа, no_change, r, message_time_ambiguous |
+| Более точная second с противоречащим часом | Прежняя группа, no_change, r, message_time_conflict |
+| Те же компоненты, два разных известных offset | Прежняя группа, no_change, r, message_time_conflict |
+| Только оформление raw изменилось | no_change, r; новый raw только в наблюдении |
+| unknown/date с известным offset | ValidationError, без наблюдения и изменений |
+| Неизвестное имя → «Участник А», message_header | Имя/origin заполнены, updated, r+1 |
+| То же имя, новый origin=profile | Прежний origin, no_change, r; новый origin в наблюдении |
+| «Участник А» → «Участник Б», любой origin | Прежнее имя, no_change, r, author_name_conflict |
+| Тот же конфликт плюс новый полный текст | Новый текст, прежнее имя, updated, r+1, author_name_conflict |
+| Complete «A» → «B» | Текст B, last_content_change_detected_at=observed_at, updated, r+1; без утверждения авторского редактирования |
+| Complete «A» → complete пустая строка | text='', метка изменения, updated, r+1; прежняя версия A доступна |
+| NULL → complete «A» | Первичное заполнение, updated, r+1; метка изменения NULL |
+| Partial «B» или present/extraction_error после «A» | Текст A и прежняя метка, no_change, r; partial/ошибка в payload |
+| Повторное полное «A» | no_change, r; last_seen/last_present обновлены |
+| Сообщение не встретилось даже при complete coverage | Без observe БД не меняется; удаления нет |
+| Явный not_in_selection сохранённого ключа | Прежние text/availability, no_change, r |
+| Недоступная ссылка после present | unavailable, текст сохранён, updated, r+1; не удаление |
+| deleted_confirmed без evidence | ValidationError без частичных записей |
+| Явное удаление с валидным evidence | deleted_confirmed, текст/история сохранены, updated, r+1 |
+| Ошибка сети после deleted_confirmed | Статус сохранён, no_change, r; новая причина в наблюдении |
+| unavailable/deleted_confirmed → present с тем же ключом и текстом | Тот же message_id, present, updated, r+1 |
+| Новый SourceEditEvidence без edited_time | last_source_edit_detected_at обновлена, updated, r+1; время редактирования не выдумано |
+| Тот же event_key и свидетельство при новом observation_key | no_change, r; метки не сдвинуты |
+| Тот же event_key с другим свидетельством | Прежние evidence/time, no_change, r, source_edit_evidence_conflict |
+| Новый event_key с достоверным временем другого события | Новая группа времени события, updated, r+1; без склейки со старой |
+| Старый event_key после нового события | Не становится новым событием; метки и версия не меняются |
+| Точный retry после finish_run и более нового наблюдения | Исходный ObservationResult, без INSERT/UPDATE, до проверки давности |
+| Прежний ключ, изменены availability/context/evidence или другие поля | IdempotencyConflictError, без изменений |
+| Новый ключ с более старым observed_at и допустимым новым текстом | StaleObservationError, текст не применяется частично |
+| Два новых ключа с равным observed_at и разными текстами | Последовательные revision; итог второго принятого, порядок по id |
+| Сбой до COMMIT / потеря ответа после COMMIT | Retry соответственно записывает один раз / возвращает сохранённый результат |
+| Сообщение изменено вне окна четырёх дней | Оконный проход изменения не обнаружил; искусственная адресная перепроверка создаёт версию |
+| Старый ответ изменён/удалён | История источника сохранена; фактический пересчёт признака ответа пока не реализован |
+
+Параметризовать все 16 пар точности, допустимые пояса, конфликт/совпадение/C и
+изменение другого поля по таблицам database.md. Сверять снимок, result, revision
+и диагностику, а не только отсутствие SQL-ошибки. Для всех пар status/coverage
+проверить разрешённые/запрещённые сочетания и переходы. Это не тесты в реальном MAX.
+
 ## Ограничения доказательств
 
 Mock/искусственная ошибка проверяет конкретный путь отката, не отключение питания.

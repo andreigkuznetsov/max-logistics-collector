@@ -22,28 +22,69 @@
 `message_header|profile|group_continuation`. Стабильного ID автора нет. Пустое имя
 не означает удаление известного автора; адаптер передаёт отсутствие AuthorReading.
 
-`MessageTimeReading(raw, value, precision, zone)` необязателен:
+`MessageTimeReading(raw, value, precision, zone, same_context_confirmed=False)` необязателен:
 - raw — непустая строка исходного отображения;
 - unknown: value и zone отсутствуют;
 - date: value `YYYY-MM-DD`;
 - minute: value `YYYY-MM-DDTHH:MM`;
 - second: value `YYYY-MM-DDTHH:MM:SS`;
 - zone — подтверждённый offset либо отсутствует; при date предлагается только NULL.
+- same_context_confirmed — bool, по умолчанию false; свидетельство адаптера об
+  общей шкале локального времени при сравнении с прежним чтением. Не выводить из observed_at.
 Дата/время проверяются календарно, не только регулярным выражением. При date без
 zone вся временная группа трактуется как локальная дата, а не полночь UTC.
 Относительные даты и часовой пояс определяет адаптер по контексту observed_at;
 неразрешённое «вчера» сохраняется raw с precision=unknown.
 
-`MessageObservation(key, observed_at, text, author, message_time)`.
+`MessageObservation(key, observed_at, text, author, message_time, availability, source_edit)`.
 observed_at — aware datetime; text — обязательная модель даже для absent;
 author/message_time отсутствуют целиком или валидны. Неизвестные поля отклоняются.
 
+`AvailabilityReading(state, reason_code=None, evidence=None)`:
+state=present/unavailable/deleted_confirmed/not_in_selection. Правила допустимости
+полей и переходов заданы в [модели доступности](database.md#изменения-содержимого-и-доступность).
+Источник должен явно подтвердить удаление; ошибка ссылки/сети таким подтверждением не является.
+`SourceEditEvidence(event_key, raw, edited_time=None)` — необязательный блок;
+передаётся только при достоверном подтверждении редактирования источником и устойчивом
+маркере события. edited_time — MessageTimeReading. Это не вывод из changed text.
+Повтор старого event_key не считается новым редактированием; противоречащее
+свидетельство сохраняется как конфликт. Предложенные поля/политика требуют согласования.
+
 payload_json содержит `contract_version=1`, `text` (state/value), `author`
-(name/origin либо null), `message_time` (raw/value/precision/zone либо null).
+(name/origin либо null), `message_time` (raw/value/precision/zone/same_context_confirmed либо null),
+`availability` (state/reason_code/evidence), `source_edit` (event_key/raw/edited_time либо null).
 Отсутствующий optional-блок канонизируется в null; отсутствующий text.value — в null.
 Ключ сообщения и observed_at хранятся в отдельных столбцах и тоже участвуют
 в проверке повтора. Не включаются произвольные метаданные, ссылки, HTML и секреты.
 Сравнение JSON семантическое по этому каноническому представлению, строки точные.
+Все новые входные поля входят в сравнение повтора; диагностики, recorded_at,
+результат и версия — нет. contract_version остаётся 1: реализация ещё не выпускалась.
+
+## Применение полей: предложенная политика
+
+Автор: неизвестное имя заполняется непустым именем вместе с origin; это updated
+и одна новая версия. То же имя с другим origin — no_change для автора, исходное
+свидетельство остаётся в наблюдении. Другое непустое имя при неизвестном стабильном
+ID — author_name_conflict: принятое имя/origin сохраняются, новое не теряется.
+Ни profile, ни message_header, ни group_continuation не имеют автоматического приоритета.
+
+Время: полная композиционная [таблица переходов](database.md#полная-таблица-времени-предложение-для-согласования)
+определяет каждый исход unknown/date/minute/second и пояс. Неоднозначность не
+равнозначна противоречию. Сначала рассчитываются решения по отдельным полям,
+затем единый result: допустимое изменение текста применяется даже при конфликте
+имени/времени. Одно наблюдение создаёт не более одной новой версии.
+
+Новое неизвестное сообщение создаётся только по present; невозможность прочитать
+текст не означает удаление. Полное изменение известного текста фиксируется
+last_content_change_detected_at, но не выдаётся за подтверждённое авторское редактирование.
+Последнее подтверждение источника имеет отдельную last_source_edit_detected_at;
+source_edited_at — только источник, не время наблюдения или записи.
+
+Точный валидный retry ищется до проверок состояния, области и давности; другой
+payload с тем же ключом — IdempotencyConflictError. Новый более старый observed_at
+отклоняется целиком; равные времена разных ключей применяются в порядке приёма.
+Время публикации сообщения никогда не используется вместо observed_at.
+Новый run_id означает новый сбор, а не повтор операции прежнего запуска.
 
 ## Методы
 
@@ -67,7 +108,9 @@ payload_json содержит `contract_version=1`, `text` (state/value), `autho
 
 `ObservationResult(message_id, observation_id, result, effective_revision, conflicts)`.
 result: inserted/updated/no_change; conflicts: пустой список либо коды
-author_name_conflict/message_time_conflict. Точный повтор возвращает те же значения.
+author_name_conflict/message_time_conflict/message_time_ambiguous/
+source_edit_evidence_conflict.
+Точный повтор возвращает те же значения.
 RunRecord/MessageRecord используют имена полей из [словаря БД](database.md).
 
 ## Ошибки
