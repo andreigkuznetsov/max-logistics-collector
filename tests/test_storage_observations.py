@@ -11,7 +11,7 @@ from max_logistics_collector.storage import (
     AvailabilityReading, AuthorReading, IdempotencyConflictError, MessageKey,
     MessageObservation, MessageTimeReading, RunNotFoundError, RunScope, RunStateError,
     ScopeMismatchError, SourceEditEvidence, StorageError, TextReading,
-    UnsupportedObservationError, ValidationError, open_store,
+    ValidationError, open_store,
 )
 
 T = datetime(2030, 1, 2, tzinfo=UTC)
@@ -117,9 +117,13 @@ def test_unknown_run_scope_and_existing_message_atomic(store):
     other_run = opened.start_run(SCOPE, 'bot')
     before = snapshot(opened)
     for target in (run_id, other_run):
-        with pytest.raises(UnsupportedObservationError):
-            opened.observe(target, 'new-key', reading())
-    assert snapshot(opened) == before
+        result = opened.observe(target, 'new-key', reading())
+        assert result.result == 'no_change'
+        assert result.effective_revision == 1
+    after = snapshot(opened)
+    for table in ('runs', 'messages', 'message_versions'):
+        assert after[table] == before[table]
+    assert len(after['observations']) == len(before['observations']) + 2
 
 
 @pytest.mark.parametrize('table', ['messages', 'observations', 'message_versions'])

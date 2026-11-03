@@ -16,8 +16,10 @@ from .observations import (
     SourceEditEvidence, MessageObservation, ObservationResult,
 )
 from .errors import ScopeMismatchError, IdempotencyConflictError, UnsupportedObservationError
+from .errors import StaleObservationError
 
 __all__ = [
+    'StaleObservationError',
     'MessageKey', 'TextReading', 'AuthorReading', 'MessageTimeReading', 'AvailabilityReading',
     'SourceEditEvidence', 'MessageObservation', 'ObservationResult', 'ScopeMismatchError',
     'IdempotencyConflictError', 'UnsupportedObservationError',

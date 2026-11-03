@@ -39,3 +39,7 @@ class IdempotencyConflictError(StorageError):
 
 class UnsupportedObservationError(StorageError):
     """Сценарий наблюдения ещё не поддерживается данным этапом."""
+
+
+class StaleObservationError(StorageError):
+    """Новое наблюдение старше последнего принятого для того же сообщения."""

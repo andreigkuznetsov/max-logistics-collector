@@ -18,7 +18,8 @@
 | --- | --- | --- |
 | `storage/models.py` | Реализованы RunScope, RequestedPeriod, RunRecord и enum запусков | dataclasses, datetime, enum |
 | `storage/observations.py` | Входные модели первого наблюдения, календарная валидация, канонический payload, ObservationResult | dataclasses, datetime, json, re, models |
-| `storage/sqlite.py` | Открытие, схема, закрытие, запуски, первое наблюдение и retry; merge полей отсутствует | sqlite3, pathlib, schema, errors, models, observations |
+| `storage/sqlite.py` | Открытие, схема, закрытие, запуски, наблюдения и версии; атомарная запись и retry | sqlite3, pathlib, schema, errors, models, observations, merge |
+| `storage/merge.py` | Чистые правила объединения текста/автора/времени/свидетельств и доступности | dataclasses, models |
 | `storage/schema.py` | Реализован DDL четырёх STRICT-таблиц и индексов v1 | Стандартная библиотека |
 | `storage/errors.py` | Реализованы ошибки текущего API открытия | Стандартная библиотека |
 | `cli.py` | Существующие справка, версия и диагностика | argparse, importlib.metadata; без открытия БД |
@@ -30,7 +31,8 @@ flowchart LR
     CLI[cli.py: реализован] --> META[Метаданные пакета]
     CALL[Вызывающий модуль: будущий] --> AD[Адаптер browser или bot: будущий]
     AD --> OBS[storage/observations.py: модели реализованы]
-    CALL --> STORE[storage/sqlite.py: основа, запуски, первое наблюдение]
+    CALL --> STORE[storage/sqlite.py: основа, запуски, наблюдения]
+    STORE --> MERGE[storage/merge.py: объединение реализовано]
     STORE --> OBS
     STORE --> MODEL[storage/models.py: модели запусков реализованы]
     STORE --> DDL[storage/schema.py: реализован]

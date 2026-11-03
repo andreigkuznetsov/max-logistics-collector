@@ -3,9 +3,9 @@
 Реализовано в этом этапе: входные frozen-модели MessageKey, TextReading,
 AuthorReading, MessageTimeReading, AvailabilityReading, SourceEditEvidence,
 MessageObservation, ObservationResult и Store.observe(run_id, observation_key, observation).
-Схема v1 не изменена. Объединение существующего сообщения и последующие версии
-не реализованы: новое наблюдение уже известного полного ключа вызывает
-UnsupportedObservationError без записи, даже в другом запуске.
+Схема v1 не изменена. Этот документ описывает начальный этап PR #8.
+Последующим этапом добавлены [объединение и последующие версии](merge-observations.md):
+новое наблюдение известного ключа теперь поддерживается, а не отклоняется.
 get_message/list_versions/list_run_observations пока не реализованы.
 
 ## Вход и результат
@@ -104,8 +104,8 @@ author.origin, message_time.same_context_confirmed/raw/value/precision/zone,
 availability.evidence и source_edit.event_key/raw/edited_time дают
 IdempotencyConflictError и полный неизменный снимок таблиц.
 Результаты и команды: [testing.md](testing.md#этап-первого-наблюдения).
-Согласованные правила объединения имени/времени не переопределены: они остаются
-будущим этапом. MAX, браузер, GUI, расписание, отчёты и реальное удаление не проверялись.
+Согласованные правила объединения имени/времени реализованы последующим этапом,
+без переопределения решений. MAX, браузер, GUI, расписание, отчёты и реальное удаление не проверялись.
 Recovery журналов и Issue #7 обязательны до реального сбора. Windows Server
 2019/2022 не считаются проверенными.
 Аварийное завершение процесса и физические ошибки диска этим этапом не проверялись;
