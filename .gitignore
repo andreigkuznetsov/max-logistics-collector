@@ -1,0 +1,60 @@
+# Python environments, caches and builds
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Secrets and authorization (including test directories)
+.env
+.env.*
+secrets/
+*.pem
+*.key
+credentials*.json
+cookies*.json
+cookies*.txt
+storage_state*.json
+storage-state*.json
+auth_state*.json
+session*.json
+
+# Browser profiles and sessions
+browser-profile*/
+browser_profile*/
+profiles/
+user-data*/
+user_data*/
+sessions/
+.playwright/
+
+# SQLite databases and auxiliary files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Local working outputs; sanitized fixtures under tests/ remain trackable
+/data/
+/exports/
+/downloads/
+/logs/
+/screenshots/
+/html-snapshots/
+/html_snapshots/
+/snapshots/
+/traces/
+/playwright-report/
+/test-results/
