@@ -16,8 +16,9 @@
 
 | Модуль | Обязанности | Зависимости |
 | --- | --- | --- |
-| `storage/models.py` | Реализованы RunScope, RequestedPeriod, RunRecord и enum запусков; модели сообщений пока проект | dataclasses, datetime, enum |
-| `storage/sqlite.py` | Реализованы открытие, схема, закрытие и жизненный цикл запусков; merge полей отсутствует | sqlite3, pathlib, schema, errors, models |
+| `storage/models.py` | Реализованы RunScope, RequestedPeriod, RunRecord и enum запусков | dataclasses, datetime, enum |
+| `storage/observations.py` | Входные модели первого наблюдения, календарная валидация, канонический payload, ObservationResult | dataclasses, datetime, json, re, models |
+| `storage/sqlite.py` | Открытие, схема, закрытие, запуски, первое наблюдение и retry; merge полей отсутствует | sqlite3, pathlib, schema, errors, models, observations |
 | `storage/schema.py` | Реализован DDL четырёх STRICT-таблиц и индексов v1 | Стандартная библиотека |
 | `storage/errors.py` | Реализованы ошибки текущего API открытия | Стандартная библиотека |
 | `cli.py` | Существующие справка, версия и диагностика | argparse, importlib.metadata; без открытия БД |
@@ -28,8 +29,9 @@
 flowchart LR
     CLI[cli.py: реализован] --> META[Метаданные пакета]
     CALL[Вызывающий модуль: будущий] --> AD[Адаптер browser или bot: будущий]
-    AD --> FUTURE[Модели наблюдений: будущие]
-    CALL --> STORE[storage/sqlite.py: основа и запуски реализованы]
+    AD --> OBS[storage/observations.py: модели реализованы]
+    CALL --> STORE[storage/sqlite.py: основа, запуски, первое наблюдение]
+    STORE --> OBS
     STORE --> MODEL[storage/models.py: модели запусков реализованы]
     STORE --> DDL[storage/schema.py: реализован]
     STORE --> SQL[sqlite3]
@@ -37,7 +39,7 @@ flowchart LR
 ```
 
 Импорт пакета, моделей или модуля хранения не создаёт соединение и каталоги.
-Модели сообщений и вызывающий модуль сбора остаются проектом; модели запусков уже существуют.
+Модели чтения снимков и вызывающий модуль сбора остаются проектом; входные модели наблюдений уже существуют.
 CLI не вызывает хранилище, в том числе при запуске без аргументов. Сохраняются
 stdout/код 0 для справки и версии, stderr/код 2 для неизвестных аргументов,
 UTF-8 и запрет сокращений параметров.

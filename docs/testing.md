@@ -3,8 +3,9 @@
 ## Статус
 
 Реализованы схема v1, создание/открытие/закрытие и жизненный цикл запусков;
-тесты находятся в test_storage_schema.py и test_storage_runs.py. Сценарии observe
-ниже остаются **запланированными**, не выполненными как операции API.
+тесты находятся в test_storage_schema.py и test_storage_runs.py.
+Также реализованы первое наблюдение нового сообщения и retry с тестами
+test_storage_observations.py. Прочие сценарии observe ниже остаются **запланированными**.
 Правила конфликта имён и консервативного объединения времени согласованы пользователем
 2026-11-03; ожидаемые результаты соответствующих сценариев теперь утверждены для
 прототипа. Их алгоритмы ещё не реализованы; SQL-тесты ограничений не доказывают
@@ -12,6 +13,40 @@
 тестами схемы. [Среда, команды и ограничения этапа](storage-schema-v1.md).
 
 ## Матрица будущей реализации
+
+### Этап первого наблюдения
+
+Реализованы и проверены только первое present нового сообщения и точный retry.
+Объединение существующего сообщения, последующие версии и проверки давности новых
+наблюдений того же сообщения остаются будущими. [Контракт и последовательность](first-observation.md).
+
+| Критерий | Содержательная проверка |
+| --- | --- |
+| Первое сообщение, версия и наблюдение связаны | JOIN трёх записей, FK check, revision=1, времена observed/recorded различаются; reopen |
+| Точный retry без записей | Снимок всех таблиц и sqlite_sequence; часы при retry не вызываются |
+| Retry до проверки статуса/области | Повтор после succeeded/failed/interrupted; изменённая область со старым ключом даёт IdempotencyConflictError |
+| Полный сравнимый вход | Отдельно меняются ключ, observed_at, text/state, author, message_time, availability, source_edit |
+| Нет чужих/недопустимых записей | Неизвестный run, чужой чат, завершённый run; снимок БД без изменений |
+| Транзакция целиком | AFTER INSERT сбой каждой таблицы; отдельный deferred FK вызывает реальный отказ COMMIT, вся запись откатывается |
+| Символы и неизвестные поля | Различие регистра ID/ключей, Unicode/NUL/пробелы текста; absent/partial/complete-empty, неизвестные имя/время, календарная валидация |
+| Не реализованный update не выдаётся за успех | Новое наблюдение прежнего сообщения в том же и другом run вызывает UnsupportedObservationError без изменений |
+| Служебное время и точность сообщения | UTC observed_at, эквивалентные offset при retry, исходные date/minute/second/unknown и zone без достраивания |
+
+Фактически: обычная установка wheel в локальную .venv успешна, установленный код
+сверен с исходниками. CPython **3.14.10 AMD64**, SQLite **3.50.4**,
+Windows 10 x64 **10.0.19045**. Финальные целевые тесты: **50 passed за 15.88 s**;
+полный набор: **242 passed за 88.48 s**; pip check: **No broken requirements found**.
+Существующие 192 теста (включая CLI) вошли в полный набор. Только искусственные
+данные; Windows Server 2019/2022, MAX и браузер не проверялись.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install ".[test]"
+$targetTemp = Join-Path (Get-Location) ('.venv\observe-target-' + [guid]::NewGuid())
+.\.venv\Scripts\python.exe -m pytest tests/test_storage_observations.py -q --tb=short --basetemp $targetTemp
+$fullTemp = Join-Path (Get-Location) ('.venv\observe-full-' + [guid]::NewGuid())
+.\.venv\Scripts\python.exe -m pytest -q --tb=short --basetemp $fullTemp
+.\.venv\Scripts\python.exe -m pip check
+```
 
 ### Выполненный этап схемы
 

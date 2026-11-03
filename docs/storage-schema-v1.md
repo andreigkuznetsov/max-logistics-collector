@@ -4,7 +4,8 @@
 
 Реализованы open_store(path, create=False), Store.close и context manager.
 Последующим [этапом запусков](run-lifecycle.md) добавлены start_run/get_run/finish_run/
-mark_interrupted и модели запусков. Observe, модели наблюдений, объединение и
+mark_interrupted и модели запусков. Затем добавлены модели и
+[первое наблюдение с retry](first-observation.md). Объединение и
 адаптеры пока отсутствуют. Публичных заглушек нет; recovery журналов не реализовано.
 CLI не импортирует storage и не открывает БД при справке, версии или ошибке.
 
@@ -14,7 +15,7 @@ CLI не импортирует storage и не открывает БД при �
 from max_logistics_collector.storage import open_store
 
 with open_store("data/collector.sqlite3", create=True):
-    pass  # Только создание/проверка схемы; операций записи сообщений пока нет.
+    pass  # В этом примере только создание/проверка схемы.
 ```
 
 Это пример для собственного локального пути, не команда открытия пользовательской БД.

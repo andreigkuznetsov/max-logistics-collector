@@ -27,3 +27,15 @@ class RunNotFoundError(StorageError):
 
 class RunStateError(StorageError):
     """Недопустимый переход состояния или повторное завершение запуска."""
+
+
+class ScopeMismatchError(StorageError):
+    """Область наблюдения не совпадает с областью запуска."""
+
+
+class IdempotencyConflictError(StorageError):
+    """Ключ наблюдения уже использован с другим содержимым."""
+
+
+class UnsupportedObservationError(StorageError):
+    """Сценарий наблюдения ещё не поддерживается данным этапом."""
