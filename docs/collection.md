@@ -8,7 +8,7 @@ message_header, profile, group_continuation. Стабильный ID автор�
 Сырых материалов экспериментов и воспроизводимых сценариев MAX в репозитории нет;
 эта документация не является независимой проверкой этих сведений.
 
-Реализованы информационный CLI и основа SQLite (создание/открытие/DDL/закрытие).
+Реализованы информационный CLI, основа SQLite и API жизненного цикла запусков.
 Тесты схемы и CLI выполняются на Windows 10 x64 с CPython 3.14.10, не в MAX.
 Браузерный адаптер отсутствует. Эксперименты с полнотой периода,
 соответствием ID browser/bot, удалением сообщений и поведением при отключении RDP
@@ -26,7 +26,7 @@ message_header, profile, group_continuation. Стабильный ID автор�
 
 ## Статусы запуска и полнота
 
-Предложенные переходы: running → succeeded/failed/interrupted; терминальные
+Реализованные переходы: running → succeeded/failed/interrupted; терминальные
 статусы не меняются. interrupted устанавливается только явным восстановлением.
 
 ```mermaid
@@ -45,9 +45,15 @@ stateDiagram-v2
 | status | coverage_status | Дополнительные условия |
 | --- | --- | --- |
 | running | unknown | Оценка ещё не зафиксирована |
-| succeeded | unknown / partial / complete | partial/complete требуют reason; complete требует периода |
-| failed | unknown / partial | Обязателен error_code; partial требует reason |
-| interrupted | unknown / partial | Только явное восстановление; partial требует reason |
+| succeeded | unknown / partial / complete | partial/complete требуют reason и периода |
+| failed | unknown / partial | Обязателен error_code; partial требует reason и периода |
+| interrupted | unknown / partial | Только явный mark_interrupted; partial требует reason и периода |
+
+Без периода API допускает только unknown. SQL CHECK v1 без периода запрещает
+только complete; более строгое правило partial проверяется API без смены DDL.
+Успешный finish_run по умолчанию сохраняет unknown. Повторный finish_run или
+mark_interrupted терминального запуска — RunStateError; get_run позволяет прочитать
+исход после потери ответа. Открытие/чтение не меняют running даже спустя годы.
 
 ```mermaid
 flowchart LR

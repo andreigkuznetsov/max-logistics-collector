@@ -1,14 +1,37 @@
 """Создание/проверка схемы до любых операций записи существующей БД."""
 
 from functools import lru_cache
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 import sqlite3
+from typing import Callable
 
 from .errors import (
     DatabaseNotFoundError, StorageBusyError, StorageError,
-    UnsupportedSchemaError, ValidationError,
+    UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
 from .schema import DDL, SCHEMA_VERSION
+from .models import (
+    Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
+    _nonempty, _utc, _utc_text,
+)
+
+
+def _now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
+def _run_id(value: int) -> None:
+    if type(value) is not int or not 0 < value <= 2**63 - 1:
+        raise ValidationError("run_id должен быть положительным SQLite INTEGER.")
+
+
+def _sql_error(exc: sqlite3.Error) -> StorageError:
+    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return StorageBusyError("SQLite-БД занята.")
+    return StorageError("Ошибка операции запуска в SQLite-БД.")
 
 
 def _schema(connection: sqlite3.Connection) -> list[tuple]:
@@ -83,10 +106,130 @@ def _initialize(connection: sqlite3.Connection) -> None:
 
 
 class Store:
-    """Владеет соединением. Публичных операций записи сообщений пока нет."""
+    """Владеет соединением и жизненным циклом запусков; операций сообщений нет."""
 
-    def __init__(self, connection: sqlite3.Connection):
+    def __init__(self, connection: sqlite3.Connection, *, clock: Callable[[], datetime] = _now_utc):
         self._connection = connection
+        self._clock = clock
+
+    def _service_time(self) -> datetime:
+        value = self._clock()
+        if not isinstance(value, datetime):
+            raise ValidationError("Часы хранилища должны возвращать aware datetime.")
+        return _utc(value)
+
+    @contextmanager
+    def _write(self):
+        try:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self._connection.execute("COMMIT")
+            except BaseException:
+                if self._connection.in_transaction:
+                    self._connection.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as exc:
+            raise _sql_error(exc) from exc
+
+    def start_run(self, scope: RunScope, adapter: str | Adapter,
+                  requested_period: RequestedPeriod | None = None) -> int:
+        """Создать running/unknown с неизменяемой областью и UTC-временем часов."""
+        if not isinstance(scope, RunScope) or (
+                requested_period is not None and not isinstance(requested_period, RequestedPeriod)):
+            raise ValidationError("Ожидаются RunScope и необязательный RequestedPeriod.")
+        try:
+            adapter = Adapter(adapter)
+        except (ValueError, TypeError) as exc:
+            raise ValidationError("Неизвестный адаптер запуска.") from exc
+        with self._write():
+            started = self._service_time()
+            cursor = self._connection.execute(
+                "INSERT INTO runs(source_system,identity_namespace,chat_id,adapter,started_at,"
+                "requested_from,requested_to,status,coverage_status) VALUES(?,?,?,?,?,?,?,'running','unknown')",
+                (scope.source_system, scope.identity_namespace, scope.chat_id, str(adapter),
+                 _utc_text(started),
+                 _utc_text(requested_period.requested_from) if requested_period else None,
+                 _utc_text(requested_period.requested_to) if requested_period else None),
+            )
+            result = cursor.lastrowid
+        return result
+
+    def _fetch_run(self, run_id: int) -> RunRecord:
+        row = self._connection.execute(
+            "SELECT id,source_system,identity_namespace,chat_id,adapter,started_at,finished_at,"
+            "status,requested_from,requested_to,coverage_status,coverage_reason,error_code "
+            "FROM runs WHERE id=?", (run_id,),
+        ).fetchone()
+        if row is None:
+            raise RunNotFoundError("Запуск не найден.")
+        try:
+            return RunRecord(
+                *row[:4], Adapter(row[4]), _utc(row[5]), _utc(row[6]) if row[6] is not None else None,
+                RunStatus(row[7]), _utc(row[8]) if row[8] is not None else None,
+                _utc(row[9]) if row[9] is not None else None, CoverageStatus(row[10]), row[11], row[12],
+            )
+        except (ValueError, ValidationError) as exc:
+            raise StorageError("Некорректное представление запуска в БД.") from exc
+
+    def get_run(self, run_id: int) -> RunRecord:
+        """Прочитать неизменяемый снимок запуска, ничего не обновляя."""
+        _run_id(run_id)
+        try:
+            return self._fetch_run(run_id)
+        except sqlite3.Error as exc:
+            raise _sql_error(exc) from exc
+
+    def finish_run(self, run_id: int, status: str | RunStatus,
+                   coverage_status: str | CoverageStatus = CoverageStatus.UNKNOWN,
+                   coverage_reason: str | None = None, error_code: str | None = None) -> RunRecord:
+        """Завершить только running → succeeded/failed. Повтор — ошибка, не retry."""
+        try:
+            status = RunStatus(status)
+        except (ValueError, TypeError) as exc:
+            raise ValidationError("Неизвестный статус запуска.") from exc
+        if status not in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+            raise RunStateError("finish_run допускает только succeeded или failed.")
+        return self._finish(run_id, status, coverage_status, coverage_reason, error_code)
+
+    def mark_interrupted(self, run_id: int,
+                         coverage_status: str | CoverageStatus = CoverageStatus.UNKNOWN,
+                         coverage_reason: str | None = None) -> RunRecord:
+        """Явно прервать выбранный running; возраст не доказывает прерывание."""
+        return self._finish(run_id, RunStatus.INTERRUPTED, coverage_status, coverage_reason, None)
+
+    def _finish(self, run_id, status, coverage_status, coverage_reason, error_code) -> RunRecord:
+        _run_id(run_id)
+        try:
+            coverage = CoverageStatus(coverage_status)
+        except (ValueError, TypeError) as exc:
+            raise ValidationError("Неизвестная оценка полноты.") from exc
+        if coverage_reason is not None:
+            _nonempty(coverage_reason, meaningful=True)
+        if error_code is not None:
+            _nonempty(error_code, meaningful=True)
+        with self._write():
+            current = self._fetch_run(run_id)
+            if current.status != RunStatus.RUNNING:
+                raise RunStateError("Завершённый запуск нельзя завершить повторно.")
+            if coverage != CoverageStatus.UNKNOWN and current.requested_from is None:
+                raise ValidationError("Для запуска без периода полнота должна быть unknown.")
+            if coverage != CoverageStatus.UNKNOWN and coverage_reason is None:
+                raise ValidationError("Для partial/complete требуется основание.")
+            if coverage == CoverageStatus.COMPLETE and status != RunStatus.SUCCEEDED:
+                raise ValidationError("complete допустим только при succeeded.")
+            if (status == RunStatus.FAILED) != (error_code is not None):
+                raise ValidationError("error_code требуется только для failed.")
+            finished = self._service_time()
+            if finished < current.started_at:
+                raise ValidationError("Часы завершения раньше начала запуска.")
+            self._connection.execute(
+                "UPDATE runs SET status=?,finished_at=?,coverage_status=?,coverage_reason=?,error_code=? "
+                "WHERE id=?", (str(status), _utc_text(finished), str(coverage),
+                               coverage_reason, error_code, run_id),
+            )
+            result = self._fetch_run(run_id)
+        return result
 
     def close(self) -> None:
         """Закрыть соединение; незавершённая SQL-транзакция откатывается."""
@@ -99,11 +242,14 @@ class Store:
         self.close()
 
 
-def open_store(path: str | Path, create: bool = False) -> Store:
+def open_store(path: str | Path, create: bool = False, *,
+               clock: Callable[[], datetime] | None = None) -> Store:
     """Открыть локальную БД; create разрешает создание файла/схемы, не перезапись."""
     if (not isinstance(path, (str, Path)) or not str(path)
             or "\x00" in str(path) or type(create) is not bool):
         raise ValidationError("Ожидаются путь к файлу и логический параметр create.")
+    if clock is not None and not callable(clock):
+        raise ValidationError("clock должен быть функцией без аргументов.")
     target = Path(path).absolute()
     if str(target).startswith(("\\\\", "//")) or target.name == ":memory:":
         raise ValidationError("Требуется файл на локальном диске.")
@@ -147,7 +293,7 @@ def open_store(path: str | Path, create: bool = False) -> Store:
         if connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
             raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
         connection.execute("PRAGMA synchronous = FULL")
-        return Store(connection)
+        return Store(connection, clock=clock if clock is not None else _now_utc)
     except sqlite3.Error as exc:
         if connection is not None:
             connection.close()

@@ -18,4 +18,12 @@ class UnsupportedSchemaError(StorageError):
 
 
 class ValidationError(StorageError):
-    """Некорректные параметры открытия."""
+    """Некорректные входные данные хранилища."""
+
+
+class RunNotFoundError(StorageError):
+    """Запуск с указанным ключом не найден."""
+
+
+class RunStateError(StorageError):
+    """Недопустимый переход состояния или повторное завершение запуска."""
