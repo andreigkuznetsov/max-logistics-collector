@@ -1,5 +1,7 @@
 # Python environments, caches and builds
 .venv/
+.venv-*/
+/.local-python/
 venv/
 env/
 __pycache__/
