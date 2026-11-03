@@ -34,6 +34,7 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 - [Первое наблюдение нового сообщения и retry](first-observation.md)
 - [Объединение наблюдений и последующие версии](merge-observations.md)
 - [Публичное чтение и модели результатов](read-api.md)
+- [Проект безопасного открытия после аварии — предложение](recovery-design.md)
 - [Контракты модулей и API](module-contracts.md)
 - [Сбор и границы известных фактов](collection.md)
 - [Эксплуатация и восстановление](operations.md)
@@ -43,6 +44,7 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 - [Решение 003: целостность и транзакции — предложение](decisions/003-integrity.md)
 - [Решение 004: изменения, доступность и перепроверка](decisions/004-editing-and-availability.md)
 - [Решение 005: технические, продуктовые и будущие решения](decisions/005-pending-approval.md)
+- [Решение 006: offline recovery в новую копию — предложение](decisions/006-recovery-copy.md)
 
 Создание схемы не завершает реализацию шага 2.
 Будущие изменения документации вносятся вместе с соответствующим кодом в одном PR.
