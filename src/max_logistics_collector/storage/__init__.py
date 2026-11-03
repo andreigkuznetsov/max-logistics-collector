@@ -11,8 +11,16 @@ from .errors import (
 )
 from .sqlite import Store, open_store
 from .models import Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus
+from .observations import (
+    MessageKey, TextReading, AuthorReading, MessageTimeReading, AvailabilityReading,
+    SourceEditEvidence, MessageObservation, ObservationResult,
+)
+from .errors import ScopeMismatchError, IdempotencyConflictError, UnsupportedObservationError
 
 __all__ = [
+    'MessageKey', 'TextReading', 'AuthorReading', 'MessageTimeReading', 'AvailabilityReading',
+    'SourceEditEvidence', 'MessageObservation', 'ObservationResult', 'ScopeMismatchError',
+    'IdempotencyConflictError', 'UnsupportedObservationError',
     "Store", "open_store", "StorageError", "StorageBusyError",
     "DatabaseNotFoundError", "UnsupportedSchemaError", "ValidationError",
     "RunNotFoundError", "RunStateError", "RunScope", "RequestedPeriod", "RunRecord",
