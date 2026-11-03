@@ -326,3 +326,93 @@ def test_source_edit_events_history_scope_and_unknown_edit_time(store):
     # Ключ события другого сообщения не участвует в дедупликации.
     other=replace(observation(source_edit=edit_a),key=replace(KEY,source_message_id='other'))
     assert opened.observe(run,'other-message',other).result=='inserted'
+
+
+@pytest.mark.parametrize('changed_text', [False, True])
+@pytest.mark.parametrize('next_time', [None, MessageTimeReading('synthetic unknown time'),
+    MessageTimeReading('synthetic new known time', '2030-01-31T13:00', 'minute', '+04:00')],
+    ids=['absent', 'unknown', 'known'])
+def test_new_edit_preserves_last_known_time_and_original_payload(store, changed_text, next_time):
+    opened, run = store
+    known = MessageTimeReading('synthetic original time', '2030-01-30T12:34:56', 'second', '+03:00')
+    first = observation(source_edit=SourceEditEvidence('event-a', 'synthetic A', known))
+    initial = opened.observe(run, 'first', first)
+    previous = snapshot(opened)
+    later = replace(observation('changed' if changed_text else 'original'),
+                    observed_at=T + timedelta(hours=1),
+                    source_edit=SourceEditEvidence('event-b', 'synthetic B', next_time))
+    result = opened.observe(run, 'next', later)
+    assert (result.result, result.effective_revision, result.message_id, result.conflicts) == (
+        'updated', 2, initial.message_id, ())
+    history = versions(opened)
+    assert len(history) == 2
+    assert history[0]['source_edit_event_key'] == 'event-a'
+    current = history[-1]
+    expected_time = next_time if next_time is not None and next_time.precision != 'unknown' else known
+    assert tuple(current['source_edited_at_' + field] for field in ('raw', 'value', 'precision', 'zone')) == (
+        expected_time.raw, expected_time.value, expected_time.precision, expected_time.zone)
+    assert current['source_edit_event_key'] == 'event-b'
+    assert current['source_edit_evidence_raw'] == 'synthetic B'
+    assert current['last_source_edit_detected_at'] == '2030-02-01T01:00:00.000000Z'
+    assert current['text'] == ('changed' if changed_text else 'original')
+    assert current['last_content_change_detected_at'] == (
+        '2030-02-01T01:00:00.000000Z' if changed_text else None)
+    assert current['created_by_observation_id'] == result.observation_id
+    after = snapshot(opened)
+    assert after['observations'][0] == previous['observations'][0]
+    assert after['message_versions'][0] == previous['message_versions'][0]
+    assert opened._connection.execute('SELECT effective_revision FROM observations ORDER BY id').fetchall() == [(1,), (2,)]
+    payload = json.loads(opened._connection.execute('SELECT payload_json FROM observations WHERE id=?',
+                                                   (result.observation_id,)).fetchone()[0])
+    expected_payload = json.loads(later.payload())['source_edit']
+    assert payload['source_edit'] == expected_payload
+    # Прежнее известное время не приписывается новому событию в его свидетельстве.
+    if next_time is not None and next_time.precision == 'unknown':
+        assert payload['source_edit']['edited_time']['value'] is None
+        assert payload['source_edit']['edited_time']['raw'] == 'synthetic unknown time'
+    opened.finish_run(run, 'succeeded')
+    before_retry = snapshot(opened)
+    assert opened.observe(run, 'next', later) == result
+    assert snapshot(opened) == before_retry
+    assert opened._connection.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+def test_new_event_unknown_time_does_not_invent_initial_time(store):
+    opened, run = store
+    opened.observe(run, 'first', observation())
+    later = observation(source_edit=SourceEditEvidence('event-b', 'synthetic B',
+                                                       MessageTimeReading('synthetic unknown time')))
+    result = opened.observe(run, 'next', later)
+    assert result.result == 'updated'
+    current = versions(opened)[-1]
+    assert tuple(current['source_edited_at_' + field] for field in ('raw', 'value', 'precision', 'zone')) == (
+        None, None, 'unknown', None)
+    assert current['source_edit_event_key'] == 'event-b'
+    payload = json.loads(opened._connection.execute('SELECT payload_json FROM observations WHERE id=?',
+                                                   (result.observation_id,)).fetchone()[0])
+    assert payload['source_edit']['edited_time']['raw'] == 'synthetic unknown time'
+    before = snapshot(opened)
+    assert opened.observe(run, 'next', later) == result
+    assert snapshot(opened) == before
+
+
+def test_stale_observation_from_other_run_is_atomic_and_retry_is_historical(store):
+    opened, first_run = store
+    other_run = opened.start_run(RunScope('max', 'max_link', KEY.chat_id), 'bot')
+    first = observation()
+    initial = opened.observe(first_run, 'first', first)
+    newer = replace(observation('newer'), observed_at=T + timedelta(hours=1))
+    updated = opened.observe(other_run, 'newer', newer)
+    before = snapshot(opened)
+    with pytest.raises(StaleObservationError):
+        opened.observe(first_run, 'stale-new-key', first)
+    assert snapshot(opened) == before
+    assert not opened._connection.in_transaction
+    opened.finish_run(first_run, 'succeeded')
+    before_retry = snapshot(opened)
+    assert opened.observe(first_run, 'first', first) == initial
+    assert snapshot(opened) == before_retry
+    # Равное время допустимо и в другом запуске; после отказа соединение работает.
+    result = opened.observe(other_run, 'equal', newer)
+    assert (result.result, result.effective_revision) == ('no_change', updated.effective_revision)
+    assert len(versions(opened)) == 2

@@ -69,6 +69,8 @@ def merge_snapshot(current, observation, previous_event):
             snapshot.update(source_edit_event_key=edit.event_key,
                             source_edit_evidence_raw=edit.raw,
                             last_source_edit_detected_at=observed)
-            if edit.edited_time is not None:
+            # Снимок хранит последнее известное время, а не обязательно время
+            # нового события. Его неизвестная группа остаётся в payload.
+            if edit.edited_time is not None and edit.edited_time.precision != 'unknown':
                 snapshot.update(_time_fields(edit.edited_time, 'source_edited_at'))
     return snapshot, tuple(conflicts)
