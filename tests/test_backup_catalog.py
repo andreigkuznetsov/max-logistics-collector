@@ -183,7 +183,13 @@ def test_retired_deletion_failure_is_warning_not_rollback(ready,monkeypatch):
 
 @pytest.mark.parametrize('point',['copy','before-index','after-index'])
 def test_process_kill_and_retry(ready,tmp_path,point):
-    _,profile,sid=ready;bid=str(uuid4());signal=tmp_path/'ready.signal'
+    source,profile,sid=ready;bid=str(uuid4());signal=tmp_path/'ready.signal'
+    if point=='copy':
+        # More than 64 SQLite pages: signal from a real, incomplete backup step.
+        with managed.managed_open(sid,profile_dir=profile) as store:
+            store.observe(3,'large',MessageObservation(
+                MessageKey('max','max_link','Synthetic','Large'),T,TextReading('complete','x'*1_000_000)))
+    source_before=source.read_bytes()
     code=r'''
 import sys,time
 from pathlib import Path
@@ -193,9 +199,11 @@ def wait():
  Path(signal).write_text('reached')
  while True:time.sleep(.02)
 if point=='copy':
- original=backup._copy
- def operation(*args):wait()
- backup._copy=operation
+ original=backup._Deadline.progress
+ def operation(self,status,remaining,total):
+  if status==0 and remaining>0:wait()
+  return original(self,status,remaining,total)
+ backup._Deadline.progress=operation
 else:
  original=c._replace_index
  def operation(*args,**kwargs):
@@ -206,7 +214,9 @@ else:
  c._replace_index=operation
 with managed.managed_open(sid,profile_dir=profile) as store:store.publish_backup(bid)
 '''
-    with managed.managed_open(sid,profile_dir=profile) as store:first=publish(store)
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        first=publish(store);second=publish(store)
+    prior_files={b:raw_files(root(ready)/b) for b in (first.backup_id,second.backup_id)}
     child=subprocess.Popen([sys.executable,'-c',code,str(profile),sid,bid,point,str(signal)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     try:
         deadline=time.monotonic()+15
@@ -215,17 +225,36 @@ with managed.managed_open(sid,profile_dir=profile) as store:store.publish_backup
             if time.monotonic()>deadline:pytest.fail('Child did not reach publication boundary')
             time.sleep(.02)
         # Child has reached the precise operation and still owns the real gate.
-        contender=subprocess.run([sys.executable,'-c',"from max_logistics_collector.access import session_gate,AccessBusyError\nimport sys\ntry:\n with session_gate(profile_dir=sys.argv[1],timeout=0):sys.exit(3)\nexcept AccessBusyError:sys.exit(0)",str(profile)],capture_output=True,timeout=5)
+        contender=subprocess.run([sys.executable,'-c',"from max_logistics_collector.access import AccessBusyError\nfrom max_logistics_collector.managed import managed_open\nimport sys\ntry:\n with managed_open(sys.argv[2],profile_dir=sys.argv[1],timeout=0):sys.exit(3)\nexcept AccessBusyError:sys.exit(0)",str(profile),sid],capture_output=True,timeout=5)
         assert contender.returncode==0
         child.kill();child.communicate(timeout=5)
+        # Do not open the incomplete target with SQLite (it may have a journal).
+        staging=root(ready)/('.attempt-'+bid);final=root(ready)/bid
+        residue=raw_files(staging if point=='copy' else final)
+        if point=='copy':
+            assert (staging/'database.sqlite3').is_file()
+            assert 'manifest.json' not in residue and not final.exists()
+        else:
+            assert not staging.exists()
+            assert set(residue)=={'database.sqlite3','manifest.json','validation.json'}
         with managed.managed_open(sid,profile_dir=profile) as store:
             idx=store.backup_catalog()
-            assert idx['generation']==(2 if point=='after-index' else 1)
+            assert idx['generation']==(3 if point=='after-index' else 2)
+            assert idx['latest']['backup_id']==(bid if point=='after-index' else second.backup_id)
+            assert idx['previous']['backup_id']==(second.backup_id if point=='after-index' else first.backup_id)
+            assert raw_files(staging if point=='copy' else final)==residue
+            for b,files in prior_files.items():assert raw_files(root(ready)/b)==files
+            key=MessageKey('max','max_link','Synthetic','ID')
+            for name in ('latest','previous'):
+                with open_store(root(ready)/idx[name]['backup_id']/'database.sqlite3') as copy:
+                    assert [v.text for v in copy.list_versions(key)]==['\u03a9','second','']
+                    assert [o.effective_revision for o in copy.list_run_observations(1)]==[1,2,2,3]
+            assert source.read_bytes()==source_before
             assert (root(ready)/first.backup_id).exists()
             if point=='copy':
                 with pytest.raises(catalog.CatalogError):store.publish_backup(bid)
-                assert publish(store).generation==2
-            else:assert store.publish_backup(bid).generation==2
+                assert publish(store).generation==3
+            else:assert store.publish_backup(bid).generation==3
     finally:
         if child.poll() is None:child.kill();child.communicate(timeout=5)
 
@@ -291,3 +320,137 @@ def test_retry_does_not_accept_bool_as_run_id(ready):
         with pytest.raises(catalog.CatalogError):
             store.publish_backup(result.backup_id,trigger='run',run_id=True)
         assert raw_files(root(ready))==before
+
+@pytest.mark.parametrize('run_id',[True,1.0])
+def test_coverage_run_id_requires_exact_json_type(ready,run_id):
+    _,profile,sid=ready
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        result=publish(store);r=root(ready);folder=r/result.backup_id
+        manifest=load(folder/'manifest.json')
+        manifest['coverage_evidence'][0]['run_id']=run_id
+        raw=catalog._json(manifest);(folder/'manifest.json').write_bytes(raw)
+        index=load(r/'index.json')
+        index['latest']['manifest_sha256']=catalog._hash(raw)
+        (r/'index.json').write_bytes(catalog._json(index))
+        before=raw_files(r)
+        with pytest.raises(catalog.CatalogError):store.publish_backup(result.backup_id)
+        assert raw_files(r)==before
+
+
+def test_deeply_nested_index_is_safe_catalog_error(ready):
+    _,profile,sid=ready
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        publish(store);r=root(ready)
+        (r/'index.json').write_text('['*2000+'0'+']'*2000,encoding='ascii')
+        before=raw_files(r)
+        with pytest.raises(catalog.CatalogError):store.backup_catalog()
+        assert raw_files(r)==before
+
+
+def test_manifest_base_index_must_match_previous_publication(ready):
+    _,profile,sid=ready
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        publish(store);publish(store);result=publish(store)
+        r=root(ready);folder=r/result.backup_id
+        manifest=load(folder/'manifest.json');index=load(r/'index.json')
+        fake=str(uuid4())
+        manifest['base_index']['previous']['backup_id']=fake
+        index['retired_ids']=[fake]
+        raw=catalog._json(manifest);(folder/'manifest.json').write_bytes(raw)
+        index['latest']['manifest_sha256']=catalog._hash(raw)
+        (r/'index.json').write_bytes(catalog._json(index))
+        before=raw_files(r)
+        with pytest.raises(catalog.CatalogError):store.backup_catalog()
+        assert raw_files(r)==before
+
+
+def _junction(link,destination):
+    result=subprocess.run(['cmd.exe','/c','mklink','/J',str(link),str(destination)],
+                          capture_output=True,timeout=5)
+    assert result.returncode==0,'Synthetic junction setup failed'
+    assert link.is_junction()
+
+
+def test_windows_junction_read_is_rejected_without_changes(ready):
+    _,profile,sid=ready
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        result=publish(store);r=root(ready);folder=r/result.backup_id
+        kept=r/('kept-'+result.backup_id)
+        assert folder.parent==r and kept.parent==r
+        folder.rename(kept)
+        try:
+            _junction(folder,kept)
+            before=raw_files(kept);index_before=(r/'index.json').read_bytes()
+            with pytest.raises(catalog.CatalogError):store.backup_catalog()
+            assert raw_files(kept)==before and (r/'index.json').read_bytes()==index_before
+        finally:
+            if folder.is_junction():folder.rmdir()  # unlink junction, never recurse
+            kept.rename(folder)
+
+
+def test_cleanup_junction_after_publication_never_deletes_destination(ready,monkeypatch,tmp_path):
+    _,profile,sid=ready;outside=tmp_path/'outside';private_directory(outside,exclusive=True)
+    for name in ('database.sqlite3','manifest.json','validation.json'):(outside/name).write_bytes(b'synthetic external sentinel')
+    before=raw_files(outside);original=catalog._delete_retired;links=[]
+    def redirected(r,ref):
+        folder=r/ref['backup_id'];kept=r/('kept-'+ref['backup_id'])
+        assert folder.parent==r and kept.parent==r
+        folder.rename(kept);_junction(folder,outside);links.append(folder)
+        return original(r,ref)
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        publish(store);second=publish(store)
+        monkeypatch.setattr(catalog,'_delete_retired',redirected)
+        try:
+            result=publish(store)
+            assert result.generation==3 and result.previous==second.backup_id and result.cleanup_warning
+            assert store.backup_catalog()['latest']['backup_id']==result.backup_id
+            assert raw_files(outside)==before
+        finally:
+            for link in links:
+                if link.is_junction():link.rmdir()
+
+
+@pytest.mark.parametrize('identifier',['../outside','..\\outside','C:\\outside','id:stream'])
+def test_invalid_reference_never_escapes_catalog(ready,identifier,tmp_path):
+    _,profile,sid=ready;outside=tmp_path/'outside';outside.write_bytes(b'synthetic preserved')
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        publish(store);r=root(ready);index=load(r/'index.json')
+        index['latest']['backup_id']=identifier;(r/'index.json').write_bytes(catalog._json(index))
+        before=raw_files(r)
+        with pytest.raises(catalog.CatalogError):publish(store)
+        assert raw_files(r)==before and outside.read_bytes()==b'synthetic preserved'
+
+
+def test_partial_cleanup_failure_is_publication_with_warning(ready,monkeypatch):
+    _,profile,sid=ready;original=Path.unlink
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        first=publish(store);second=publish(store);r=root(ready)
+        def denied(path,*args,**kwargs):
+            if path==r/first.backup_id/'manifest.json':raise PermissionError('synthetic cleanup failure')
+            return original(path,*args,**kwargs)
+        monkeypatch.setattr(Path,'unlink',denied)
+        result=publish(store)
+        assert result.cleanup_warning and result.previous==second.backup_id
+        assert not (r/first.backup_id/'database.sqlite3').exists()
+        assert (r/first.backup_id/'manifest.json').is_file()
+        assert store.backup_catalog()['latest']['backup_id']==result.backup_id
+
+
+def test_snapshot_coverage_preserves_scope_adapter_and_overlaps(ready):
+    _,profile,sid=ready
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        scope=RunScope('max','max_link','Other synthetic chat')
+        run=store.start_run(scope,'bot',RequestedPeriod(T,T+timedelta(days=1)))
+        store.finish_run(run,'succeeded','complete','synthetic complete other scope')
+        result=publish(store,trigger='run',run_id=run)
+        manifest=load(root(ready)/result.backup_id/'manifest.json')
+        evidence=manifest['coverage_evidence']
+        assert [(r['run_id'],r['source_system'],r['identity_namespace'],r['chat_id'],r['adapter'],r['coverage']) for r in evidence]==[
+            (1,'max','max_link','Synthetic','browser','complete'),
+            (2,'max','max_link','Synthetic','browser','partial'),
+            (3,'max','max_link','Synthetic','bot','unknown'),
+            (4,'max','max_link','Other synthetic chat','bot','complete')]
+        assert evidence[0]['requested_from']==evidence[1]['requested_from']
+        assert evidence[0]['requested_to']==evidence[1]['requested_to']
+        assert (manifest['trigger_run_id'],manifest['coverage'])==(4,'complete')
+        assert store.backup_catalog()['latest']['backup_id']==result.backup_id

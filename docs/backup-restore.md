@@ -139,7 +139,9 @@ Manifest B2 format=1 (отдельно от SQLite v1 и descriptor format):
 
 Единый `index.json` version=1/storage_id/generation/latest/previous/retired_ids содержит ссылки на
 backup_id и хеш manifest. Retired UUID сохраняются для запрета повторной ротации
-уже выбывшей попытки. Точный формат, ACL и обработка отказов — [контракт B2](backup-catalog.md). Публикация под тем же gate: проверить staging → закрыть
+уже выбывшей попытки. Текущий index и latest.base_index должны соответствовать
+публикациям обоих сохранённых manifest; coverage_evidence сверяется со снимком
+с сохранением JSON-типов. Точный формат, ACL и обработка отказов — [контракт B2](backup-catalog.md). Публикация под тем же gate: проверить staging → закрыть
 все handles → опубликовать неизменяемый каталог попытки → атомарно заменить index
 через уникальный соседний temp + replace. До замены действуют прежние latest/previous.
 После замены latest=new, previous=old.latest. Если ответ потерян, перечитать index

@@ -171,26 +171,32 @@ def _validate_attempt(view,owner,folder,deadline,expected_ref=None):
     with backup._owned_connection(owner,database,'ro',deadline) as connection:
         backup._validate(connection,report['data_sha256'],deadline)
         runs=_runs(connection)
-    if runs!=manifest['coverage_evidence']: raise CatalogError('Coverage does not match snapshot')
+    if _json(runs)!=_json(manifest['coverage_evidence']):
+        raise CatalogError('Coverage does not match snapshot values and JSON types')
     status,coverage,reason=_trigger(manifest['trigger'],manifest['trigger_run_id'],runs)
     if (status,coverage,reason)!=(manifest['status'],manifest['coverage'],manifest['coverage_reason']):
         raise CatalogError('Trigger metadata mismatch')
     deadline.check()
     return manifest,{'backup_id':manifest['backup_id'],'manifest_sha256':_hash(raw)}
 
+def _publication_index(manifest,ref):
+    base=manifest['base_index']
+    return {'version':1,'storage_id':manifest['storage_id'],
+            'generation':manifest['index_generation'],'latest':ref,
+            'previous':base['latest'],
+            'retired_ids':base['retired_ids']+([base['previous']['backup_id']] if base['previous'] else [])}
+
+
 def _read(view,owner,root,deadline):
     value,_=_load(root/'index.json'); value=_index(value,owner._descriptor.storage_id)
+    expected=value
     for name in ('latest','previous'):
         ref=value[name]
         if ref is not None:
             manifest,_=_validate_attempt(view,owner,root/ref['backup_id'],deadline,ref)
-            if manifest['index_generation']!=value['generation']-(name=='previous'):
-                raise CatalogError('Index and manifest generation mismatch')
-            if name=='latest':
-                base=manifest['base_index']
-                expected_retired=base['retired_ids']+([base['previous']['backup_id']] if base['previous'] else [])
-                if base['latest']!=value['previous'] or expected_retired!=value['retired_ids']:
-                    raise CatalogError('Contradictory index history')
+            if _publication_index(manifest,ref)!=expected:
+                raise CatalogError('Contradictory index publication history')
+            expected=manifest['base_index']
     return value
 
 def _result(index,backup_id,warning=False):

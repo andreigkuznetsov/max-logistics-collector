@@ -1,4 +1,6 @@
-B2: **30 целевых passed (73.68 s), 503 полного набора passed (473.27 s)**; pip check успешен. CPython 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045, NTFS.
+Повторное review B2: **42 целевых passed (108.49 s), 515 полного набора passed (474.90 s)**, pip check успешен. Отдельно до них прошли 13 узких проверок исправлений. Подробности и разделение реальных операций/инъекций — [backup-catalog.md](backup-catalog.md#повторное-review-b2).
+
+B2 до повторного review: **30 целевых passed (73.68 s), 503 полного набора passed (473.27 s)**; pip check успешен. CPython 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045, NTFS.
 
 B2: синтетическая матрица публикации, ротации и process-kill — [backup-catalog.md](backup-catalog.md). Результаты B1 ниже получены ранее и не являются новым прогоном B2.
 
