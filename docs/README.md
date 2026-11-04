@@ -1,5 +1,8 @@
 # Техническая документация
 
+P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реализованы
+как явный API; managed opening, recovery и активация ещё не реализованы.
+
 Шаг 2: SQLite-хранилище сообщений, наблюдений и истории изменений.
 
 ## Статусы
