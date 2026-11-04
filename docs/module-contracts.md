@@ -3,6 +3,12 @@
 Отдельный модуль `max_logistics_collector.access`: явные session_gate и
 экспериментальный freeze_files; [сигнатуры, ошибки и интеграция](session-gate.md).
 Store/open_store и CLI не захватывают gate автоматически.
+`max_logistics_collector.managed` реализует bootstrap_store/rebind_store и
+managed_open с явным storage_id; [модели, ошибки и ресурсный контракт P2](managed-opening.md).
+При выходе managed-представление отзывается. Неподтверждённое закрытие сохраняет
+pin/gate у явного PendingManagedClose до retry_close; ошибки тела и cleanup
+сохраняются в группе. Низкоуровневый Store не меняется.
+`storage.health` проверяет прикладную историю приватного снимка для bootstrap.
 
 Модели и методы — технический проект. Правила конфликтов имени и объединения
 времени **согласованы пользователем 2026-11-03**. Реализованы open_store, Store.close,

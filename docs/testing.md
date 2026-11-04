@@ -17,6 +17,30 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 
 ## Матрица проверок по этапам
 
+### P2: descriptor и здоровое managed opening
+
+Регрессии отказа cleanup используют реальное SQLite с узкими инъекциями в
+Store.close/окончательный close: отказ до закрытия, после закрытия, отказ
+дополнительного закрытия, сочетания с ошибкой тела и обычный выход. Проверяются
+отозванные публичные операции, реальное состояние соединения, subprocess gate,
+сохранённый identity pin и явный ограниченный retry владельца. Ошибка тела не
+теряется при cleanup: обе ошибки доступны в группе. Это не естественные отказы
+SQLite/диска; GC не используется для освобождения защиты.
+После исправления ревью: 64 целевых passed (54.71 s), 414 полного набора passed
+(210.86 s), pip check — No broken requirements found. Windows 10 x64 10.0.19045 /
+CPython 3.14.10 AMD64 / SQLite 3.50.4; остальные платформы не проверены.
+
+`tests/test_managed.py`: bootstrap/rebind и managed_open через публичные операции,
+строгий JSON/UUID/file identity, ошибки публикации и process-kill до/после неё,
+no-overwrite, потеря регистрации, sidecars/чужая/новая/повреждённая БД без изменений,
+контроль цепочки версий/creator/effective_revision/seen/payload в приватной памяти,
+ресурсы при ошибках и gate до закрытия SQLite, два конкурирующих процесса.
+[Контракт, команды и ограничения P2](managed-opening.md). Это не проверка recovery,
+не защита от неконтролируемых сторонних клиентов и не реализация Issue #7.
+Прежний прогон до исправления cleanup, 04.11.2026: CPython 3.14.10 AMD64 / SQLite 3.50.4 / Windows 10 x64 10.0.19045,
+NTFS: 57 целевых тестов passed (46.76 s), 407 полного набора passed (202.76 s),
+pip check — No broken requirements found. Server 2019/2022 и cross-session не проверены.
+
 ### P1: gate и freeze POC, 04.11.2026
 
 Реализованы явные session_gate и freeze_files, [контракт и сценарии](session-gate.md).
