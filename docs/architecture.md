@@ -1,5 +1,9 @@
 # Архитектура
 
+Эксперимент E1: `experiment` → `max_browser`/Playwright → MessageObservation →
+публичный Store под managed_open/gate. [Схема и фактический статус](e1-runtime.md).
+Текущий DOM MAX/реальные два прохода не подтверждены; SQL-схема v1 не меняется.
+
 Актуальный согласованный проект эксплуатации: [backup и повторный сбор](backup-restore.md).
 Модули backup/catalog/restore/activation ещё не реализованы; автоматическое
 journal recovery отложено. Они используют существующие managed owner/gate,

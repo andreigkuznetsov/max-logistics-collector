@@ -1,0 +1,289 @@
+"""Pure parsing and a locally fulfilled synthetic page, never real MAX."""
+
+from datetime import UTC, datetime
+import json
+import os
+
+import pytest
+
+from max_logistics_collector.experiment import ExperimentError
+from max_logistics_collector.max_browser import (
+    BrowserAdapter, DomContract, fresh_link, load_contract, message_key,
+    parse_day, parse_offset, time_reading, validate_chat_url,
+)
+from max_logistics_collector.storage import RequestedPeriod, RunScope
+
+SCOPE = RunScope('max', 'max_link', 'SyntheticChat')
+PATTERN = r'https://web\.max\.ru/test/(?P<chat>[^/]+)/(?P<message>[^/?#]+)'
+
+
+@pytest.mark.parametrize('value', ['http://max.ru/x','https://evil.test','https://max.ru@evil.test',
+                                  'https://max.ru:444/x','file:///tmp/max.ru'])
+def test_origin_rejected(value):
+    with pytest.raises(ExperimentError):
+        validate_chat_url(value)
+
+
+def test_link_full_chat_case_and_message_identity():
+    first = message_key('https://web.max.ru/test/SyntheticChat/ID', PATTERN, SCOPE)
+    second = message_key('https://web.max.ru/test/SyntheticChat/id', PATTERN, SCOPE)
+    assert first != second
+    assert first.source_message_id == 'ID'
+    with pytest.raises(ExperimentError):
+        message_key('https://web.max.ru/test/syntheticchat/ID', PATTERN, SCOPE)
+
+
+class ClipboardPage:
+    def __init__(self):
+        self.value = 'PRIVATE-OLD-CLIPBOARD'
+        self.reads = []
+    def evaluate(self, script, value=None):
+        if 'writeText' in script:
+            self.value = value
+        else:
+            self.reads.append(self.value)
+            return self.value
+    def wait_for_timeout(self, delay):
+        pass
+
+
+def test_stale_clipboard_not_read_and_same_link_can_be_copied_again():
+    page = ClipboardPage()
+    link = 'https://web.max.ru/test/SyntheticChat/ID'
+    for _ in range(2):
+        key = fresh_link(page, lambda: setattr(page, 'value', link),
+                        lambda value: message_key(value, PATTERN, SCOPE), 100)
+        assert key.source_message_id == 'ID'
+    assert page.reads == [link, link]
+
+
+def test_copy_did_not_happen_does_not_adopt_old_clipboard():
+    page = ClipboardPage()
+    with pytest.raises(ExperimentError, match='no_fresh_link'):
+        fresh_link(page, lambda: None, lambda value: pytest.fail('parse must not run'), 1)
+    assert all(value.startswith('e1-no-link-') for value in page.reads)
+
+
+@pytest.mark.parametrize('raw,year,expected', [
+    ('2030-01-02', None, '2030-01-02'), ('02.01.2030',None,'2030-01-02'),
+    ('2 января 2030',None,'2030-01-02'),('2 января',2030,'2030-01-02'),
+    ('Сегодня',None,'2030-01-03'),('Вчера',None,'2030-01-02'),
+])
+def test_days(raw,year,expected):
+    assert parse_day(raw,datetime(2030,1,3,tzinfo=UTC),year).isoformat()==expected
+
+
+def test_no_invented_year_seconds_zone_or_context():
+    with pytest.raises(ExperimentError):
+        parse_day('2 января',datetime(2030,1,3,tzinfo=UTC))
+    reading, value = time_reading(parse_day('2030-01-02',datetime.now(UTC)), ' 9:05 ')
+    assert reading.raw == ' 9:05 ' and reading.zone is None
+    assert reading.value=='2030-01-02T09:05' and reading.precision=='minute'
+    with pytest.raises(ExperimentError):
+        time_reading(value.date(),'9:05:07')
+
+
+@pytest.mark.parametrize('offset', ['03:00','+25:00','+03:99','SECRET'])
+def test_offset_invalid(offset):
+    with pytest.raises(ExperimentError):
+        parse_offset(offset)
+
+
+def test_contract_rejects_unknown_or_wrong_format(tmp_path):
+    p=tmp_path/'contract.json'
+    p.write_text(json.dumps({'format':True}),encoding='utf-8')
+    with pytest.raises(ExperimentError):
+        load_contract(p)
+    with pytest.raises(ExperimentError):
+        DomContract('#t','.m','.d','.text','.time',None,'no-groups')
+
+
+@pytest.fixture
+def local_page():
+    pw=pytest.importorskip('playwright.sync_api')
+    from pathlib import Path
+    browsers=Path(__file__).resolve().parents[1]/'.playwright'/'browsers'
+    if not browsers.exists():
+        pytest.skip('explicit local Chromium not installed')
+    old=os.environ.get('PLAYWRIGHT_BROWSERS_PATH')
+    os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(browsers)
+    try:
+        with pw.sync_playwright() as p:
+            browser=p.chromium.launch(headless=True)
+            try:
+                context=browser.new_context()
+                page=context.new_page()
+                # Every request is fulfilled locally; no request reaches MAX.
+                context.route('**/*',lambda route: route.fulfill(status=200,content_type='text/html',body='''
+<meta charset="utf-8"><style>.text{white-space:pre-wrap}</style>
+<h1 id="chat-title">Synthetic Chat</h1>
+<div id="timeline"><div class="day">2030-01-02</div>
+<div class="message" data-id="A"><span class="text">Пример 🧪</span><time>09:05</time><b>Автор</b></div>
+<div class="message" data-id="B"><span class="text"> </span><time>09:06</time></div></div>
+<script>
+let clip='PRIVATE-OLD';
+Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{clip=v},readText:async()=>clip}});
+document.querySelectorAll('.message').forEach(n=>n.addEventListener('contextmenu',e=>{
+e.preventDefault(); const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+b.onclick=async()=>{await navigator.clipboard.writeText('https://web.max.ru/test/SyntheticChat/'+n.dataset.id);b.remove()};
+document.body.append(b);
+}));
+</script>'''))
+                page.goto('https://web.max.ru/test/SyntheticChat')
+                yield page
+            finally:
+                browser.close()
+    finally:
+        if old is None: os.environ.pop('PLAYWRIGHT_BROWSERS_PATH',None)
+        else: os.environ['PLAYWRIGHT_BROWSERS_PATH']=old
+
+
+def contract(**overrides):
+    values=dict(timeline='#timeline',message='.message',day='.day',text='.text',
+                clock='time',author='b',link_pattern=PATTERN,timeout_ms=150,max_scrolls=2)
+    return DomContract(**(values|overrides))
+
+
+def adapter(page, **kwargs):
+    return BrowserAdapter(page,contract(**kwargs),SCOPE,
+        RequestedPeriod('2030-01-02T09:05+00:00','2030-01-02T09:07+00:00'),parse_offset('+00:00'))
+
+
+def test_actual_local_browser_dom_two_passes_and_unknown_author(local_page):
+    a=adapter(local_page)
+    first=list(a.read_pass(1));second=list(a.read_pass(2))
+    assert [x.key.source_message_id for x in first]==['A','B']
+    assert [x.payload() for x in first]==[x.payload() for x in second]
+    assert first[0].text.value=='Пример 🧪'
+    assert first[1].text.value==' ' and first[1].author is None
+    assert all(x.message_time.zone is None for x in first)
+
+
+def test_missing_day_fails_instead_of_inheriting(local_page):
+    local_page.locator('.day').evaluate('(n)=>n.remove()')
+    with pytest.raises(ExperimentError,match='day_separator_required'):
+        list(adapter(local_page).read_pass(1))
+
+
+def test_partial_and_explicit_empty_are_distinct(local_page):
+    local_page.locator('[data-id=A]').evaluate('(n)=>{const s=document.createElement("i");s.className="partial";n.append(s)}')
+    local_page.locator('[data-id=B]').evaluate('(n)=>{const s=document.createElement("i");s.className="empty";n.append(s);n.querySelector(".text").textContent=""}')
+    result=list(adapter(local_page,partial_text='.partial',empty_text='.empty').read_pass(1))
+    assert result[0].text.state=='partial'
+    assert result[1].text.state=='complete' and result[1].text.value==''
+
+
+def test_absent_text_not_confused_with_empty(local_page):
+    local_page.locator('[data-id=B] .text').evaluate('(n)=>n.remove()')
+    result=list(adapter(local_page).read_pass(1))
+    assert result[1].text.state=='absent' and result[1].text.value is None
+
+
+def test_ui_offset_filters_but_does_not_invent_source_zone(local_page):
+    a=BrowserAdapter(local_page,contract(),SCOPE,
+        RequestedPeriod('2030-01-02T06:05+00:00','2030-01-02T06:06+00:00'),parse_offset('+03:00'))
+    result=list(a.read_pass(1))
+    assert len(result)==1 and result[0].key.source_message_id=='A'
+    assert result[0].message_time.zone is None
+
+
+def test_synthetic_browser_to_real_store_two_passes(local_page, tmp_path):
+    if os.name != 'nt':
+        pytest.skip('Windows managed Store')
+    from contextlib import contextmanager
+    from max_logistics_collector.experiment import prepare, run_experiment
+    from max_logistics_collector.managed import managed_open
+    profile = tmp_path/'profile'
+    sid = prepare(tmp_path/'synthetic.sqlite3', profile)
+    @contextmanager
+    def factory():
+        yield adapter(local_page)
+    result = run_experiment(sid, profile, factory, SCOPE,
+        RequestedPeriod('2030-01-02T09:05+00:00','2030-01-02T09:07+00:00'))
+    assert result.second_results == {'no_change':2}
+    with managed_open(sid, profile_dir=profile) as store:
+        assert len(store.list_run_observations(result.run_ids[0]))==2
+        for record in store.list_run_observations(result.run_ids[1]):
+            assert record.effective_revision==1 and record.result=='no_change'
+
+
+def test_scroll_loads_history_and_repeated_dom_does_not_duplicate(local_page):
+    local_page.evaluate('''() => {
+        const root=document.querySelector('#timeline');
+        root.style.height='20px';root.style.overflow='auto';
+        let loaded=false;
+        root.addEventListener('scroll',()=>{
+            if (root.scrollTop===0 && !loaded) {
+                loaded=true;
+                const day=document.createElement('div');day.className='day';day.textContent='2030-01-02';
+                const msg=document.createElement('div');msg.className='message';
+                msg.innerHTML='<span class="text">older</span><time>09:04</time>';
+                msg.addEventListener('contextmenu',event=>{
+                    event.preventDefault();const b=document.createElement('button');
+                    b.textContent='Скопировать ссылку на сообщение';
+                    b.onclick=async()=>{await navigator.clipboard.writeText('https://web.max.ru/test/SyntheticChat/Older');b.remove()};
+                    document.body.append(b);
+                });
+                root.prepend(msg);root.prepend(day);
+            }
+        });
+    }''')
+    a=BrowserAdapter(local_page,contract(timeout_ms=1000,max_scrolls=3),SCOPE,
+        RequestedPeriod('2030-01-02T09:04+00:00','2030-01-02T09:07+00:00'),parse_offset('+00:00'))
+    result=list(a.read_pass(1))
+    assert {x.key.source_message_id for x in result}=={'A','B','Older'}
+    assert len(result)==3
+
+
+def test_preflight_checks_title_and_fresh_link(local_page):
+    a=BrowserAdapter(local_page,contract(chat_title='#chat-title'),SCOPE,
+        RequestedPeriod('2030-01-02T09:05Z','2030-01-02T09:07Z'),parse_offset('+00:00'),
+        expected_title='Synthetic Chat')
+    a.preflight()
+    a.expected_title='Wrong Chat'
+    with pytest.raises(ExperimentError,match='selected_chat_title_mismatch'):
+        a.preflight()
+
+
+def test_seek_newest_does_not_treat_link_position_as_period_anchor(local_page):
+    local_page.evaluate('''() => {
+        const root=document.querySelector('#timeline');
+        root.style.height='10px';root.style.overflow='auto';let loaded=false;
+        root.addEventListener('scroll',()=>{
+            if (!loaded && root.scrollTop>0) {
+                loaded=true;const newer=document.createElement('div');
+                newer.textContent='newer loaded batch';root.append(newer);
+            }
+        });
+    }''')
+    a=adapter(local_page,timeout_ms=500,max_scrolls=3)
+    a._seek_newest(a._timeline())
+    assert 'newer loaded batch' in local_page.locator('#timeline').inner_text()
+
+
+def test_batch_loaded_during_copy_is_rescanned(local_page, monkeypatch):
+    a=adapter(local_page,max_scrolls=3)
+    original=a._copy_key
+    added=False
+    def copy(node):
+        nonlocal added
+        key=original(node)
+        if not added:
+            added=True
+            local_page.evaluate('''() => {
+                const root=document.querySelector('#timeline');
+                const day=document.createElement('div');day.className='day';day.textContent='2030-01-02';
+                const msg=document.createElement('div');msg.className='message';
+                msg.innerHTML='<span class="text">new batch</span><time>09:05</time>';
+                msg.addEventListener('contextmenu',event=>{
+                    event.preventDefault();const b=document.createElement('button');
+                    b.textContent='Скопировать ссылку на сообщение';
+                    b.onclick=async()=>{await navigator.clipboard.writeText('https://web.max.ru/test/SyntheticChat/LateBatch');b.remove()};
+                    document.body.append(b);
+                });
+                root.prepend(msg);root.prepend(day);
+            }''')
+        return key
+    monkeypatch.setattr(a,'_copy_key',copy)
+    result=list(a.read_pass(1))
+    assert {x.key.source_message_id for x in result}=={'A','B','LateBatch'}
