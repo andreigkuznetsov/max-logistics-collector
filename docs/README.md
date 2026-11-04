@@ -3,6 +3,9 @@
 Актуальное решение от 04.11.2026: [проверенный backup и повторный сбор](backup-restore.md),
 [ADR 007](decisions/007-backup-and-recollection.md). Автоматическое journal recovery
 отложено; production epoch не используется. Backup/restore пока не реализованы.
+Согласовано [задание разового двухпроходного опыта Playwright → SQLite](playwright-sqlite-experiment.md)
+до B1–B5: отдельные тестовые БД/браузерный профиль, gate без обхода, при ошибке остановка.
+Это проект следующего PR, не выполненный эксперимент.
 
 P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реализованы
 как явный API. P2: [descriptor, bootstrap/rebind и managed opening](managed-opening.md)
