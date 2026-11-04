@@ -3,6 +3,8 @@
 P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реализованы
 как явный API. P2: [descriptor, bootstrap/rebind и managed opening](managed-opening.md)
 реализованы для здоровой локальной БД; recovery и активация ещё не реализованы.
+P3: [исследование namespace-предпосылки](capture-namespace-research.md) выявило
+контрпримеры; безопасный capture не реализован и не допущен к использованию.
 
 Шаг 2: SQLite-хранилище сообщений, наблюдений и истории изменений.
 

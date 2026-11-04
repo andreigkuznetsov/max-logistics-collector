@@ -17,6 +17,19 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 
 ## Матрица проверок по этапам
 
+### P3: prerequisite research, не реализация evidence-capture
+
+5 исследовательских тестов `test_capture_namespace_research.py` прошли (2.20 s)
+на Windows 10 x64 10.0.19045 / CPython 3.14.10 AMD64 / SQLite 3.50.4 / NTFS,
+TokenElevation=False. Реальные Windows handles, R/RH oplock и два subprocess
+воспроизводят ограничения namespace; обёртки только синхронизируют фактические
+результаты ОС. [Контрпримеры и границы](capture-namespace-research.md).
+Production capture, private ACL попыток, manifest, публикация CAPTURED и её
+ошибки/ENOSPC/process-crash не реализованы и не проверены. Зависимая реализация
+остановлена до доказательства guard. Эти пять passed не являются приёмкой P3.
+Новый полный набор после добавления исследований: 419 passed (224.43 s),
+pip check — No broken requirements found. Production-код и зависимости не менялись.
+
 ### P2: descriptor и здоровое managed opening
 
 Регрессии отказа cleanup используют реальное SQLite с узкими инъекциями в

@@ -221,6 +221,9 @@ Issue #7 принимает уже удерживаемый maintenance-token, �
 
 ## 5. Каталог попытки и доступ
 
+P3 пока не реализован: [исследование namespace и воспроизводимые контрпримеры](capture-namespace-research.md).
+Ниже — проект форматов/ACL, не уже создаваемые capture-каталоги или отчёты.
+
 Предлагаемый постоянный корень:
 `%LOCALAPPDATA%\max-logistics-collector\recovery\<storage_id>\<attempt_id>\`.
 Это **не** Git, .venv, temp, OneDrive или сетевой ресурс. Попытка создаётся новым UUID,
