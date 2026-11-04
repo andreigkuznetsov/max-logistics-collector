@@ -1,5 +1,9 @@
 # Прикладная целостность recovery-кандидата
 
+Актуальный путь — [backup/restore](backup-restore.md). Те же инварианты используются
+для проверки здорового backup и рабочей копии; они не требуют реализации journal
+worker. Согласованные равные observed_at и порядок observations.id сохраняются.
+
 Статус: **проверяющий связей реализован для приватного снимка bootstrap P2**,
 см. [managed opening](managed-opening.md). Recovery-worker ещё не реализован.
 Правила выводятся

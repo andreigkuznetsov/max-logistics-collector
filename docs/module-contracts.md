@@ -1,5 +1,11 @@
 # Контракты модулей
 
+Будущие внутренние операции managed-владельца для backup и restore описаны в
+[согласованном проекте](backup-restore.md). Их публичных методов пока нет:
+backup здорового соединения → проверенный каталог двух копий → подготовка
+кандидата → descriptor activation. Они не открывают аварийный source и не
+меняют running. Текущий Store/API и SQLite-схема v1 не изменены этим решением.
+
 Отдельный модуль `max_logistics_collector.access`: явные session_gate и
 экспериментальный freeze_files; [сигнатуры, ошибки и интеграция](session-gate.md).
 Store/open_store и CLI не захватывают gate автоматически.

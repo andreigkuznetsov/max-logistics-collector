@@ -1,8 +1,19 @@
 # Техническая документация
 
+Актуальное решение от 04.11.2026: [проверенный backup и повторный сбор](backup-restore.md),
+[ADR 007](decisions/007-backup-and-recollection.md). Автоматическое journal recovery
+отложено; production epoch не используется. Backup/restore пока не реализованы.
+Согласовано [задание разового двухпроходного опыта Playwright → SQLite](playwright-sqlite-experiment.md)
+до B1–B5: отдельные тестовые БД/браузерный профиль, gate без обхода, при ошибке остановка.
+Это проект следующего PR, не выполненный эксперимент.
+
 P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реализованы
 как явный API. P2: [descriptor, bootstrap/rebind и managed opening](managed-opening.md)
 реализованы для здоровой локальной БД; recovery и активация ещё не реализованы.
+P3: [исследование namespace-предпосылки](capture-namespace-research.md) выявило
+контрпримеры; безопасный capture не реализован и не допущен к использованию.
+Продолжение P3: [исследовательский epoch-протокол и срез C](capture-epoch-protocol.md).
+Итог: [пригодность production epoch не подтверждена; варианты дальнейшего плана](capture-epoch-decision.md).
 
 Шаг 2: SQLite-хранилище сообщений, наблюдений и истории изменений.
 
@@ -51,6 +62,7 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 - [Решение 004: изменения, доступность и перепроверка](decisions/004-editing-and-availability.md)
 - [Решение 005: технические, продуктовые и будущие решения](decisions/005-pending-approval.md)
 - [Решение 006: offline recovery — согласовано 04.11.2026, не реализовано](decisions/006-recovery-copy.md)
+- [Решение 007: backup и повторный сбор — согласовано 04.11.2026, не реализовано](decisions/007-backup-and-recollection.md)
 
 Создание схемы не завершает реализацию шага 2.
 Будущие изменения документации вносятся вместе с соответствующим кодом в одном PR.
