@@ -17,6 +17,19 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 
 ## Матрица проверок по этапам
 
+### P2: descriptor и здоровое managed opening
+
+`tests/test_managed.py`: bootstrap/rebind и managed_open через публичные операции,
+строгий JSON/UUID/file identity, ошибки публикации и process-kill до/после неё,
+no-overwrite, потеря регистрации, sidecars/чужая/новая/повреждённая БД без изменений,
+контроль цепочки версий/creator/effective_revision/seen/payload в приватной памяти,
+ресурсы при ошибках и gate до закрытия SQLite, два конкурирующих процесса.
+[Контракт, команды и ограничения P2](managed-opening.md). Это не проверка recovery,
+не защита от неконтролируемых сторонних клиентов и не реализация Issue #7.
+04.11.2026: CPython 3.14.10 AMD64 / SQLite 3.50.4 / Windows 10 x64 10.0.19045,
+NTFS: 57 целевых тестов passed (46.76 s), 407 полного набора passed (202.76 s),
+pip check — No broken requirements found. Server 2019/2022 и cross-session не проверены.
+
 ### P1: gate и freeze POC, 04.11.2026
 
 Реализованы явные session_gate и freeze_files, [контракт и сценарии](session-gate.md).

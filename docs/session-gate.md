@@ -109,9 +109,10 @@ sequenceDiagram
     end
 ```
 
-Сейчас gate используют только явные вызовы нового API и тесты. CLI, open_store,
+Gate используют явные вызовы access API, тесты и
+[P2 bootstrap/rebind/managed_open](managed-opening.md). CLI, open_store,
 Store и прямые SQLite-клиенты **не интегрированы**; схема v1 и их поведение не
-менялись. Управляемое открытие/descriptor — P2, evidence — P3, worker/recovery —
+менялись. Управляемое открытие/descriptor P2 реализовано отдельно, evidence — P3, worker/recovery —
 P4, активация — P5, безопасный поиск и завершение runs — отдельная Issue #7.
 Никакие статусы runs не меняются этим модулем.
 
