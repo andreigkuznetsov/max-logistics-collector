@@ -34,14 +34,46 @@ elif kind == 'freeze':
 elif kind == 'operations':
     p = pathlib.Path(path)
     outcomes = []
-    for action in (lambda: p.open('r+b').close(), lambda: p.unlink(),
-                   lambda: p.rename(p.with_name('renamed'))):
+    from max_logistics_collector.access import _api, _open
+    api = _api()
+    original = p.read_bytes()
+    def write_open():
+        handle = _open(api, p, 0xC0000000, 3, 3)
+        assert api.CloseHandle(handle)
+    def rename_restore():
+        renamed = p.with_name(p.name + '.renamed')
+        p.rename(renamed)
+        renamed.rename(p)
+    def unlink_restore():
+        p.unlink()
+        p.write_bytes(original)
+    for action in (write_open, rename_restore, unlink_restore):
         try:
             action()
             outcomes.append('allowed')
         except OSError as error:
             outcomes.append([error.errno, getattr(error, 'winerror', None)])
     print(json.dumps(outcomes), flush=True)
+elif kind == 'waiter':
+    import ctypes
+    import max_logistics_collector.access as access
+    real_api = access._api()
+    real_lock = real_api.LockFileEx
+    signalled = False
+    def observed_lock(*args):
+        global signalled
+        result = real_lock(*args)
+        error = ctypes.get_last_error()
+        if not result and error == 33 and not signalled:
+            signalled = True
+            print('contended', flush=True)
+        ctypes.set_last_error(error)
+        return result
+    real_api.LockFileEx = observed_lock
+    access._api = lambda: real_api
+    with access.session_gate(profile_dir=path, mode='maintenance', timeout=5):
+        print('ready', flush=True)
+        sys.stdin.readline()
 elif kind == 'trygate':
     from max_logistics_collector.access import AccessBusyError
     try:
@@ -54,8 +86,8 @@ elif kind == 'trywriter':
         db = sqlite3.connect(path, timeout=0.1)
         db.execute('BEGIN IMMEDIATE')
         db.execute('INSERT INTO items VALUES (3)')
-    except sqlite3.OperationalError:
-        print('blocked', flush=True)
+    except sqlite3.OperationalError as error:
+        print(json.dumps({'blocked': error.sqlite_errorcode}), flush=True)
     else:
         db.rollback()
         print('acquired', flush=True)
@@ -68,7 +100,7 @@ elif kind == 'trywriter':
 def child():
     children = []
 
-    def start(kind, path):
+    def start(kind, path, expected='ready'):
         process = subprocess.Popen([sys.executable, '-u', '-c', WORKER, kind, str(path)],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
@@ -78,7 +110,7 @@ def child():
         pool = concurrent.futures.ThreadPoolExecutor(1)
         future = pool.submit(process.stdout.readline)
         try:
-            assert future.result(timeout=10).strip() == 'ready'
+            assert future.result(timeout=10).strip() == expected
         except BaseException:
             process.kill()
             process.wait(timeout=5)
@@ -156,14 +188,15 @@ def test_freeze_blocks_other_process_file_operations(tmp_path, child, sidecars):
                                capture_output=True, text=True, timeout=10, check=True)
         outcomes = json.loads(probe.stdout)
         assert len(outcomes) == 3
-        assert all(value != 'allowed' and (value[0] == 13 or value[1] == 32)
-                   for value in outcomes)
+        assert all(value != 'allowed' and value[1] == 32 for value in outcomes)
     assert snapshot(tmp_path) == before
     release(process)
     assert snapshot(tmp_path) == before
     for path in paths:
-        with path.open('r+b'):
-            pass
+        probe = subprocess.run([sys.executable, '-c', WORKER, 'operations', str(path)],
+                               capture_output=True, text=True, timeout=10, check=True)
+        assert json.loads(probe.stdout) == ['allowed'] * 3
+    assert snapshot(tmp_path) == before
 
 
 def test_partial_acquisition_cleanup_and_absence(tmp_path, child):
@@ -187,9 +220,10 @@ def test_partial_acquisition_cleanup_and_absence(tmp_path, child):
         finally:
             pool.shutdown(wait=True)
         before = snapshot(tmp_path)
-        with pytest.raises(OSError):
+        with pytest.raises(OSError) as error:
             with freeze_files(main):
                 pytest.fail('journal writer not excluded')
+        assert error.value.winerror == 32
         assert snapshot(tmp_path) == before
         # Main handle acquired before failure was released.
         with main.open('r+b'):
@@ -222,22 +256,28 @@ def test_active_sqlite_writer_conflicts_with_freeze(tmp_path, child):
     with freeze_files(main):
         probe = subprocess.run([sys.executable, '-c', WORKER, 'trywriter', str(main)],
                                capture_output=True, text=True, timeout=10, check=True)
-        assert probe.stdout.strip() == 'blocked'
+        assert json.loads(probe.stdout) == {'blocked': sqlite3.SQLITE_READONLY}
+    probe = subprocess.run([sys.executable, '-c', WORKER, 'trywriter', str(main)],
+                           capture_output=True, text=True, timeout=10, check=True)
+    assert probe.stdout.strip() == 'acquired'
 
 
 def test_waiter_acquires_after_release(tmp_path, child):
-    import threading
-    process = child('session', tmp_path)
-    def signal():
-        process.stdin.write('\n')
-        process.stdin.flush()
-    timer = threading.Timer(0.15, signal)
-    timer.start()
+    owner = child('session', tmp_path)
+    # Report comes only AFTER real LockFileEx failed with ERROR_LOCK_VIOLATION.
+    waiter = child('waiter', tmp_path, expected='contended')
+    release(owner)
+    import concurrent.futures
+    pool = concurrent.futures.ThreadPoolExecutor(1)
     try:
-        with session_gate(profile_dir=tmp_path, mode='maintenance', timeout=3):
-            assert process.wait(timeout=3) == 0
+        assert pool.submit(waiter.stdout.readline).result(timeout=6).strip() == 'ready'
+    except BaseException:
+        waiter.kill()
+        waiter.wait(timeout=5)
+        raise
     finally:
-        timer.join(timeout=3)
+        pool.shutdown(wait=True)
+    release(waiter)
 
 
 def test_freeze_kill_releases_handles(tmp_path, child):
