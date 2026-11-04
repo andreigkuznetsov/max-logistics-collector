@@ -5,6 +5,7 @@ P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реали
 реализованы для здоровой локальной БД; recovery и активация ещё не реализованы.
 P3: [исследование namespace-предпосылки](capture-namespace-research.md) выявило
 контрпримеры; безопасный capture не реализован и не допущен к использованию.
+Продолжение P3: [исследовательский epoch-протокол и срез C](capture-epoch-protocol.md).
 
 Шаг 2: SQLite-хранилище сообщений, наблюдений и истории изменений.
 

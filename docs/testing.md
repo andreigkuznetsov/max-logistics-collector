@@ -19,6 +19,15 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 
 ### P3: prerequisite research, не реализация evidence-capture
 
+Продолжение: [epoch-протокол](capture-epoch-protocol.md) и
+`test_capture_epoch_research.py` (14 новых сценариев). Произвольные файловые
+операции отделены от настоящего SQLite writer. Oracle проверяет весь набор и
+логическую историю SQLite только на отдельной копии; source hot SQL не выполняется.
+Нет production capture и доказательства всех возможных interleavings.
+Итоговый новый исследовательский прогон: 19 passed (17.15 s), pip check успешен.
+Полный набор не повторялся: production/конфигурация/старые helpers не менялись.
+Прежние 419 passed (224.43 s) относятся к предыдущему head исследования.
+
 5 исследовательских тестов `test_capture_namespace_research.py` прошли (2.20 s)
 на Windows 10 x64 10.0.19045 / CPython 3.14.10 AMD64 / SQLite 3.50.4 / NTFS,
 TokenElevation=False. Реальные Windows handles, R/RH oplock и два subprocess

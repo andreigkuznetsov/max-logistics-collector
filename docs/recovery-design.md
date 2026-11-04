@@ -7,6 +7,8 @@ Worker, recovery и активация ещё не реализованы.
 P3 начат [исследованием namespace](capture-namespace-research.md): проверенные
 directory guards не подтвердили механизм безопасной публикации набора.
 Зависимая реализация capture остановлена, P3 не считается выполненным.
+Продолжение исследования: [одноразовый R-epoch и срез C](capture-epoch-protocol.md)
+выдержали выбранные расписания. Production guard/capture/publication ещё нет.
 Основание: main после PR #10, `0b78397c1bf88ad830b99eac7d813b10a1c6828e`.
 В PR #11 производственный код, DDL v1 и CLI не менялись. P1 добавляет отдельный
 модуль доступа, сохраняя код SQLite, DDL v1 и CLI без изменений.
