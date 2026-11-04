@@ -4,8 +4,9 @@
 [ADR 007](decisions/007-backup-and-recollection.md) согласованы 04.11.2026.
 Сравнение A/B/C ниже сохранено как основание решения; вопрос выбора дальнейшего
 пути уже решён. Journal recovery отложено, production epoch не используется;
-его пригодность остаётся неподтверждённой. Барьер до MAX теперь B1–B5 и #7,
-а не автоматическое восстановление аварийного комплекта.
+его пригодность остаётся неподтверждённой. Для регулярной работы план — B1–B5 и #7,
+а не автоматическое восстановление аварийного комплекта. Допуск разового опыта
+на тестовом хранилище обсуждается отдельно в §8.1 backup-restore.md.
 
 **Пригодность протокола для production capture не подтверждена**.
 Ограниченная проверка ordering завершена на исходном head PR #14
@@ -99,10 +100,10 @@ SQLite не меняет running на interrupted.
 
 ```mermaid
 flowchart TD
-    A[Bounded official-contract check] --> B[Required ordering not established]
-    B --> C[No production epoch or capture]
-    C --> D[Preserve source; refuse ambiguous recovery]
-    D --> E{Separate product decision}
-    E --> F[Keep recovery prerequisite; scope snapshot feasibility]
-    E --> G[Explicitly revise MVP crash-resumption requirement]
+    A[Ограниченная проверка контрактов Windows] --> B[Нужный порядок не подтверждён]
+    B --> C[Не использовать epoch в production]
+    C --> D[Сохранить исходники; отказ при неоднозначности]
+    D --> E[Последующее решение пользователя]
+    E --> F[Рабочий путь: проверенный backup и повторный сбор]
+    E --> G[Journal recovery отложено]
 ```
