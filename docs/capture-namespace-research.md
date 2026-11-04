@@ -142,7 +142,7 @@ flowchart TD
     B --> C[No mandatory child-name reservation confirmed]
     C --> D[Reproducible false all-absent map]
     D --> E[Stop dependent capture implementation]
-    E --> F[Prove epoch and consistent cut C or agree another mechanism]
+    E --> F[Epoch ordering unconfirmed; separate product decision]
     F --> G[Only after proof: capture copy, private ACL, manifest, publication tests]
     G --> H[CAPTURED is not recovery or activation]
 ```

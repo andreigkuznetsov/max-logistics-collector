@@ -19,6 +19,9 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 
 ### P3: prerequisite research, не реализация evidence-capture
 
+Итог ограниченной проверки источников: [production пригодность не подтверждена](capture-epoch-decision.md).
+Последнее уточнение только документационное; новых runtime-прогонов нет.
+
 Review head 5641690 выявил открытый ordering-переход user-visible pending →
 отсутствие произошедшей namespace mutation. Добавлен barrier непосредственно
 before_C: чистый epoch до конкурента, реальная операция завершена, app poll ещё

@@ -6,6 +6,7 @@ P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реали
 P3: [исследование namespace-предпосылки](capture-namespace-research.md) выявило
 контрпримеры; безопасный capture не реализован и не допущен к использованию.
 Продолжение P3: [исследовательский epoch-протокол и срез C](capture-epoch-protocol.md).
+Итог: [пригодность production epoch не подтверждена; варианты дальнейшего плана](capture-epoch-decision.md).
 
 Шаг 2: SQLite-хранилище сообщений, наблюдений и истории изменений.
 
