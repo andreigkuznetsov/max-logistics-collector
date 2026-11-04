@@ -39,8 +39,12 @@ def prepare(database, profile, *, browser_profile=None):
         if database.exists() or any(p.name != 'access.lock' for p in profile.iterdir()):
             raise ExperimentError('new_paths_required')
         database.parent.mkdir(parents=True, exist_ok=True)
-        with open_store(database, create=True):
-            pass
+        # create=True also accepts existing supported/empty files. Reserve the
+        # fresh name atomically first, so a file appearing after exists() is
+        # rejected instead of adopted. Keep the handle through initialization.
+        with database.open('xb'):
+            with open_store(database, create=True):
+                pass
         browser.mkdir(parents=True)
         # An interrupted setup is deliberately not resumed or overwritten.
         with (profile / 'e1-profile.json').open('x', encoding='utf-8') as stream:

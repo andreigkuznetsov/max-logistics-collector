@@ -201,6 +201,8 @@ class BrowserAdapter:
             return False
         partial, empty = present(c.partial_text), present(c.empty_text)
         content = text(c.text, optional=True)
+        if empty and (partial or content not in (None, '')):
+            raise ExperimentError('contradictory_text_evidence')
         if content is None:
             reading = TextReading('complete', '') if empty else TextReading('absent')
         elif partial:

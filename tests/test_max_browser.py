@@ -261,6 +261,71 @@ def test_seek_newest_does_not_treat_link_position_as_period_anchor(local_page):
     assert 'newer loaded batch' in local_page.locator('#timeline').inner_text()
 
 
+@pytest.mark.parametrize('content,partial', [(None,True),('',True),('known',True),('known',False)])
+def test_contradictory_text_markers_refused(local_page, content, partial):
+    local_page.locator('[data-id=B]').evaluate('''(node, data) => {
+        if (data.content === null) node.querySelector('.text').remove();
+        else node.querySelector('.text').textContent=data.content;
+        const empty=document.createElement('i');empty.className='empty';node.append(empty);
+        if (data.partial) { const marker=document.createElement('i');marker.className='partial';node.append(marker); }
+    }''', {'content':content,'partial':partial})
+    node=local_page.locator('[data-id=B]').element_handle()
+    try:
+        with pytest.raises(ExperimentError,match='contradictory_text_evidence'):
+            adapter(local_page,empty_text='.empty',partial_text='.partial')._fields(node)
+    finally:
+        node.dispose()
+
+
+def test_contradictory_second_read_cannot_erase_known_text(local_page,tmp_path):
+    if os.name!='nt': pytest.skip('Windows managed Store')
+    from contextlib import contextmanager
+    from max_logistics_collector.experiment import prepare,run_experiment
+    from max_logistics_collector.managed import managed_open
+    from max_logistics_collector.storage import MessageKey
+    local_page.locator('[data-id=B] .text').evaluate('(node)=>{node.textContent="known synthetic message"}')
+    profile=tmp_path/'profile'
+    sid=prepare(tmp_path/'synthetic.sqlite3',profile)
+    source=adapter(local_page,empty_text='.empty',partial_text='.partial')
+    read=source.read_pass
+    def changed(number):
+        if number==2:
+            local_page.locator('[data-id=B]').evaluate('''node => {
+                node.querySelector('.text').remove();
+                for (const name of ['partial','empty']) {
+                    const marker=document.createElement('i');marker.className=name;node.append(marker);
+                }
+            }''')
+        yield from read(number)
+    source.read_pass=changed
+    @contextmanager
+    def factory(): yield source
+    with pytest.raises(ExperimentError,match='contradictory_text_evidence'):
+        run_experiment(sid,profile,factory,SCOPE,
+            RequestedPeriod('2030-01-02T09:05Z','2030-01-02T09:07Z'))
+    with managed_open(sid,profile_dir=profile) as store:
+        key=MessageKey('max','max_link','SyntheticChat','B')
+        assert store.get_message(key).current_version.text=='known synthetic message'
+        assert len(store.list_versions(key))==1
+        assert store.get_run(1).status=='succeeded'
+        assert store.get_run(2).status=='failed'
+        assert store.get_run(2).coverage_status=='unknown'
+
+
+def test_partial_without_text_remains_absent(local_page):
+    local_page.locator('[data-id=B]').evaluate('''node => {
+        node.querySelector('.text').remove();
+        const marker=document.createElement('i');marker.className='partial';node.append(marker);
+    }''')
+    node=local_page.locator('[data-id=B]').element_handle()
+    try:
+        reading,author,clock=adapter(local_page,partial_text='.partial')._fields(node)
+        assert reading.state=='absent' and reading.value is None
+        assert author is None and clock=='09:06'
+    finally:
+        node.dispose()
+
+
 def test_batch_loaded_during_copy_is_rescanned(local_page, monkeypatch):
     a=adapter(local_page,max_scrolls=3)
     original=a._copy_key

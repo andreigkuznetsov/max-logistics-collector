@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -322,3 +323,40 @@ def test_busy_diagnostic_never_prints_exception_message(capsys,monkeypatch):
     assert e1.main(['prepare','--database','unused','--profile','unused'])==3
     out=capsys.readouterr()
     assert out.out=='' and json.loads(out.err)=={'code':'e1_busy'}
+
+
+def test_prepare_rejects_database_appearing_after_initial_check(tmp_path, monkeypatch):
+    database = tmp_path/'store'/'foreign.sqlite3'
+    profile = tmp_path/'profile'
+    mkdir = Path.mkdir
+    state = {}
+    def race(path, *args, **kwargs):
+        result = mkdir(path, *args, **kwargs)
+        if path == database.parent and not state:
+            state['created'] = True
+            # Real supported SQLite file appears at the exact race boundary.
+            with e1.open_store(database, create=True) as foreign:
+                foreign.start_run(RunScope('max','max_link','ForeignChat'),'browser')
+            state['bytes'] = database.read_bytes()
+        return result
+    monkeypatch.setattr(Path, 'mkdir', race)
+    with pytest.raises(FileExistsError):
+        e1.prepare(database, profile)
+    assert database.read_bytes() == state['bytes']
+    assert not (profile/'store.json').exists()
+    assert not (profile/'e1-profile.json').exists()
+
+
+def test_failed_initialization_releases_exclusive_reservation(tmp_path,monkeypatch):
+    database=tmp_path/'store'/'new.sqlite3'
+    profile=tmp_path/'profile'
+    def fail(*args,**kwargs):
+        raise StorageError('synthetic initialization failure')
+    monkeypatch.setattr(e1,'open_store',fail)
+    with pytest.raises(StorageError): e1.prepare(database,profile)
+    assert database.read_bytes()==b''  # Incomplete new file preserved, never adopted.
+    renamed=database.with_name('preserved.sqlite3')
+    database.rename(renamed)  # Windows rejects this if our reservation is leaked.
+    assert renamed.read_bytes()==b''
+    assert child_gate(profile)=='acquired'
+    assert not (profile/'store.json').exists()
