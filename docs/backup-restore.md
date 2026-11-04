@@ -2,7 +2,8 @@
 
 **Основной сценарий согласован пользователем 04.11.2026.**
 Реализованы [B1-примитив backup](managed-backup.md) по Issue #15 и
-[B2-публикация и ротация](backup-catalog.md) по Issue #16;
+[B2-публикация и ротация](backup-catalog.md) по Issue #16 и
+[B3-подготовка кандидата](restore-candidate.md) по Issue #17;
 остальной пользовательский сценарий пока не реализован и не проверен целиком.
 Политика блокировки после ошибки backup и исключение для разового двухпроходного
 эксперимента также **согласованы пользователем 04.11.2026**. Это не реализация
@@ -207,6 +208,8 @@ rebind P2 её не примет и не должен. Замена физиче
 файл, не регистрацией самого backup. Origin storage_id сохраняется в отчёте lineage,
 SQL-ID не меняются. Это не восстановление потерянного UUID/последнего поколения.
 При неясности какой профиль активен — отказ до отдельного подтверждённого разбора.
+В B3 только явный результат not-found доказывает отсутствие регистрации;
+ошибка stat/перечисления каталога не разрешает IMPORT_READY.
 Issue #7 остаётся необходимой до нового сбора: restore не исправляет running,
 не определяет активность по возрасту и не помечает все запуски interrupted.
 
@@ -292,7 +295,7 @@ backup. Нельзя советовать пользователю удалит�
 ## 8. Implementation PR и приёмка
 
 B1 реализован как отдельный примитив: [managed-backup.md](managed-backup.md).
-B2 реализован отдельно: [backup-catalog.md](backup-catalog.md). B3–B6 **не выполнены**. Каждый B — отдельная Issue/PR:
+B2 реализован отдельно: [backup-catalog.md](backup-catalog.md). B3 реализован в пределах подготовки/явного импорта: [restore-candidate.md](restore-candidate.md). B4–B6 **не выполнены**. Каждый B — отдельная Issue/PR:
 [B1 #15](https://github.com/andreigkuznetsov/max-logistics-collector/issues/15),
 [B2 #16](https://github.com/andreigkuznetsov/max-logistics-collector/issues/16),
 [B3 #17](https://github.com/andreigkuznetsov/max-logistics-collector/issues/17),

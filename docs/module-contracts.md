@@ -1,3 +1,5 @@
+Модуль restore_candidate реализует отдельный maintenance API B3 без открытия active source через SQLite. Registered READY связывает expected descriptor и новую physical identity; IMPORT_READY — явный новый logical import без догадок регистрации. [API и протокол B3/B4](restore-candidate.md).
+
 Модуль backup_catalog реализует B2 через managed Store.publish_backup/backup_catalog под тем же gate. private_files создаёт и проверяет SID+SYSTEM DACL. Форматы, модели, ошибки и взаимодействия — [контракт B2](backup-catalog.md). B1 и низкоуровневый API сохраняются.
 
 # Контракты модулей
