@@ -143,7 +143,7 @@ flowchart TD
     C --> D[Reproducible false all-absent map]
     D --> E[Stop dependent capture implementation]
     E --> F[Epoch ordering unconfirmed; separate product decision]
-    F --> G[Only after proof: capture copy, private ACL, manifest, publication tests]
+    F --> G[Journal recovery deferred; approved backup and recollection plan]
     G --> H[CAPTURED is not recovery or activation]
 ```
 
