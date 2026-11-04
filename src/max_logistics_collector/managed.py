@@ -45,6 +45,12 @@ class _ManagedStore(Store):
         if not self._active:
             raise StorageError('Managed Store is outside its lifetime')
 
+    def backup_to(self, staging_path, *, timeout=5.0):
+        """Verified standalone copy using this session's already held gate."""
+        self._check_active()
+        from .backup import _backup_to
+        return _backup_to(self, self._owner, staging_path, timeout=timeout)
+
     def _read(self):
         self._check_active()
         return super()._read()
@@ -102,6 +108,8 @@ class PendingManagedClose:
         self._store = None
         self._view = None
         self._released = False
+        self._extra_connections = []
+        self._source_path = None
 
     @property
     def id(self):
@@ -126,6 +134,7 @@ class PendingManagedClose:
             except BaseException as exc:
                 errors.append(exc)
                 return False
+        all_closed = True
         if self._store is not None:
             connection = self._store._connection
             if initial:
@@ -140,13 +149,27 @@ class PendingManagedClose:
                 except BaseException as exc:
                     errors.append(exc)
                 closed = confirmed_closed(connection)
-            if not closed:
-                if not errors:
-                    errors.append(StorageError('SQLite closure could not be confirmed'))
-                _pending_closes[self.id] = self
-                failure = ManagedCleanupError(errors, self)
-                raise failure from BaseExceptionGroup('SQLite close attempts', errors)
-        self._resources.close()  # SQLite confirmed closed (or never opened), pin then gate
+            all_closed = closed
+        for connection in tuple(self._extra_connections):
+            closed = confirmed_closed(connection)
+            # Backup already made its bounded primary/final attempts. Context
+            # exit probes only; an explicit retry_close gets one further attempt.
+            if not closed and not initial:
+                try:
+                    _final_close(connection)
+                except BaseException as exc:
+                    errors.append(exc)
+                closed = confirmed_closed(connection)
+            if closed:
+                self._extra_connections.remove(connection)
+            else:
+                all_closed = False
+        if not all_closed:
+            if not errors:
+                errors.append(StorageError('SQLite closure could not be confirmed'))
+            failure = ManagedCleanupError(errors, self)
+            raise failure from BaseExceptionGroup('SQLite close attempts', errors)
+        self._resources.close()
         self._released = True
         _pending_closes.pop(self.id, None)
         if errors:
@@ -419,9 +442,11 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
         _no_sidecars(Path(reference.path))
         owner = PendingManagedClose()
         owner._resources = resources.pop_all()
+        owner._source_path = Path(reference.path)
         try:
             owner._store = open_store(reference.path, create=False, clock=clock)
             owner._view = _ManagedStore(owner._store._connection, clock=owner._store._clock)
+            owner._view._owner = owner
             yield owner._view
         except BaseException as body_error:
             try:

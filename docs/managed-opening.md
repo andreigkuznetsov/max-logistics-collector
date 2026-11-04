@@ -1,5 +1,11 @@
 # P2: descriptor, bootstrap и managed opening
 
+Дополнение B1: управляемое представление имеет backup_to(staging_path, timeout=5.0).
+[Результат, ошибки, deadline и владение дополнительными соединениями](managed-backup.md).
+PendingManagedClose освобождает gate только после подтверждённого закрытия source
+и всех соединений backup; явный retry_close делает одну попытку на каждое открытое.
+Прежнее поведение P2 при отсутствии backup сохраняется.
+
 Реализованы явные библиотечные операции P2. Согласованные продуктовые границы
 04.11.2026 из [ADR 006](decisions/006-recovery-copy.md) не меняются.
 Это не evidence-capture, recovery SQLite, активация копии или реализация Issue #7.
