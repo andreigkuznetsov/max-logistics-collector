@@ -133,7 +133,7 @@ def _trigger(trigger,run_id,runs):
     if run is None or run['status']!='succeeded': raise CatalogError('Succeeded trigger run required')
     return run['status'],run['coverage'],run['coverage_reason']
 
-def _validate_attempt(view,owner,folder,deadline,expected_ref=None):
+def _validate_attempt(view,owner,folder,deadline,expected_ref=None,*,metadata_only=False):
     deadline.check(); check_private(folder)
     manifest,raw=_load(folder/'manifest.json')
     if not isinstance(manifest,dict) or set(manifest)!=_M_KEYS: raise CatalogError('Invalid backup manifest')
@@ -144,7 +144,8 @@ def _validate_attempt(view,owner,folder,deadline,expected_ref=None):
         raise CatalogError('Manifest hash mismatch')
     if (type(manifest['format']) is not int or manifest['format']!=1 or
         manifest['storage_id']!=owner._descriptor.storage_id or
-        type(manifest['source_generation']) is not int or not 1<=manifest['source_generation']<=owner._descriptor.generation or
+        type(manifest['source_generation']) is not int or manifest['source_generation']<1 or
+        (owner._descriptor.generation is not None and manifest['source_generation']>owner._descriptor.generation) or
         type(manifest['schema_version']) is not int or manifest['schema_version']!=1 or
         manifest['restore_lineage'] is not None or
         not isinstance(manifest['application_version'],str) or not manifest['application_version'] or
@@ -162,6 +163,8 @@ def _validate_attempt(view,owner,folder,deadline,expected_ref=None):
         not isinstance(report['data_sha256'],str) or len(report['data_sha256'])!=64 or
         _hash(report_raw)!=manifest['validation_report_sha256']):
         raise CatalogError('Invalid validation report')
+    if metadata_only:
+        return manifest,{'backup_id':manifest['backup_id'],'manifest_sha256':_hash(raw)}
     database=folder/'database.sqlite3'; check_private(database); _check_sidecars(database)
     digest=hashlib.sha256()
     with database.open('rb') as stream:
@@ -187,13 +190,13 @@ def _publication_index(manifest,ref):
             'retired_ids':base['retired_ids']+([base['previous']['backup_id']] if base['previous'] else [])}
 
 
-def _read(view,owner,root,deadline):
+def _read(view,owner,root,deadline,*,metadata_only=False):
     value,_=_load(root/'index.json'); value=_index(value,owner._descriptor.storage_id)
     expected=value
     for name in ('latest','previous'):
         ref=value[name]
         if ref is not None:
-            manifest,_=_validate_attempt(view,owner,root/ref['backup_id'],deadline,ref)
+            manifest,_=_validate_attempt(view,owner,root/ref['backup_id'],deadline,ref,metadata_only=metadata_only)
             if _publication_index(manifest,ref)!=expected:
                 raise CatalogError('Contradictory index publication history')
             expected=manifest['base_index']

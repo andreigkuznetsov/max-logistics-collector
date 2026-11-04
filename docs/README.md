@@ -1,3 +1,5 @@
+B3: [выбор backup, закрепление и рабочий кандидат](restore-candidate.md) реализованы отдельно по Issue #17; READY не означает активацию.
+
 B2: [публикация, manifest/index и latest/previous](backup-catalog.md) реализованы по Issue #16; B3–B6 остаются запланированными.
 
 # Техническая документация
