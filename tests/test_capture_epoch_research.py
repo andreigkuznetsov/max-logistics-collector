@@ -172,7 +172,7 @@ def test_quiet_epoch_accepts_whole_healthy_or_hot_bundle(fixture, tmp_path, peer
     expected = bundle(main)
     draft = tmp_path / 'draft'
     result, seen = drive(peers('snapshot', main, profile, draft))
-    assert seen == ['before_epoch', 'discovered', 'copying', 'sealed_C']
+    assert seen == ['before_epoch', 'discovered', 'copying', 'before_C', 'sealed_C']
     assert bundle(main) == expected
     assert_accepted(result, draft, expected, oracle, main, profile)
     with session_gate(profile_dir=profile, timeout=0):
@@ -296,4 +296,35 @@ def test_namespace_ABA_does_not_restore_a_broken_epoch(fixture, tmp_path, peers)
     assert result['verdict'] == 'refused' and result['reason'] == 'epoch-invalid'
     assert 'sealed_C' not in seen
     assert bundle(main) == before
+    actor.stop()
+
+
+def test_completed_mutation_before_C_is_rejected_without_application_notification_poll(fixture, tmp_path, peers):
+    """App-level notification handling is delayed; this is NOT kernel completion delay."""
+    main, profile, material, oracle = fixture
+    original = bundle(main)
+    actor = peers('actor', main, material)
+    assert actor.read()['phase'] == 'ready'
+    completed_before_poll = False
+    def action(value):
+        nonlocal completed_before_poll
+        if value['phase'] == 'before_C':
+            assert value['epoch_before']['pending']
+            assert all(value['epoch_before'][field] is None for field in ('original', 'new', 'flags'))
+            # Both the write and close completed in the other process. Capture
+            # remains blocked in its pipe barrier, with no status() call yet.
+            assert actor.command('install-journal')['done'] == 'install-journal'
+            assert Path(str(main) + '-journal').read_bytes() == material.read_bytes()
+            completed_before_poll = True
+    draft = tmp_path / 'draft'
+    result, seen = drive(peers('snapshot', main, profile, draft), action)
+    assert completed_before_poll
+    assert seen[-1] == 'before_C' and 'sealed_C' not in seen
+    assert result['verdict'] == 'refused' and result['reason'] == 'epoch-invalid'
+    assert result['epoch']['complete'] and result['epoch']['event'] == 0
+    assert not result['epoch']['pending']
+    assert result['epoch']['original'] == 1 and result['epoch']['new'] == 0
+    assert result['epoch']['flags'] & 1 == 0  # R break has no ACK gate
+    assert {p.name: p.read_bytes() for p in draft.iterdir()} == original
+    assert main.read_bytes() == original[main.name]
     actor.stop()

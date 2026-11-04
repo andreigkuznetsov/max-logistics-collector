@@ -65,7 +65,11 @@ def epoch(directory):
             error = 0 if complete else ctypes.get_last_error()
             return {'pending': state == 258 and not complete and error == 996,
                     'complete': complete, 'error': error, 'event': state,
-                    'original': response.original, 'new': response.new, 'flags': response.flags}
+                    # Output data is diagnostic only after successful completion;
+                    # never read a buffer the pending I/O can still be writing.
+                    'original': response.original if complete else None,
+                    'new': response.new if complete else None,
+                    'flags': response.flags if complete else None}
 
         if not status()['pending']:
             raise RuntimeError('epoch invalid at grant')
@@ -130,6 +134,9 @@ def snapshot(main, profile, draft):
                                 chunk_index += 1
                             output.flush()
                             os.fsync(output.fileno())
+                    # Observe that this particular test was not already dirty;
+                    # after this report there is no poll until parent permits C.
+                    barrier('before_C', epoch_before=status())
                     at_c = status()
                     if not at_c['pending']:
                         emit({'verdict': 'refused', 'reason': 'epoch-invalid', 'epoch': at_c})

@@ -1,6 +1,9 @@
 # P3: предлагаемый одноразовый epoch и срез C
 
 Статус на этапе постановки опыта: **исследовательский протокол, не production API**.
+Review head 5641690: ключевой ordering-переход ниже не подтверждён как гарантия
+user-visible Windows API. Вывод о готовности переходить к implementation guard
+снят; сначала закрыть исследовательскую лемму. Реального нарушения NTFS не найдено.
 Алгоритм и инвариант ниже записаны до реализации нового эксперимента.
 Обязательный критерий не меняется: весь принятый набор должен соответствовать
 одному согласованному состоянию, иначе явный отказ. Не обещается самый свежий
@@ -39,13 +42,15 @@ E имеет состояния pending/invalid; после первого break
 invalid навсегда. В пределах попытки нельзя reset event, ACK/rearm или начать новый
 epoch поверх уже прочитанного списка. Автоматических повторов нет: одна попытка.
 
-**C** — точка финального подтверждения pending того же E после получения всех
+**C-кандидат** — точка финального подтверждения pending того же E после получения всех
 read-handles, проверки presence/identity и завершения чернового копирования.
 Подтверждение в исследовании: GetOverlappedResult(FALSE) даёт ERROR_IO_INCOMPLETE;
 неожиданный результат — отказ. Если E invalid до C, набора нет, успех не фиксируется.
 После C черновик запечатан как срез E/C; новые source-reads/добавление новых sidecars
 к нему запрещены. Установка отсутствовавшего файла после C не обязана попадать в
 этот уже установленный срез; это не разрешение смешать старый main и новый journal.
+Имя C далее обозначает этот кандидат. Пока ordering-лемма открыта, label sealed_C
+в helper означает заявленную точку эксперимента, не доказанный production-срез.
 
 ## Алгоритм до опытов
 
@@ -171,10 +176,14 @@ Journal-fixtures произведены реальным SQLite до начал�
    имён. На break завершается первоначальный IRP. Нам нужен этот факт, а не
    ожидание ACK или запрет операции. Ссылки API в таблице выше.
 2. Один и тот же запрос не перевыдаётся; completion/ошибка необратимо invalidates E.
-   ERROR_IO_INCOMPLETE в финальном GetOverlappedResult означает pending. Поэтому
-   в рамках этой документированной модели нет уже завершившейся релевантной
-   namespace-мутации между grant и C. ABA не восстанавливает E. Полученный map
-   присутствий относится ко всему C, а не к разным моментам для каждого имени.
+   ERROR_IO_INCOMPLETE означает незавершённость запроса. **Неподтверждённая лемма:**
+   до наблюдаемого результата namespace-мутации всегда уже доступна user-visible
+   completion этого R-запроса (event/OVERLAPPED). Без неё pending нельзя объявить
+   доказательством отсутствия уже произошедшей мутации. Проверенные API описывают
+   break и завершение IRP, но необходимый межоперационный ordering к этому poll
+   отдельным контрактом здесь не установлен. Это пробел доказательства, не
+   воспроизведённый сценарий ложного принятия на Windows. ABA-тест проверяет
+   сохранение уже доступной completion, а не устраняет эту лемму.
 3. После получения file handles обычная несовместимая запись/удаление не проходят.
    Если RW handle существовал раньше, acquire отказал. Поэтому каждый скопированный
    присутствующий файл имеет те же bytes/identity в C. До получения защиты его
@@ -190,10 +199,11 @@ single-main контекст из согласованного дизайна. �
 возможных внутренних interleavings ядра экспериментами не доказан. API-документация
 не является проверкой конкретной машины Server/другой ФС; допуск туда требует запуска.
 
-**Вывод:** для исследованного механизма контрпример не найден; он пригоден как
-основа узкого implementation PR в указанной модели, но не как уже готовый P3.
-Production capture остаётся не реализован. Результат не отменяет обязательный
-критерий и не разрешает неизвестные/чужие journals или WAL/SHM.
+**Вывод после review:** в выбранных расписаниях контрпример не найден, но это
+ещё не достаточное основание для production guard. Следующий шаг — закрыть
+ordering-лемму точным контрактом или пересмотреть этот один протокол, сохранив
+критерий. Не начинать production guard/capture по прежнему выводу о пригодности.
+Результат не разрешает неизвестные/чужие journals или WAL/SHM.
 
 ## Что осталось и минимальный следующий implementation PR
 
@@ -210,7 +220,7 @@ source directory для резервирования имён. Возможен 
 нерелевантного изменения метаданных каталога: нельзя исправлять его отключением
 Windows-настроек или скрытым rearm.
 
-Один узкий PR: production one-shot R-epoch guard + сбор неизменяемого набора
+Только после закрытия ordering-леммы возможен узкий PR: one-shot R-epoch guard + сбор набора
 handles/presence/identity, явная точка C и отказ на invalid/unknown. В нём обязательны:
 
 - строгая привязка к descriptor и Windows directory/file identity, отказ от
@@ -230,6 +240,75 @@ evidence copy, manifest с явной семантикой C, durable completion
 свежести на публикацию. Нужен самостоятельный review аргумента C до его использования.
 
 ## Фактические проверки
+
+### Review: output buffer pending-запроса
+
+В исходном status() диагностические OriginalOplockLevel/NewOplockLevel/Flags
+читались и при pending I/O, хотя такой buffer ещё может заполняться ОС.
+Исправлено: до успешного GetOverlappedResult эти поля None, чтения buffer нет;
+после completion доступны настоящие output-поля. Источники:
+[DeviceIoControl](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol),
+[асинхронный I/O](https://learn.microsoft.com/en-us/windows/win32/fileio/synchronous-and-asynchronous-i-o).
+Before-C тест проверяет отсутствие интерпретированных pending-полей; это
+исправление диагностики, а не решение ordering-леммы.
+
+Итоговый прогон при review после исправления pending buffer: **20 passed (17.89 s)**, `pip check` —
+`No broken requirements found`. Команда: `.venv\Scripts\python.exe -m pytest
+tests/test_capture_epoch_research.py tests/test_capture_namespace_research.py -q
+--basetemp .venv/p3-review-completion`. Полный набор не повторялся: production src,
+конфигурация и зависимости не менялись; оба затронутых исследовательских набора
+проверены полностью. Прежние 19/419 ниже не являются новым полным прогоном.
+
+### Review: точная граница непосредственно перед C
+
+Найден пробел старых тестов: между barrier `copying` и status() была целая стадия
+копирования. Новый barrier `before_C` находится после copy/fsync и непосредственно
+перед status(), пока все file handles удерживаются. Конкурент реально устанавливает
+genuine journal и подтверждает завершение write/close до разрешения capture
+продолжить. Перед сигналом before_C дополнительно подтверждён pending, чтобы тест
+не прошёл из-за ранее грязного epoch. После мутации и до разрешения продолжить
+status не вызывается. Final poll
+увидел native completion/event и отказал; `sealed_C` не достигнут. Это новый тест
+20, а не имитация результата Windows API.
+
+Эта проверка задерживает **обработку на уровне приложения**. Helper не имеет
+callback/notification-thread и не копирует dirty-флаг между потоками: он напрямую
+вызывает WaitForSingleObject(0) и GetOverlappedResult(FALSE) на исходном OVERLAPPED.
+Тест не задерживает kernel I/O completion и не воспроизводит промежуток
+«операция видима, completion ещё не видима». Нет основания объявлять его закрытым
+по этому успешному тесту или лечить отсутствием/добавлением alertable wait.
+
+Что именно гарантируют источники:
+
+- [FSCTL_REQUEST_OPLOCK](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_request_oplock#remarks):
+  grant, break/event и advisory характер directory R; не право блокировать child creation.
+- [Breaking oplocks](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/breaking-oplocks):
+  break завершает IRP, для R нет ожидания ACK. Это не приложение, которое обязано
+  сначала обработать callback и разрешить конкуренту запись.
+- [GetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult#parameters):
+  ERROR_IO_INCOMPLETE — статус одного запроса, а не самостоятельный namespace fence.
+- [FsRtlCheckOplock](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-_fsrtl_advanced_fcb_header-fsrtlcheckoplock):
+  различает initiation break и случаи, когда операция обязана ждать его окончания.
+  Это kernel DDI, не используемый helper и не разрешение требовать новый драйвер.
+
+Реальная синхронизация в опыте — gate для сотрудников протокола, sharing для
+присутствующих файлов и pipe barriers для выбранного расписания. Нет атомарной
+операции, совмещающей namespace, final poll и публикацию. После-C мутация не требует
+включения в старый срез, но именно принадлежность всего набора одному C остаётся
+условной, пока лемма открыта.
+
+Освобождение: R ACK не посылается. После verdict выход из freeze закрывает main/J,
+затем CancelIoEx + bounded wait + GetOverlappedResult подтверждают завершение
+запроса, закрываются directory/event handles, последним выходит maintenance gate.
+Helper exit 97 при неподтверждённом cancel не является production cleanup.
+Результат теста принимается только при exit 0 и whole-set oracle; IPC verdict
+до cleanup не является маркером успешного capture.
+
+Границы whole-set oracle: это точные names/presence/bytes/IDs плюс все логические
+строки verification-копии. Expected bundle взят на неподвижном fixture/barrier;
+actor после ответа ждёт следующей команды. Одно лишь успешное SQLite-open не
+используется как доказательство единого среза. Oracle не покрывает неизвестные
+расписания между выбранными barriers и не доказывает kernel ordering.
 
 Первый epoch-прогон: 13 passed (14.66 s). Расширенный epoch + прежний namespace
 набор: 19 passed (16.33 s), включая ABA и настоящее изменение bytes journal.

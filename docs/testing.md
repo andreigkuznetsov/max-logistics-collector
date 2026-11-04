@@ -19,6 +19,14 @@ test_storage_merge.py. Сводная матрица ниже содержит �
 
 ### P3: prerequisite research, не реализация evidence-capture
 
+Review head 5641690 выявил открытый ordering-переход user-visible pending →
+отсутствие произошедшей namespace mutation. Добавлен barrier непосредственно
+before_C: чистый epoch до конкурента, реальная операция завершена, app poll ещё
+не выполнялся; final poll отказал. Это проверка app-level задержки, не управление
+kernel I/O completion. Production guard пока не начинать по прежнему выводу.
+Новый review-прогон обоих исследовательских наборов: 20 passed (17.89 s),
+pip check успешен. Production не менялся, полного повторного прогона не было.
+
 Продолжение: [epoch-протокол](capture-epoch-protocol.md) и
 `test_capture_epoch_research.py` (14 новых сценариев). Произвольные файловые
 операции отделены от настоящего SQLite writer. Oracle проверяет весь набор и
