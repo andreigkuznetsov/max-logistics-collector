@@ -217,7 +217,7 @@ FK-clean gap revision и представлений; подмена candidate/RE
 publication/close failures; pin при ротации; explicit release/retry; реальный kill
 дочернего процесса после частичного копирования, busy конкурента и повторное открытие.
 ENOSPC/close/publication/validation failures — инъекции; process-kill не power loss.
-Итоговые новые результаты B3: **35 целевых passed (67.15 s)**, **550 полного набора
+Первоначальные результаты B3 до повторного review: **35 целевых passed (67.15 s)**, **550 полного набора
 passed (473.62 s)**, pip check: No broken requirements found. Это main+B1+B2+B3,
 не E1 из отдельного PR #22. Среда: CPython 3.14.10 AMD64 / SQLite 3.50.4 /
 Windows 10 x64 10.0.19045 / фиксированный NTFS. Проверены 217 локальных Markdown
@@ -269,3 +269,78 @@ latest должен воспроизводить текущий index целик
 само по себе не подтверждает READY. Поиск неизвестного attempt_id/автоматический UI
 восстановления незавершённой подготовки здесь не реализованы. Не выводить request
 в технические логи: он содержит приватные данные выбора и пути.
+
+## Повторное ревью PR #25
+
+Проверен исходный head 3ef7b3d84dc76c1e66fa82eb1c661eaf732ddcf0. Прежние 35/550
+и pip check выше относятся к реализации до этого review.
+
+### Найденные и исправленные P2
+
+1. IMPORT_READY: булевы проверки lexists/glob не доказывали отсутствия регистрации
+   при ошибке доступа или перечисления. Был возможен вход в import-контекст без
+   подтверждённого отсутствия store.json/неоднозначных временных файлов.
+2. READY/pin: такая же неопределённость released.json позволяла вернуть прежний
+   READY после начавшегося release, если pin ещё оставался. Ошибка lookup pin
+   могла дать ложный успех освобождения. Эти четыре случая воспроизведены на
+   синтетических файлах узкими инъекциями до исправления.
+
+Теперь _exists использует os.lstat: только FileNotFoundError означает отсутствие.
+Остальные ошибки прерывают операцию безопасной фиксированной диагностикой.
+Import перечисляет root.iterdir с явной обработкой ошибок, без подавляющего их glob;
+неподтверждённая доступность не означает пустой профиль. Существующие/dangling
+объекты не считаются отсутствующими. Изменения не создают новую регистрацию,
+не меняют форматы, не снимают чужой pin и не активируют кандидата.
+
+Основания для выбора API:
+- [Python os.path.exists/lexists](https://docs.python.org/3.14/library/os.path.html#os.path.exists).
+- [Path.exists: ошибки доступа и явный stat](https://docs.python.org/3.14/library/pathlib.html#pathlib.Path.exists).
+- [Path.glob: подавление ошибок сканирования](https://docs.python.org/3.14/library/pathlib.html#pathlib.Path.glob).
+- [Фактический Windows builtin CPython 3.14.10](https://github.com/python/cpython/blob/v3.14.10/Modules/posixmodule.c#L5101).
+
+Инъекции различены: в Windows 3.14 lexists — native builtin, поэтому первоначальная
+подмена Python os.lstat сама по себе его не затрагивала и не доказывала сценарий.
+Регрессионные тесты инъецируют неоднозначный False на границе predicate и ошибку
+строгого lookup; отдельный scandir fault реально проходит через Path.glob/iterdir.
+Это **не реальные испытания Windows DACL отказа** или разных SID. После снятия
+инъекции проверяется корректное завершение release, а прежний READY не оживает.
+
+### Дополнительные доказательства
+
+- Гонка создания: конкурентный файл появляется непосредственно перед xb;
+  операция отказывает, чужие байты не меняются, READY отсутствует.
+- Подтверждение другой selection с тем же attempt_id не принимается; pin/candidate
+  не меняются. Rebind существующим P2 API меняет descriptor: старый request
+  отвергается и не обновляет expected generation/active автоматически.
+- Повтор release старой операции не удаляет pin новой операции; новый READY
+  остаётся пригоден для своего точного retry.
+- Реальный child.kill выполняется после записи 4096 байт через контролируемый
+  copy-hook и сигнала готовности. До kill конкурент получает busy. После reopen
+  сверяются pin=request, attempt/backup/mode, точные байты частичного кандидата,
+  отсутствие READY, неизменность source/descriptor и исходных backup-метаданных.
+  Selection восстанавливается из сохранённого request.json. Неполный retry
+  отказывает; явный release и новый UUID дают готовый кандидат, старые 4096 байт
+  не перезаписываются. Завершение процесса не считается power loss.
+
+ENOSPC, lookup/scandir, публикация, close и partial-init faults — инъекции.
+Реальные Windows ACL проверки прежнего B2 и process-kill не подменяют эти случаи.
+B1/P2 owner по-прежнему удерживает gate до подтверждённого закрытия всех соединений;
+сырые cleanup-группы не предназначены для пользовательских сообщений/логов.
+Сценарии IMPORT_READY с новым UUID через отдельный P2 bootstrap проверяются в
+целевом наборе; lineage остаётся во внешнем приватном отчёте, B3 descriptor не пишет.
+
+Новые завершённые результаты review: **9 узких passed (22.04 s)**, затем
+**43 целевых passed (108.44 s)** и **558 полного набора passed (625.77 s)**;
+pip check: No broken requirements found. Старые 35/550 выше — до review, не новый
+прогон. Среда: CPython 3.14.10 AMD64 / SQLite 3.50.4 / Windows 10 x64 10.0.19045,
+фиксированный NTFS. Проверены локальные ссылки/anchors и git diff --check.
+
+    .\.venv\Scripts\python.exe -m pytest tests/test_restore_candidate.py -q --basetemp .venv/b3-review-all
+    .\.venv\Scripts\python.exe -m pytest -q --basetemp .venv/b3-review-full
+    .\.venv\Scripts\python.exe -m pip check
+
+После исправлений известных блокирующих замечаний в проверенном объёме B3 нет.
+Сохраняются ограничения: closed external clients, кооперативный timeout,
+нет доказательства защиты от всех конкурентных замен namespace. Реальный отказ
+DACL в новых lookup-тестах не испытывался; Windows Server/cross-session/power loss/
+физический диск не проверены. Нет B4/активации, повторного сбора или MAX.

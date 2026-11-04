@@ -1,4 +1,6 @@
-B3: **35 целевых passed (67.15 s), 550 полного набора passed (473.62 s)**, pip check успешен. CPython 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045, NTFS; E1 не включён.
+Review B3: **43 целевых passed (108.44 s), 558 полного набора passed (625.77 s)**, pip check успешен. Подробности и разделение инъекций/process-kill — [restore-candidate.md](restore-candidate.md#повторное-ревью-pr-25).
+
+B3 до повторного review: **35 целевых passed (67.15 s), 550 полного набора passed (473.62 s)**, pip check успешен. CPython 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045, NTFS; E1 не включён.
 
 B3: [матрица синтетических проверок кандидата](restore-candidate.md#проверки). Старые результаты B1/B2 ниже не являются новым прогоном B3.
 

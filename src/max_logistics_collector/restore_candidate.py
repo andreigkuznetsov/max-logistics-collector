@@ -42,6 +42,13 @@ def _guard(operation):
         raise PreparationError('Backup preparation refused; original files preserved') from None
 
 
+def _exists(path):
+    """Only an explicit not-found result proves absence; propagate other errors."""
+    try:os.lstat(path)
+    except FileNotFoundError:return False
+    return True
+
+
 def _copy_file(source,target,deadline):
     with source.open('rb') as src, target.open('xb') as dst:
         while block:=src.read(65536):
@@ -194,10 +201,10 @@ class RestorePreparation:
             deadline=self._deadline(timeout)
             if confirm_data_loss is not True:raise PreparationError('Explicit rollback data-loss consent required')
             request=self._request(selection,attempt_id);folder=self._attempts()/attempt_id
-            if folder.exists() or folder.is_symlink():
+            if _exists(folder):
                 check_private(folder);saved,_=catalog._load(folder/'request.json')
                 if catalog._json(saved)!=catalog._json(request):raise PreparationError('Attempt request conflict')
-                if os.path.lexists(folder/'released.json'):raise PreparationError('Attempt released; READY is invalid')
+                if _exists(folder/'released.json'):raise PreparationError('Attempt released; READY is invalid')
                 selected,manifest=self._check_selected(selection,request,deadline,pinned=True)
                 report,raw=catalog._load(folder/'ready.json')  # incomplete never overwritten/resumed
                 reference,size,digest,data_hash=self._validate_candidate(folder,manifest,deadline)
@@ -234,12 +241,12 @@ class RestorePreparation:
             saved,_=catalog._load(folder/'request.json')
             if catalog._json(saved)!=catalog._json(request):raise PreparationError('Attempt request conflict')
             marker=folder/'released.json'
-            if os.path.lexists(marker):
+            if _exists(marker):
                 saved,_=catalog._load(marker)
                 if catalog._json(saved)!=catalog._json(request):raise PreparationError('Invalid release marker')
             else:catalog._write(marker,request)  # invalidate READY before unpin
             pin=self._catalog_root()/selection.backup_id/'restore.pin'
-            if pin.exists() or pin.is_symlink():
+            if _exists(pin):
                 saved,_=catalog._load(pin)
                 if catalog._json(saved)!=catalog._json(request):raise PreparationError('Foreign or ambiguous backup pin retained')
                 deadline.check();pin.unlink()
@@ -254,8 +261,16 @@ class _ImportOrigin:
 
 
 def _require_unregistered(root):
-    if os.path.lexists(root/'store.json') or any(root.glob('.store-*.tmp')):
-        raise PreparationError('Existing or ambiguous registration; import refused')
+    try:
+        if _exists(root/'store.json'):
+            raise PreparationError('Existing or ambiguous registration; import refused')
+        # glob suppresses scan errors on Python 3.14; an unreadable directory
+        # must never be mistaken for an empty, unregistered profile.
+        if any(p.name.casefold().startswith('.store-') and p.name.casefold().endswith('.tmp')
+               for p in root.iterdir()):
+            raise PreparationError('Existing or ambiguous registration; import refused')
+    except OSError:
+        raise PreparationError('Registration absence could not be confirmed; import refused') from None
 
 
 @contextmanager

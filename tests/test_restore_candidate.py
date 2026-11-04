@@ -203,6 +203,7 @@ def test_unconfirmed_close_retains_gate_and_revokes_session(ready,monkeypatch):
 
 def test_process_kill_keeps_pin_not_ready_and_gate_recovers(ready,tmp_path):
     source,profile,sid,bid=ready;attempt=str(uuid4());signal=tmp_path/'signal'
+    source_before=source.read_bytes();backup_before=files(published(ready));descriptor_before=(profile/'store.json').read_bytes()
     code=r'''
 import sys,time
 from pathlib import Path
@@ -231,12 +232,22 @@ with r.restore_preparation(sid,profile_dir=profile) as session:
             with restore.restore_preparation(sid,profile_dir=profile,timeout=0):pass
         child.kill();child.communicate(timeout=5)
         assert (published(ready)/'restore.pin').exists() and not (attempts(ready)/attempt/'ready.json').exists()
+        partial=attempts(ready)/attempt/'candidate.sqlite3'
+        expected_partial=(published(ready)/'database.sqlite3').read_bytes()[:4096]
+        assert partial.read_bytes()==expected_partial
+        request=load(attempts(ready)/attempt/'request.json')
+        assert load(published(ready)/'restore.pin')==request
+        assert request['attempt_id']==attempt and request['mode']=='registered'
+        assert request['selection']['backup_id']==bid
+        after=files(published(ready));after.pop('restore.pin')
+        assert after==backup_before
+        assert source.read_bytes()==source_before and (profile/'store.json').read_bytes()==descriptor_before
         with restore.restore_preparation(sid,profile_dir=profile) as session:
-            selection=session.inspect_backup(bid)
+            selection=restore.BackupSelection(**request['selection'])
             with pytest.raises(restore.PreparationError):session.prepare_backup(selection,attempt,confirm_data_loss=True)
             session.release_preparation(selection,attempt)
             result=session.prepare_backup(selection,str(uuid4()),confirm_data_loss=True)
-            assert result.path.is_file()
+            assert result.path.is_file() and partial.read_bytes()==expected_partial
     finally:
         if child.poll() is None:child.kill();child.communicate(timeout=5)
 
@@ -352,3 +363,124 @@ def test_healthy_explicit_choice_not_blocked_by_other_damaged_copy(ready,selecte
         assert selection.backup_id==selected
         result=session.prepare_backup(selection,str(uuid4()),confirm_data_loss=True)
         assert result.backup_id==selected
+
+
+def test_import_inaccessible_descriptor_is_not_absent(ready,monkeypatch):
+    source,profile,sid,bid=ready;original=os.lstat
+    def denied(path,*args,**kwargs):
+        if Path(path)==profile/'store.json':raise PermissionError(errno.EACCES,'SENSITIVE_PERMISSION_MARKER')
+        return original(path,*args,**kwargs)
+    # Windows 3.14 lexists is a native boolean predicate: simulate the documented
+    # ambiguous False while strict lstat exposes the underlying lookup failure.
+    original_lexists=os.path.lexists
+    monkeypatch.setattr(os.path,'lexists',lambda path:False if Path(path)==profile/'store.json' else original_lexists(path))
+    monkeypatch.setattr(os,'lstat',denied)
+    with pytest.raises(restore.PreparationError):
+        with restore.restore_import_preparation(sid,confirm_new_storage=True,profile_dir=profile):pass
+
+
+def test_released_ready_never_revives_if_marker_cannot_be_statted(ready,monkeypatch):
+    source,profile,sid,bid=ready;attempt=str(uuid4());original_unlink=Path.unlink
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        selection=session.inspect_backup(bid);session.prepare_backup(selection,attempt,confirm_data_loss=True)
+        pin=published(ready)/'restore.pin';marker=attempts(ready)/attempt/'released.json'
+        def fail_unlink(path,*args,**kwargs):
+            if path==pin:raise PermissionError(errno.EACCES,'synthetic unpin failure')
+            return original_unlink(path,*args,**kwargs)
+        monkeypatch.setattr(Path,'unlink',fail_unlink)
+        with pytest.raises(restore.PreparationError):session.release_preparation(selection,attempt)
+        assert marker.is_file() and pin.is_file()
+        monkeypatch.setattr(Path,'unlink',original_unlink)
+        original_lstat=os.lstat
+        def denied(path,*args,**kwargs):
+            if Path(path)==marker:raise PermissionError(errno.EACCES,'SENSITIVE_PERMISSION_MARKER')
+            return original_lstat(path,*args,**kwargs)
+        original_lexists=os.path.lexists
+        monkeypatch.setattr(os.path,'lexists',lambda path:False if Path(path)==marker else original_lexists(path))
+        monkeypatch.setattr(os,'lstat',denied)
+        with pytest.raises(restore.PreparationError):session.prepare_backup(selection,attempt,confirm_data_loss=True)
+
+
+
+def test_import_directory_scan_error_is_not_empty_profile(ready,monkeypatch):
+    source,profile,sid,bid=ready;(profile/'store.json').unlink()
+    (profile/'.store-unknown.tmp').write_bytes(b'synthetic pending registration')
+    original=os.scandir
+    def denied(path):
+        if Path(path)==profile:raise PermissionError(errno.EACCES,'SENSITIVE_SCAN_MARKER')
+        return original(path)
+    monkeypatch.setattr(os,'scandir',denied)
+    with pytest.raises(restore.PreparationError):
+        with restore.restore_import_preparation(sid,confirm_new_storage=True,profile_dir=profile):pass
+
+
+def test_release_cannot_report_success_if_pin_lookup_is_denied(ready,monkeypatch):
+    source,profile,sid,bid=ready;attempt=str(uuid4())
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        selection=session.inspect_backup(bid);session.prepare_backup(selection,attempt,confirm_data_loss=True)
+        pin=published(ready)/'restore.pin';before=pin.read_bytes()
+        original_lstat=os.lstat;original_exists=os.path.exists
+        def denied(path,*args,**kwargs):
+            if Path(path)==pin:raise PermissionError(errno.EACCES,'SENSITIVE_PIN_MARKER')
+            return original_lstat(path,*args,**kwargs)
+        monkeypatch.setattr(os,'lstat',denied)
+        monkeypatch.setattr(os.path,'exists',lambda path:False if Path(path)==pin else original_exists(path))
+        with pytest.raises(restore.PreparationError):session.release_preparation(selection,attempt)
+        assert pin.read_bytes()==before
+        monkeypatch.undo()
+        session.release_preparation(selection,attempt)
+        assert not pin.exists()
+        with pytest.raises(restore.PreparationError):session.prepare_backup(selection,attempt,confirm_data_loss=True)
+
+
+def test_candidate_creation_race_never_overwrites_competitor(ready,monkeypatch):
+    source,profile,sid,bid=ready;original=Path.open;attempt=str(uuid4());reached=[]
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        selection=session.inspect_backup(bid)
+        target=attempts(ready)/attempt/'candidate.sqlite3'
+        def racing(path,mode='r',*args,**kwargs):
+            if path==target and mode=='xb':
+                with original(path,'xb') as stream:stream.write(b'synthetic competing file')
+                reached.append(True)
+            return original(path,mode,*args,**kwargs)
+        monkeypatch.setattr(Path,'open',racing)
+        with pytest.raises(restore.PreparationError):session.prepare_backup(selection,attempt,confirm_data_loss=True)
+        assert reached==[True] and target.read_bytes()==b'synthetic competing file'
+        assert not (target.parent/'ready.json').exists()
+
+
+def test_confirmation_cannot_be_reused_for_other_selection_same_attempt(ready):
+    source,profile,sid,bid=ready;second=str(uuid4());attempt=str(uuid4())
+    with managed.managed_open(sid,profile_dir=profile) as store:store.publish_backup(second)
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        selected=session.inspect_backup(bid);other=session.inspect_backup(second)
+        result=session.prepare_backup(selected,attempt,confirm_data_loss=True)
+        before=files(profile/'backups');candidate=files(result.path.parent)
+        with pytest.raises(restore.PreparationError):session.prepare_backup(other,attempt,confirm_data_loss=True)
+        assert files(profile/'backups')==before and files(result.path.parent)==candidate
+
+
+def test_repeat_release_cannot_remove_new_owners_pin(ready):
+    source,profile,sid,bid=ready;first=str(uuid4());second=str(uuid4())
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        selection=session.inspect_backup(bid)
+        session.prepare_backup(selection,first,confirm_data_loss=True)
+        session.release_preparation(selection,first)
+        result=session.prepare_backup(selection,second,confirm_data_loss=True)
+        pin=(published(ready)/'restore.pin').read_bytes();candidate=files(result.path.parent)
+        with pytest.raises(restore.PreparationError):session.release_preparation(selection,first)
+        assert (published(ready)/'restore.pin').read_bytes()==pin and files(result.path.parent)==candidate
+        assert session.prepare_backup(selection,second,confirm_data_loss=True)==result
+
+
+def test_retry_never_refreshes_expected_descriptor_after_rebind(ready):
+    source,profile,sid,bid=ready;attempt=str(uuid4())
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        selection=session.inspect_backup(bid);result=session.prepare_backup(selection,attempt,confirm_data_loss=True)
+    moved=source.with_name('renamed.sqlite3');assert source.parent==moved.parent
+    source.rename(moved);descriptor=managed.rebind_store(moved,profile_dir=profile)
+    assert descriptor.generation==selection.expected_descriptor['generation']+1
+    before=files(result.path.parent);pin=(published(ready)/'restore.pin').read_bytes()
+    with restore.restore_preparation(sid,profile_dir=profile) as session:
+        with pytest.raises(restore.PreparationError):session.prepare_backup(selection,attempt,confirm_data_loss=True)
+    assert files(result.path.parent)==before and (published(ready)/'restore.pin').read_bytes()==pin
