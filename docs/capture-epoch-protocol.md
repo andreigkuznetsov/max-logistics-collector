@@ -20,6 +20,10 @@ Managed-клиент остановлен gate. Сторонний реальн�
 работать при maintenance: захват его открытого RW main конфликтует с read freeze;
 новый writer под freeze может открыть readonly, но INSERT не должен пройти.
 Такие попытки — нарушение предусловия закрытых клиентов, проверяемое на отказ.
+Не запускался сторонний SQLite reader на hot source: даже чтение может применить
+journal ([SQLite locking](https://www.sqlite.org/lockingv3.html#dealing_with_hot_journals)).
+Такой доступ остаётся запрещённым эксплуатационным условием, а не новой гарантией
+epoch. Private verification-копия не является source.
 Установка/изменение sidecar обычной файловой программой — отдельный namespace
 fault-probe обязательного критерия, а не утверждение о реальном SQLite. В новых
 опытах не создаются placeholder journals: материал journal заранее производит
