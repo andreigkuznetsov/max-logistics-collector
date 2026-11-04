@@ -1,7 +1,8 @@
 # Проверенный backup и повторный сбор — согласованный сценарий
 
 **Основной сценарий согласован пользователем 04.11.2026.**
-Реализован только [B1-примитив backup и проверки](managed-backup.md) по Issue #15;
+Реализованы [B1-примитив backup](managed-backup.md) по Issue #15 и
+[B2-публикация и ротация](backup-catalog.md) по Issue #16;
 остальной пользовательский сценарий пока не реализован и не проверен целиком.
 Политика блокировки после ошибки backup и исключение для разового двухпроходного
 эксперимента также **согласованы пользователем 04.11.2026**. Это не реализация
@@ -111,14 +112,15 @@ integrity_check, отдельный foreign_key_check, [инварианты и�
 
 ## 4. Две копии, метаданные и публикация
 
-Проект места: `%LOCALAPPDATA%\max-logistics-collector\backups\<storage_id>\`.
+Место B2: `%LOCALAPPDATA%\max-logistics-collector\backups\<storage_id>\`.
 До записи содержимого — приватные права текущего SID и необходимых системных
 субъектов, без общего доступа; не Git/temp/cloud. Никаких новых админ-прав модель
-не требует; фактические ACL и наследование проверяются при реализации.
+не требует. B2 создаёт защищённую DACL текущего SID + SYSTEM и проверяет
+фактические ACL каталогов/файлов; детали и ограничения — [контракт B2](backup-catalog.md).
 Каждая попытка имеет UUID, отдельный каталог с `database.sqlite3`, `manifest.json`
 и обезличенным `validation.json`. Staging не выбирается как успешная копия.
 
-Проект manifest format=1 (отдельно от SQLite v1 и descriptor format):
+Manifest B2 format=1 (отдельно от SQLite v1 и descriptor format):
 
 | Поле | Смысл / источник |
 | --- | --- |
@@ -135,8 +137,9 @@ integrity_check, отдельный foreign_key_check, [инварианты и�
 не разрешены в публичном техническом отчёте. Snapshot всех runs сохраняется в БД;
 для первого варианта coverage_evidence не сокращается до максимальной даты.
 
-Единый `index.json` version=1/generation/latest/previous содержит ссылки на
-backup_id и хеш manifest. Публикация под тем же gate: проверить staging → закрыть
+Единый `index.json` version=1/storage_id/generation/latest/previous/retired_ids содержит ссылки на
+backup_id и хеш manifest. Retired UUID сохраняются для запрета повторной ротации
+уже выбывшей попытки. Точный формат, ACL и обработка отказов — [контракт B2](backup-catalog.md). Публикация под тем же gate: проверить staging → закрыть
 все handles → опубликовать неизменяемый каталог попытки → атомарно заменить index
 через уникальный соседний temp + replace. До замены действуют прежние latest/previous.
 После замены latest=new, previous=old.latest. Если ответ потерян, перечитать index
@@ -286,8 +289,8 @@ backup. Нельзя советовать пользователю удалит�
 
 ## 8. Implementation PR и приёмка
 
-B1 реализован как отдельный примитив в этом PR; его матрица и результаты —
-[managed-backup.md](managed-backup.md). B2–B6 **не выполнены**. Каждый B — отдельная Issue/PR:
+B1 реализован как отдельный примитив: [managed-backup.md](managed-backup.md).
+B2 реализован отдельно: [backup-catalog.md](backup-catalog.md). B3–B6 **не выполнены**. Каждый B — отдельная Issue/PR:
 [B1 #15](https://github.com/andreigkuznetsov/max-logistics-collector/issues/15),
 [B2 #16](https://github.com/andreigkuznetsov/max-logistics-collector/issues/16),
 [B3 #17](https://github.com/andreigkuznetsov/max-logistics-collector/issues/17),
