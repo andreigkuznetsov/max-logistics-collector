@@ -13,7 +13,8 @@ import pytest
 
 from max_logistics_collector.access import AccessBusyError, session_gate
 from max_logistics_collector.managed import (
-    RegistrationError, bootstrap_store, managed_open, rebind_store,
+    ManagedCleanupError, RegistrationError, bootstrap_store, managed_open,
+    pending_managed_closes, rebind_store,
 )
 from max_logistics_collector.storage import (
     MessageKey, MessageObservation, RunScope, StorageError, TextReading, open_store,
@@ -89,7 +90,8 @@ def test_managed_writes_and_closes_before_gate_release(database, profile, monkey
     assert events == ['closed']
     with pytest.raises(StorageError) as closed:
         store.get_run(run)
-    assert isinstance(closed.value.__cause__, sqlite3.ProgrammingError)
+    with pytest.raises(sqlite3.ProgrammingError):
+        store._connection.execute('SELECT 1')
     with session_gate(profile_dir=profile, timeout=0):
         pass
     monkeypatch.setattr(Store, 'close', original)
@@ -274,7 +276,8 @@ def test_error_inside_managed_closes_and_preserves_run(database, profile):
             raise LookupError('synthetic')
     with pytest.raises(StorageError) as closed:
         store.get_run(1)
-    assert isinstance(closed.value.__cause__, sqlite3.ProgrammingError)
+    with pytest.raises(sqlite3.ProgrammingError):
+        store._connection.execute('SELECT 1')
     with managed_open(storage_id, profile_dir=profile) as again:
         assert again.get_run(1).status == 'running'
 
@@ -297,6 +300,170 @@ def test_error_opening_sqlite_releases_pin_and_gate(database, profile, monkeypat
     monkeypatch.setattr(module, 'open_store', original)
     with managed_open(storage_id, profile_dir=profile) as store:
         assert store.get_run(1).status == 'running'
+
+
+def gate_probe(profile):
+    # One-shot child signals only the result of the real lock attempt. The parent
+    # retains the tested state until communicate completes (no startup race).
+    script = r'''
+import sys
+from max_logistics_collector.access import session_gate, AccessBusyError
+try:
+    with session_gate(profile_dir=sys.argv[1], timeout=0.05):
+        print('acquired', flush=True)
+except AccessBusyError:
+    print('busy', flush=True)
+'''
+    return subprocess.run([sys.executable, '-u', '-c', script, str(profile)],
+                          capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+
+
+def assert_revoked(store):
+    operations = [
+        lambda: store.get_run(1), lambda: store.get_message(KEY),
+        lambda: store.list_versions(KEY), lambda: store.list_run_observations(1),
+        lambda: store.start_run(RunScope('max', 'max_link', 'Chat'), 'browser'),
+        lambda: store.observe(1, 'after-exit', MessageObservation(KEY, T, TextReading('complete', 'bad'))),
+        lambda: store.finish_run(1, 'succeeded'), lambda: store.mark_interrupted(1),
+        store.close, store.__enter__, lambda: store.__exit__(None, None, None),
+    ]
+    for operation in operations:
+        with pytest.raises(StorageError):
+            operation()
+
+
+@pytest.mark.parametrize('scenario', ['normal', 'before-close', 'after-close',
+                                     'final-fails', 'body-and-close', 'body-and-final'])
+def test_managed_cleanup_faults(database, profile, monkeypatch, scenario):
+    """Real connection; Store.close/final close failures below are INJECTIONS."""
+    import max_logistics_collector.managed as module
+    from max_logistics_collector.storage.sqlite import Store
+    storage_id = bootstrap_store(database, profile_dir=profile).storage_id
+    baseline_pending = pending_managed_closes()
+    original_close = Store.close
+    final_close = module._final_close
+    calls = []
+    primary_error = StorageError('injected primary close error')
+    final_error = sqlite3.OperationalError('injected final close error')
+    body_error = LookupError('original body failure')
+    view = None
+
+    def primary(store):
+        calls.append('primary')
+        assert gate_probe(profile) == 'busy'
+        if scenario == 'after-close':
+            original_close(store)
+        if scenario != 'normal':
+            raise primary_error
+        original_close(store)
+
+    def final(connection):
+        calls.append('final')
+        assert gate_probe(profile) == 'busy'
+        if scenario in ('final-fails', 'body-and-final'):
+            raise final_error
+        final_close(connection)
+
+    monkeypatch.setattr(Store, 'close', primary)
+    monkeypatch.setattr(module, '_final_close', final)
+    cleanup_error = None
+    try:
+        try:
+            with managed_open(storage_id, profile_dir=profile) as view:
+                assert view.get_run(1).status == 'running'
+                if scenario.startswith('body-'):
+                    raise body_error
+        except BaseExceptionGroup as group:
+            assert scenario.startswith('body-')
+            assert group.exceptions[0] is body_error
+            cleanup_error = group.exceptions[1]
+        except ManagedCleanupError as error:
+            assert scenario not in ('normal', 'body-and-close', 'body-and-final')
+            cleanup_error = error
+        else:
+            assert scenario == 'normal'
+        assert_revoked(view)
+        if scenario == 'normal':
+            assert cleanup_error is None
+        else:
+            assert isinstance(cleanup_error, ManagedCleanupError)
+            assert cleanup_error.errors[0] is primary_error
+        if scenario in ('final-fails', 'body-and-final'):
+            assert calls == ['primary', 'final']
+            owner = cleanup_error.pending_close
+            assert owner in pending_managed_closes() and not owner.released
+            assert cleanup_error.errors[1] is final_error
+            assert view._connection.execute('SELECT 1').fetchone() == (1,)
+            assert gate_probe(profile) == 'busy'
+            # A failed explicit retry is bounded, does not repeat primary close,
+            # and retains exactly the same owner/protection.
+            with pytest.raises(ManagedCleanupError) as retry:
+                owner.retry_close()
+            assert retry.value.pending_close is owner
+            assert calls == ['primary', 'final', 'final']
+            assert gate_probe(profile) == 'busy'
+            monkeypatch.setattr(module, '_final_close', final_close)
+            owner.retry_close()
+            assert owner.released and owner not in pending_managed_closes()
+            owner.retry_close()  # confirmed/released handle is idempotent
+        else:
+            assert calls == (['primary'] if scenario in ('normal', 'after-close')
+                             else ['primary', 'final'])
+            if cleanup_error:
+                assert cleanup_error.pending_close is None
+        with pytest.raises(sqlite3.ProgrammingError):
+            view._connection.execute('SELECT 1')
+        assert gate_probe(profile) == 'acquired'
+        assert pending_managed_closes() == baseline_pending
+        monkeypatch.setattr(Store, 'close', original_close)
+        monkeypatch.setattr(module, '_final_close', final_close)
+        with managed_open(storage_id, profile_dir=profile) as reopened:
+            assert reopened.get_run(1).status == 'running'
+    finally:
+        # Explicit deterministic cleanup even when an assertion fails. No GC.
+        monkeypatch.setattr(Store, 'close', original_close)
+        monkeypatch.setattr(module, '_final_close', final_close)
+        for owner in pending_managed_closes():
+            if owner not in baseline_pending:
+                owner.retry_close()
+        if view is not None and not module._is_closed(view._connection):
+            final_close(view._connection)
+
+
+def test_pending_cleanup_retains_identity_pin_until_explicit_completion(database, profile, monkeypatch):
+    import max_logistics_collector.managed as module
+    from max_logistics_collector.storage.sqlite import Store
+    storage_id = bootstrap_store(database, profile_dir=profile).storage_id
+    original_close, final_close = Store.close, module._final_close
+    def fail(*args):
+        raise StorageError('injected close error')
+    monkeypatch.setattr(Store, 'close', fail)
+    monkeypatch.setattr(module, '_final_close', fail)
+    owner = None
+    try:
+        with pytest.raises(ManagedCleanupError) as failed:
+            with managed_open(storage_id, profile_dir=profile) as view:
+                pass
+        owner = failed.value.pending_close
+        assert owner in pending_managed_closes()
+        # Isolate the identity pin from SQLite's own handles: complete the native
+        # close, but leave ownership with the pending owner until explicit retry.
+        final_close(view._connection)
+        with pytest.raises(OSError) as blocked:
+            database.rename(database.with_name('must-not-rename.db'))
+        assert blocked.value.winerror == 32
+        assert gate_probe(profile) == 'busy'
+        owner.retry_close()  # probe sees already closed; injected final is not called
+        assert owner.released
+        moved = database.with_name('rename-probe.db')
+        database.rename(moved)
+        moved.rename(database)
+        assert gate_probe(profile) == 'acquired'
+    finally:
+        monkeypatch.setattr(Store, 'close', original_close)
+        monkeypatch.setattr(module, '_final_close', final_close)
+        if owner is not None and not owner.released:
+            owner.retry_close()
 
 
 def test_bootstrap_rejects_broken_history_not_just_sqlite_integrity(database, profile):

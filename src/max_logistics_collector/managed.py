@@ -4,7 +4,7 @@ Cooperating processes share the default profile; external clients must be closed
 This is not capture, SQLite recovery, activation, or run-state recovery.
 """
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 import ctypes
 from ctypes import wintypes
@@ -12,16 +12,150 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import threading
 from uuid import UUID, uuid4
 
 from .access import _api, _open, freeze_files, session_gate
 from .storage import open_store
+from .storage.errors import StorageError
+from .storage.sqlite import Store
 from .storage.sqlite import _check_schema
 from .storage.health import validate_history
 
 
 class RegistrationError(RuntimeError):
     """Missing, unsupported, conflicting or unsafe registration/database."""
+
+
+class ManagedCleanupError(StorageError):
+    """Close failed; pending_close owns protection if closure is unconfirmed."""
+
+    def __init__(self, errors, pending_close=None):
+        super().__init__('Managed cleanup failed; inspect pending_close before continuing')
+        self.errors = tuple(errors)
+        self.pending_close = pending_close
+
+
+class _ManagedStore(Store):
+    """Store-compatible view, permanently revoked when its managed scope exits."""
+
+    _active = True
+
+    def _check_active(self):
+        if not self._active:
+            raise StorageError('Managed Store is outside its lifetime')
+
+    def _read(self):
+        self._check_active()
+        return super()._read()
+
+    def _write(self):
+        self._check_active()
+        return super()._write()
+
+    def _fetch_run(self, run_id):
+        self._check_active()
+        return super()._fetch_run(run_id)
+
+    def close(self):
+        self._check_active()
+        return super().close()
+
+    def __enter__(self):
+        self._check_active()
+        return self
+
+
+def _final_close(connection):
+    """One explicit final close, independent of the Store.close wrapper."""
+    sqlite3.Connection.close(connection)
+
+
+def _is_closed(connection):
+    """CPython sqlite3 closed-state check without SQL, clock or message matching."""
+    try:
+        sqlite3.Connection.in_transaction.__get__(connection)
+    except sqlite3.ProgrammingError:
+        return True
+    return False
+
+
+_pending_closes = {}  # strong ownership, never rely on exception lifetime/GC/__del__
+
+
+def pending_managed_closes():
+    """Return this process's retained close owners; retry on their owning thread."""
+    return tuple(_pending_closes.values())
+
+
+class PendingManagedClose:
+    """Own raw SQLite, identity pin and gate until closure is confirmed.
+
+    retry_close performs at most ONE final close per explicit call. It cannot
+    release protection while SQLite is still open. Not a Store/connection API.
+    """
+
+    def __init__(self):
+        self._id = str(uuid4())
+        self._thread = threading.get_ident()
+        self._resources = None
+        self._store = None
+        self._view = None
+        self._released = False
+
+    @property
+    def id(self):
+        return self._id
+
+    @property
+    def released(self):
+        return self._released
+
+    def _complete(self, *, initial):
+        if self._released:
+            return
+        if threading.get_ident() != self._thread:
+            raise RuntimeError('Managed cleanup must run on its owning thread')
+        if self._view is not None:
+            self._view._active = False
+        _pending_closes[self.id] = self
+        errors = []
+        def confirmed_closed(connection):
+            try:
+                return _is_closed(connection)
+            except BaseException as exc:
+                errors.append(exc)
+                return False
+        if self._store is not None:
+            connection = self._store._connection
+            if initial:
+                try:
+                    self._store.close()
+                except BaseException as exc:
+                    errors.append(exc)
+            closed = confirmed_closed(connection)
+            if not closed:
+                try:
+                    _final_close(connection)
+                except BaseException as exc:
+                    errors.append(exc)
+                closed = confirmed_closed(connection)
+            if not closed:
+                if not errors:
+                    errors.append(StorageError('SQLite closure could not be confirmed'))
+                _pending_closes[self.id] = self
+                failure = ManagedCleanupError(errors, self)
+                raise failure from BaseExceptionGroup('SQLite close attempts', errors)
+        self._resources.close()  # SQLite confirmed closed (or never opened), pin then gate
+        self._released = True
+        _pending_closes.pop(self.id, None)
+        if errors:
+            failure = ManagedCleanupError(errors)
+            raise failure from BaseExceptionGroup('SQLite close attempts', errors)
+
+    def retry_close(self):
+        """Explicit bounded retry; view stays revoked, success releases pin/gate."""
+        self._complete(initial=False)
 
 
 @dataclass(frozen=True)
@@ -274,13 +408,27 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
     except (ValueError, AttributeError) as exc:
         raise RegistrationError('An explicit canonical storage UUID is required') from exc
     root = _root(profile_dir)
-    with session_gate(mode='session', timeout=timeout, profile_dir=root):
+    with ExitStack() as resources:
+        resources.enter_context(session_gate(mode='session', timeout=timeout, profile_dir=root))
         descriptor = _load(root)
         if descriptor.storage_id != storage_id:
             raise RegistrationError('Logical storage identity does not match registration')
-        with _healthy_file(descriptor.active.path) as reference:
-            if reference != descriptor.active:
-                raise RegistrationError('Registered file path or identity does not match')
-            _no_sidecars(Path(reference.path))
-            with open_store(reference.path, create=False, clock=clock) as store:
-                yield store
+        reference = resources.enter_context(_healthy_file(descriptor.active.path))
+        if reference != descriptor.active:
+            raise RegistrationError('Registered file path or identity does not match')
+        _no_sidecars(Path(reference.path))
+        owner = PendingManagedClose()
+        owner._resources = resources.pop_all()
+        try:
+            owner._store = open_store(reference.path, create=False, clock=clock)
+            owner._view = _ManagedStore(owner._store._connection, clock=owner._store._clock)
+            yield owner._view
+        except BaseException as body_error:
+            try:
+                owner._complete(initial=True)
+            except BaseException as cleanup_error:
+                raise BaseExceptionGroup('Managed operation and cleanup failed',
+                                         [body_error, cleanup_error]) from None
+            raise
+        else:
+            owner._complete(initial=True)

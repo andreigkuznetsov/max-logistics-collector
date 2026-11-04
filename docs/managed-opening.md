@@ -12,7 +12,9 @@
 | --- | --- |
 | `bootstrap_store(path, *, profile_dir=None, timeout=5.0)` | Frozen Descriptor после успешной публикации; только существующая здоровая v1 |
 | `rebind_store(path, *, profile_dir=None, timeout=5.0)` | Descriptor с прежним storage_id и generation+1; только новое имя той же физической здоровой БД |
-| `managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None)` | Context manager, выдающий обычный Store только для зарегистрированного active.path; storage_id — явный канонический UUID |
+| `managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None)` | Context manager, выдающий Store-совместимое представление только для зарегистрированного active.path; storage_id — явный канонический UUID |
+| `pending_managed_closes()` | Кортеж явных владельцев незавершённого cleanup этого процесса; не список runs и не состояние в БД |
+| `PendingManagedClose.retry_close()` | Одна явная ограниченная попытка окончательного закрытия на потоке-владельце; при подтверждённом закрытии освобождает pin/gate |
 
 `Descriptor(format, storage_id, generation, phase, profile, active, switch)` и
 `FileReference(path, volume_serial, file_id)` — frozen dataclass, без handles или
@@ -95,8 +97,12 @@ observed_at, first_seen/last_seen/last_present, валидные payload/вре�
 конфликтный payload, неизвестное время и прежнее известное время нового edit-event
 допустимы. Не replay merge и не доказательство полноты всей утраченной истории.
 См. [таблицу инвариантов](recovery-history-checks.md).
-Полный main и история читаются в память; объём/время линейны по данным, часть
-проверок creator/no_change выполняет поиск по версиям; оптимизация не заявляется.
+Полный main и история читаются в память. Время **не линейно**: для одного сообщения
+N — число наблюдений, V — число версий; сортировка наблюдений требует O(N log N),
+поиск по всем версиям для каждого no_change — до O(N × V). Эта часть проверки
+имеет верхнюю оценку O(N log N + N × V); для всей БД затраты суммируются по
+сообщениям и дополняются SQLite-проверками. Память растёт с размером образа и
+материализованных записей. Алгоритм в исправлении ревью не оптимизировался.
 
 ## Managed opening и ресурсы
 
@@ -104,9 +110,53 @@ Session gate захватывается **до чтения store.json**, про
 active phase, canonical path и file reference. Выполняется та же проверка здорового
 снимка. Freeze снимается перед открытием SQLite, identity pin остаётся открытым,
 не разрешая замену/удаление физического файла обычными Windows-операциями.
-Далее `open_store(active.path, create=False, clock=clock)`, yield Store.
-При выходе, исключении или ошибке открытия: сначала закрыть SQLite, затем pin,
-последним gate. Никакого автоматического running → interrupted и аудита Issue #7.
+Далее `open_store(active.path, create=False, clock=clock)`. Managed-владелец хранит
+исходный Store и выдаёт отдельное представление-подкласс Store того же соединения
+и clock; низкоуровневый Store/open_store не меняется. Представление действительно
+только внутри managed-контекста. С началом выхода все его публичные операции,
+включая close/повторный context enter, становятся недоступны (StorageError).
+Успешный retry cleanup не возобновляет старое представление; открыть новое.
+
+При выходе/исключении: сначала отозвать представление, затем один Store.close.
+Закрытие реального CPython sqlite3.Connection проверяется встроенным getter
+in_transaction: у закрытого соединения он даёт ProgrammingError. Проверка не
+выполняет SQL и не сравнивает локализованный текст. Если закрытие не подтверждено,
+вызывается одна дополнительная прямая sqlite3.Connection.close с повторной
+проверкой. Только подтверждение закрытия разрешает освобождение identity pin,
+затем gate. При ошибке открытия до получения Store освобождаются pin/gate;
+низкоуровневый open_store сохраняет своё владение частичной инициализацией.
+
+### Ошибки cleanup и явный владелец
+
+ManagedCleanupError содержит `errors` (исходные ошибки попыток) и `pending_close`:
+
+- Ошибка до закрытия, дополнительное закрытие успешно: pin/gate освобождены,
+  старое представление отозвано, но исходная ошибка сообщается, pending_close=None.
+- Ошибка после фактического закрытия: это подтверждается проверкой, дополнительная
+  попытка не нужна, защита освобождается; ошибка всё равно сообщается.
+- Закрытие после дополнительной попытки не подтверждено: pending_close содержит
+  PendingManagedClose. Он явно владеет исходным Store/соединением, pin и gate;
+  то же владение сильно удерживает реестр процесса. Освобождения через GC или
+  __del__ нет. Старое представление не позволяет пользоваться живым соединением.
+- При одновременной ошибке тела и cleanup выбрасывается BaseExceptionGroup
+  (для обычных Exception — ExceptionGroup), с исходной ошибкой тела первым
+  элементом и cleanup-ошибкой вторым. Ни ошибка тела, ни ошибки close не теряются.
+  При успешном cleanup ошибка тела передаётся без такой дополнительной группы.
+
+Продолжение после неподтверждённого закрытия: получить владельца из ошибки
+`pending_close` (либо `pending_managed_closes()`, если исключение уже не сохранено),
+на том же потоке вызвать `retry_close()`. У владельца есть неизменяемый `id` и
+свойство `released`. Каждый вызов делает **не более одной** прямой попытки, не
+повторяет Store.close и не запускает бесконечный цикл. При новом отказе тот же
+владелец/защита сохраняются и сообщается ManagedCleanupError; при успехе pin/gate
+закрываются, владелец удаляется из реестра. Повтор после released — бездействие.
+Другой поток не вправе выполнять cleanup; передача Store/токена между потоками
+не поддерживается. Пока закрытие невозможно, работу в этом профиле не продолжать:
+конкуренты получают busy. Явное завершение процесса остаётся способом прекратить
+его владение ОС; не удалять access.lock и не обходить защиту другим профилем.
+
+Ошибки cleanup не отменяют уже выполненные COMMIT и не выдают их за откат.
+Никакого автоматического running → interrupted, аудита Issue #7, capture или recovery.
 
 **Граница гарантий:** freeze POC не резервирует отсутствующие sidecar names.
 Bootstrap/managed opening требуют закрытых сторонних клиентов и отсутствия внешнего
@@ -141,15 +191,35 @@ sequenceDiagram
         V-->>C: unfreeze, retain identity pin
         C->>S: open_store(create=False)
         C->>S: public operations
-        C->>S: close, including on error
+        C->>S: revoke view, Store.close, confirm closed
+        opt closure unconfirmed
+            C->>S: one direct final close, confirm again
+        end
+        alt still unconfirmed
+            C-->>C: error + retained owner (pin/gate stay held)
+            C->>S: explicit bounded retry_close, confirm closed
+        else confirmed
+            C-->>C: propagate cleanup error if any
+        end
     end
+    Note over C,G: Release only after SQLite closure confirmed (or never opened)
     C->>V: close handles
     C->>G: release last
 ```
 
 ## Ошибки и проверки
 
-Фактически проверено 04.11.2026: Windows 10 x64 10.0.19045, CPython 3.14.10
+Новые результаты после исправлений ревью: **64 целевых passed** (54.71 s),
+**414 полного набора passed** (210.86 s), `pip check` — `No broken requirements found`.
+Команды через `.venv\Scripts\python.exe -m`: pytest tests/test_managed.py с
+`--basetemp .venv/p2-cleanup-target-final`, полный pytest с
+`--basetemp .venv/p2-cleanup-full-final`, затем pip check. Узкий предварительный
+cleanup-прогон: 9 passed (11.44 s). Проверены diff и 140 локальных ссылок/якорей.
+Целевое ревью подтвердило изоляцию изменений от низкоуровневого Store/open_store,
+DDL и алгоритма истории. Естественный отказ SQLite.close не воспроизводился;
+отказы close в регрессиях — инъекции на реальном соединении.
+
+Прежние результаты до исправлений, не новый прогон: Windows 10 x64 10.0.19045, CPython 3.14.10
 AMD64, SQLite 3.50.4, локальный NTFS. Обычная установка wheel в проектную .venv
 успешна. Финальный целевой прогон с basetemp `.venv/p2-target-final-2`:
 **57 passed** (46.76 s); полный `.venv/p2-full-final`: **407 passed** (202.76 s).
@@ -165,6 +235,7 @@ open_store. AccessBusyError: gate занят до timeout. OSError/FileNotFoundE
 путь, права, native freeze/sharing и публикация. Ошибки не содержат тексты сообщений.
 Потерянный ответ публикации не равен откату: следующий вызов проверяет store.json;
 повтор bootstrap не переписывает успешную регистрацию.
+ManagedCleanupError/группа ошибок: правила явного владения описаны выше.
 
 `tests/test_managed.py`: временные файловые БД/профили, цепочка updated/no_change,
 roundtrip и записи через managed API, существующая/повреждённая регистрация,
@@ -174,11 +245,18 @@ roundtrip и записи через managed API, существующая/по�
 Барьер сообщает готовность после захвата gate/перед публикацией, parent выполняет
 реальные конкурирующие вызовы и проверяет busy, дети завершаются в finally.
 Crash-пробы — process termination, не power loss/физический отказ диска.
+Регрессии cleanup используют **реальное** SQLite-соединение, но узкие исключения
+Store.close/дополнительного close **инъецируются**; это не воспроизведение
+естественного отказа SQLite или диска. Проверяются публичная недоступность всех
+операций старого Store, независимая SQL-проверка фактического соединения, реальный
+LockFileEx конкурента в subprocess (ответ только после операции), pin до явного
+освобождения, ограниченные повторы и последующее managed opening. Родитель удерживает
+исследуемое состояние до завершения subprocess; тайм-аут и kill/cleanup обязательны.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip install --no-deps .
-& .\.venv\Scripts\python.exe -m pytest tests/test_managed.py -q --basetemp .venv/p2-target-final
-& .\.venv\Scripts\python.exe -m pytest -q --basetemp .venv/p2-full-final
+& .\.venv\Scripts\python.exe -m pytest tests/test_managed.py -q --basetemp .venv/p2-cleanup-target-final
+& .\.venv\Scripts\python.exe -m pytest -q --basetemp .venv/p2-cleanup-full-final
 & .\.venv\Scripts\python.exe -m pip check
 ```
 
