@@ -344,3 +344,9 @@ pip check: No broken requirements found. Старые 35/550 выше — до r
 нет доказательства защиты от всех конкурентных замен namespace. Реальный отказ
 DACL в новых lookup-тестах не испытывался; Windows Server/cross-session/power loss/
 физический диск не проверены. Нет B4/активации, повторного сбора или MAX.
+
+
+B4 теперь реализован отдельно: [активация и освобождение pin](restore-activation.md).
+Исторические ссылки на будущий B4 выше описывают границу B3: сам B3 не активирует.
+B4 использует свой подтверждённый control receipt после active/cancel и не вызывает
+B3 release с устаревшим descriptor; IMPORT_READY по-прежнему не обычный READY.

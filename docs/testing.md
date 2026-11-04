@@ -1,3 +1,7 @@
+B4: **34 целевых passed (77.79 s), 592 полного набора passed (606.06 s)**, pip check успешен. Python 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045 / NTFS. Прежние результаты B1/B2/B3 ниже не являются прогоном B4.
+
+B4: [матрица активации](restore-activation.md#проверки). Результаты B3 ниже получены ранее; они не являются новым прогоном B4.
+
 Review B3: **43 целевых passed (108.44 s), 558 полного набора passed (625.77 s)**, pip check успешен. Подробности и разделение инъекций/process-kill — [restore-candidate.md](restore-candidate.md#повторное-ревью-pr-25).
 
 B3 до повторного review: **35 целевых passed (67.15 s), 550 полного набора passed (473.62 s)**, pip check успешен. CPython 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045, NTFS; E1 не включён.

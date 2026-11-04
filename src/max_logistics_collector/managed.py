@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 from uuid import UUID, uuid4
 
@@ -322,14 +323,23 @@ def _decode(raw):
         raise RegistrationError('Invalid, unsupported or ambiguous descriptor') from exc
 
 
-def _load(root):
+def _load_control(root):
+    from .descriptor_control import decode_control
     try:
-        if (root / 'store.json').is_symlink():
+        path=root/'store.json'
+        if os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise RegistrationError('Descriptor links are not supported')
-        with (root / 'store.json').open('rb') as stream:
-            return _decode(stream.read(65537))
+        with path.open('rb') as stream:
+            return decode_control(stream.read(65537))
     except OSError as exc:
         raise RegistrationError('Registration is absent or inaccessible; no automatic fallback') from exc
+
+
+def _load(root):
+    descriptor=_load_control(root)
+    if descriptor.phase!='active':
+        raise RegistrationError('Pending activation blocks ordinary access')
+    return descriptor
 
 
 def _publish(root, descriptor, *, previous=None):
@@ -337,7 +347,8 @@ def _publish(root, descriptor, *, previous=None):
     target = root / 'store.json'
     temporary = root / f'.store-{uuid4()}.tmp'
     raw = json.dumps(asdict(descriptor), ensure_ascii=True, sort_keys=True).encode('utf-8')
-    _decode(raw)
+    from .descriptor_control import decode_control
+    decode_control(raw)
     try:
         with temporary.open('xb') as stream:
             stream.write(raw)
@@ -346,7 +357,7 @@ def _publish(root, descriptor, *, previous=None):
         if previous is None:
             os.rename(temporary, target)  # Windows: atomic no-overwrite, unlike replace
         else:
-            if _load(root) != previous:
+            if _load_control(root) != previous:
                 raise RegistrationError('Registration changed before publication')
             os.replace(temporary, target)
     finally:
@@ -427,7 +438,7 @@ def rebind_store(path, *, profile_dir=None, timeout=5.0):
                 raise RegistrationError('Rebind requires the same physical file')
             if reference == previous.active:
                 raise RegistrationError('Path has not changed')
-            descriptor = Descriptor(1, previous.storage_id, previous.generation + 1,
+            descriptor = type(previous)(previous.format, previous.storage_id, previous.generation + 1,
                                     'active', POLICY, reference)
             _no_sidecars(Path(reference.path))
             _publish(root, descriptor, previous=previous)
