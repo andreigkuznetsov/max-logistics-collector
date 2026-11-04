@@ -1,3 +1,5 @@
+Модуль backup_catalog реализует B2 через managed Store.publish_backup/backup_catalog под тем же gate. private_files создаёт и проверяет SID+SYSTEM DACL. Форматы, модели, ошибки и взаимодействия — [контракт B2](backup-catalog.md). B1 и низкоуровневый API сохраняются.
+
 # Контракты модулей
 
 Модуль backup реализует B1: только _ManagedStore.backup_to под уже удерживаемым gate,

@@ -51,6 +51,18 @@ class _ManagedStore(Store):
         from .backup import _backup_to
         return _backup_to(self, self._owner, staging_path, timeout=timeout)
 
+    def publish_backup(self, backup_id, *, trigger='initial', run_id=None, timeout=30.0):
+        """Create/verify/publish one attempt; retry by the same explicit UUID."""
+        self._check_active()
+        from .backup_catalog import publish_backup
+        return publish_backup(self, backup_id, trigger=trigger, run_id=run_id, timeout=timeout)
+
+    def backup_catalog(self, *, timeout=30.0):
+        """Validate and return the current index; no fallback to directory names."""
+        self._check_active()
+        from .backup_catalog import read_catalog
+        return read_catalog(self, timeout=timeout)
+
     def _read(self):
         self._check_active()
         return super()._read()
@@ -443,6 +455,8 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
         owner = PendingManagedClose()
         owner._resources = resources.pop_all()
         owner._source_path = Path(reference.path)
+        owner._profile_root = root
+        owner._descriptor = descriptor
         try:
             owner._store = open_store(reference.path, create=False, clock=clock)
             owner._view = _ManagedStore(owner._store._connection, clock=owner._store._clock)

@@ -1,4 +1,17 @@
-# Критерии и проверки\n\nB1: 39 целевых passed (86.90 s), полный набор main+B1 473 passed (316.78 s),\npip check успешен. CPython 3.14.10 AMD64 / SQLite 3.50.4 / Windows 10 x64\n10.0.19045 / NTFS. E1 не включён в эту ветку, его прежние 60/486 не являются\nрезультатом B1. Подробности — [managed-backup.md](managed-backup.md).\n\n
+Повторное review B2: **42 целевых passed (108.49 s), 515 полного набора passed (474.90 s)**, pip check успешен. Отдельно до них прошли 13 узких проверок исправлений. Подробности и разделение реальных операций/инъекций — [backup-catalog.md](backup-catalog.md#повторное-review-b2).
+
+B2 до повторного review: **30 целевых passed (73.68 s), 503 полного набора passed (473.27 s)**; pip check успешен. CPython 3.14.10 / SQLite 3.50.4 / Windows 10 x64 10.0.19045, NTFS.
+
+B2: синтетическая матрица публикации, ротации и process-kill — [backup-catalog.md](backup-catalog.md). Результаты B1 ниже получены ранее и не являются новым прогоном B2.
+
+# Критерии и проверки
+
+B1: 39 целевых passed (86.90 s), полный набор main+B1 473 passed (316.78 s),
+pip check успешен. CPython 3.14.10 AMD64 / SQLite 3.50.4 / Windows 10 x64
+10.0.19045 / NTFS. E1 не включён в эту ветку, его прежние 60/486 не являются
+результатом B1. Подробности — [managed-backup.md](managed-backup.md).
+
+
 B1: [API, матрица и фактические результаты](managed-backup.md). Новые проверки
 на временных синтетических файловых БД: полная история/SQL-ID/значения, отказы
 schema/integrity/FK/моделей, busy/deadline, readonly/IO-инъекции, reopen и cleanup.
