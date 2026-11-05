@@ -1,3 +1,5 @@
+Issue #7: [maintenance-доступ](run-recovery.md) использует тот же безопасный P2 opener с mode=maintenance. Публичный managed_open остаётся mode=session. Никакой автоматической правки runs при открытии нет.
+
 B4 добавляет [descriptor v2](restore-activation.md): новый managed_open принимает active v1/v2, pending отвергает до preflight/SQLite. Миграции при обычном открытии нет; rebind сохраняет формат.
 
 # P2: descriptor, bootstrap и managed opening

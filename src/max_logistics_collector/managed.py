@@ -446,7 +446,7 @@ def rebind_store(path, *, profile_dir=None, timeout=5.0):
 
 
 @contextmanager
-def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
+def _managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None, mode='session'):
     """Open only the registered path; close Store before releasing the session gate."""
     try:
         if not isinstance(storage_id, str) or str(UUID(storage_id)) != storage_id:
@@ -455,7 +455,7 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
         raise RegistrationError('An explicit canonical storage UUID is required') from exc
     root = _root(profile_dir)
     with ExitStack() as resources:
-        resources.enter_context(session_gate(mode='session', timeout=timeout, profile_dir=root))
+        token = resources.enter_context(session_gate(mode=mode, timeout=timeout, profile_dir=root))
         descriptor = _load(root)
         if descriptor.storage_id != storage_id:
             raise RegistrationError('Logical storage identity does not match registration')
@@ -466,6 +466,7 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
         owner = PendingManagedClose()
         owner._resources = resources.pop_all()
         owner._source_path = Path(reference.path)
+        owner._gate_token = token
         owner._profile_root = root
         owner._descriptor = descriptor
         try:
@@ -482,3 +483,10 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
             raise
         else:
             owner._complete(initial=True)
+
+
+@contextmanager
+def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
+    """Existing session API; no automatic run-state changes."""
+    with _managed_open(storage_id, profile_dir=profile_dir, timeout=timeout, clock=clock) as store:
+        yield store
