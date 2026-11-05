@@ -5,6 +5,12 @@ from dataclasses import asdict
 from .models import _utc_text
 
 
+def accepts_text(observation):
+    """One rule for first insertion and merge; failed extraction stays in payload."""
+    return (observation.text.state == 'complete'
+            and observation.availability.reason_code != 'extraction_error')
+
+
 def _time_fields(reading, prefix):
     return {prefix + '_' + name: getattr(reading, name)
             for name in ('raw', 'value', 'precision', 'zone')}
@@ -40,8 +46,7 @@ def merge_snapshot(current, observation, previous_event):
     snapshot = dict(current)
     conflicts = []
     observed = _utc_text(observation.observed_at)
-    if (observation.text.state == 'complete'
-            and observation.availability.reason_code != 'extraction_error'):
+    if accepts_text(observation):
         if snapshot['text'] is not None and snapshot['text'] != observation.text.value:
             snapshot['last_content_change_detected_at'] = observed
         snapshot['text'] = observation.text.value
