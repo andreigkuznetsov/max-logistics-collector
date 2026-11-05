@@ -1,3 +1,5 @@
+[#7: поиск running и явное безопасное прерывание](run-recovery.md) реализованы отдельным maintenance API; без автоматического interrupted и без journal recovery.
+
 [B5: управляемый backup и план повторного периода](collection-workflow.md). Регулярный сбор требует отдельного решения #7.
 
 B4: [явная активация и descriptor format 2](restore-activation.md) реализованы по Issue #18. B5 описан выше; B6 и #7 остаются незавершёнными.
