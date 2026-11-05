@@ -1,3 +1,5 @@
+B5 добавляет отдельный [координатор](collection-workflow.md): finish succeeded → backup; точный retry завершения реализован только координатором через get_run. Исходный Store.finish_run ниже сохраняет строгий отказ повтора.
+
 # Реализованный этап: жизненный цикл запусков
 
 ## Объём
@@ -9,8 +11,9 @@
 
 После этого этапа реализовано [первое наблюдение и retry](first-observation.md).
 Затем добавлено [объединение наблюдений](merge-observations.md). Не реализованы браузер, расписание,
-GUI, отчёты и восстановление журналов SQLite. Recovery собственной БД с hot journal
-остаётся отдельной незавершённой задачей Issue #3 до реального сбора.
+GUI и отчёты. Автоматическое восстановление журналов SQLite отложено; основной
+согласованный путь — [проверенный backup/restore](backup-restore.md), без открытия
+аварийного исходника ради backup. Безопасное разрешение running остаётся #7.
 
 ```python
 from max_logistics_collector.storage import open_store, RunScope, RequestedPeriod

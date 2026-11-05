@@ -1,3 +1,5 @@
+B5: [collection_workflow](collection-workflow.md) координирует initial/finish/backup/retry и план покрытия под одним managed gate. Низкоуровневые API и CLI не получают эту политику автоматически.
+
 B4: descriptor_control строго читает format 1/2; restore_activation реализует start/complete/cancel/status под общим gate, без SQLite source. [API и формат](restore-activation.md).
 
 Модуль restore_candidate реализует отдельный maintenance API B3 без открытия active source через SQLite. Registered READY связывает expected descriptor и новую physical identity; IMPORT_READY — явный новый logical import без догадок регистрации. [API и протокол B3/B4](restore-candidate.md).
@@ -10,7 +12,7 @@ B4: descriptor_control строго читает format 1/2; restore_activation 
 [проверка новой standalone-копии и immutable VerifiedBackup](managed-backup.md).
 Низкоуровневый Store, схема v1 и CLI не меняются. Ротация/recovery/активация не входят.
 
-Публичные операции managed-владельца для B1–B4 описаны в
+Публичные операции managed-владельца для B1–B5 описаны в
 [согласованном проекте](backup-restore.md) и связанных контрактах:
 backup здорового соединения → проверенный каталог двух копий → подготовка
 кандидата → descriptor activation. Они не открывают аварийный source и не
