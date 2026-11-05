@@ -54,6 +54,12 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 пользователем 2026-11-03 (ADR 002 и 005). Эти правила объединения реализованы;
 проверки перечислены в разделе этапа объединения testing.md. Блокирующих продуктовых вопросов контракта нет.
 
+## Правила разработки
+
+Обязательные правила: [AGENTS.md](../AGENTS.md), [ревью и аудит](review-process.md),
+[журнал аудитов](audit-log.md), [переносимый шаблон нового проекта](project-start-template.md).
+Первый общий аудит main ещё не выполнен: [Issue #32](https://github.com/andreigkuznetsov/max-logistics-collector/issues/32).
+
 ## Оглавление
 
 - [Архитектура и границы](architecture.md)
