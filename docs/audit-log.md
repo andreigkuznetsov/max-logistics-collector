@@ -96,7 +96,7 @@ merge относительно первого родителя учтены #2, 
 
 ## Обновление исправлений после PR #37
 
-Сверено 05.11.2026 при подготовке PR #36 к независимому ревью. Это обновление
+Сверено 05.11.2026 после приёмки #35 и слияния PR #38. Это обновление
 статуса находок, не новый общий аудит всей main. Дата, охват, доказательства
 и первоначальные выводы первого аудита не меняются: проверен
 **c1feb5b3b67f9a9335ac083ba389e70f5186ce49**, отчёт представлен к приёмке,
@@ -108,7 +108,7 @@ merge относительно первого родителя учтены #2, 
 | Находка | Текущее состояние и доказательства |
 | --- | --- |
 | A32-01 / P1 / #34 | Исправлена в [PR #37](https://github.com/andreigkuznetsov/max-logistics-collector/pull/37), merge [6cfffcbd4a22d85f89b7a8972e4ea1f3dc66eae3](https://github.com/andreigkuznetsov/max-logistics-collector/commit/6cfffcbd4a22d85f89b7a8972e4ea1f3dc66eae3). [Независимое ревью](https://github.com/andreigkuznetsov/max-logistics-collector/pull/37#pullrequestreview-5788794259) точного head 17fee490b5a6418b60beafe928bf097912f5d918: существенных замечаний нет. [Критерии и закрытие #34](https://github.com/andreigkuznetsov/max-logistics-collector/issues/34#issuecomment-6664210736), completed. |
-| A32-02 / P2 / #35 | [Issue #35](https://github.com/andreigkuznetsov/max-logistics-collector/issues/35) открыта; документационная правка подготовлена в draft [PR #38](https://github.com/andreigkuznetsov/max-logistics-collector/pull/38). Независимое ревью и слияние не выполнены, устранение не объявляется завершённым. |
+| A32-02 / P2 / #35 | Исправлена и перепроверена в [PR #38](https://github.com/andreigkuznetsov/max-logistics-collector/pull/38), merge [4a0bcad09d16f74419e148453ea50412a5446e4a](https://github.com/andreigkuznetsov/max-logistics-collector/commit/4a0bcad09d16f74419e148453ea50412a5446e4a). [Независимое ревью](https://github.com/andreigkuznetsov/max-logistics-collector/pull/38#pullrequestreview-5789270685) точного head fa74dc9f88436c04f35c476755e781f394196d4e: существенных и блокирующих замечаний нет. [Приёмка и закрытие #35](https://github.com/andreigkuznetsov/max-logistics-collector/issues/35#issuecomment-6665304158), completed. |
 
 Причина A32-01: первый INSERT принимал complete без запрета extraction_error,
 в отличие от merge. Теперь один accepts_text исключает такой ввод из принятого
@@ -129,22 +129,26 @@ cross-session, power loss и физические отказы по-прежне
 
 ### Учёт после проверенного SHA
 
-После fetch origin/main = 6cfffcbd4a22d85f89b7a8972e4ea1f3dc66eae3.
+После fetch origin/main = 4a0bcad09d16f74419e148453ea50412a5446e4a.
 По фактическому diff merge относительно первого родителя и истории main после
-c1feb5b3b67f9a9335ac083ba389e70f5186ce49 есть только PR #37;
-прямых commits вне него нет.
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 слиты PR #37 и #38;
+прямых commits вне них нет.
 
 | PR | Merge SHA | Фактическое изменение | Учитывается / причина | Число |
 | --- | --- | --- | --- | --- |
 | #37 | 6cfffcbd4a22d85f89b7a8972e4ea1f3dc66eae3 | storage/sqlite.py, storage/merge.py, регрессия и документация #34 | Да, рабочий код; один PR независимо от тестов/документов | 1 |
 | #36 | Не слит | Только отчёт и журнал аудита | Нет, документация | 1 после предполагаемого merge |
-| #38 | Не слит | Статусы документации #35 и передача E1 | Нет, документация | 1 после предполагаемого merge |
+| #38 | 4a0bcad09d16f74419e148453ea50412a5446e4a | Только Markdown: статусы документации #35 и передача E1 (9 файлов) | Нет, документация | 1 |
 
 Точка отсчёта остаётся проверенным SHA первого аудита, не commit публикации
 или исправления. Старые 15 учитываемых PR до аудита не обнуляются начальной
 записью; приёмка первого отчёта ещё ожидается. Исправления аудита разрешены.
-Нового крупного модуля/архитектуры/схемы/авторизации/состояний в #37 нет; релиз
+Нового крупного модуля/архитектуры/схемы/авторизации/состояний в #37/#38 нет; релиз
 не готовится. Следующий общий аудит — не позднее пяти учитываемых PR, раньше
 при основаниях AGENTS.md, перед релизом на release SHA. Перед merge повторить
-сверку main и счётчика. PR #36 и #38 требуют независимого ревью другой сессией;
-их подготовка не является таким ревью. #32 и #35 не закрываются.
+сверку main и счётчика. PR #38 прошёл независимое ревью и слит, #35 закрыта
+как completed после приёмки по указанию пользователя. PR #36 остаётся draft,
+#32 открыта. [Ранее проверенный head PR #36](https://github.com/andreigkuznetsov/max-logistics-collector/pull/36#pullrequestreview-5789270917)
+— da5d4b0ec32601ed70e9eae293d5759e87264e33; обновление статусов в этом diff
+требует независимой перепроверки нового head до merge. Подготовка обновления
+не является независимым ревью или повторным аудитом main.
