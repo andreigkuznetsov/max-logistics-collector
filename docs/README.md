@@ -1,22 +1,16 @@
 # Техническая документация
 
-Актуальное решение от 04.11.2026: [проверенный backup и повторный сбор](backup-restore.md),
-[ADR 007](decisions/007-backup-and-recollection.md). Автоматическое journal recovery
-отложено; production epoch не используется. Backup/restore пока не реализованы.
-Согласовано [задание разового двухпроходного опыта Playwright → SQLite](playwright-sqlite-experiment.md)
-до B1–B5: отдельные тестовые БД/браузерный профиль, gate без обхода, при ошибке остановка.
+Актуальная сводка: [статус реализации, доказательства и ограничения](implementation-status.md).
+B1–B5 и явное управление running (#7) реализованы как библиотечные API.
+MAX, регулярный сбор и B6 не приняты; E1 остаётся отдельным draft PR #22.
 Экспериментальный код реализован по #21, реальный MAX не проверен;
-[запуск, DOM-контракт и ограничения E1](e1-runtime.md).
+[запуск, DOM-контракт и ограничения E1](e1-runtime.md),
+[задание двухпроходного опыта](playwright-sqlite-experiment.md).
 
-P1: [session/maintenance gate и Windows freeze POC](session-gate.md) реализованы
-как явный API. P2: [descriptor, bootstrap/rebind и managed opening](managed-opening.md)
-реализованы для здоровой локальной БД; recovery и активация ещё не реализованы.
-P3: [исследование namespace-предпосылки](capture-namespace-research.md) выявило
-контрпримеры; безопасный capture не реализован и не допущен к использованию.
-Продолжение P3: [исследовательский epoch-протокол и срез C](capture-epoch-protocol.md).
-Итог: [пригодность production epoch не подтверждена; варианты дальнейшего плана](capture-epoch-decision.md).
-
-Шаг 2: SQLite-хранилище сообщений, наблюдений и истории изменений.
+P1/P2: [gate](session-gate.md) и [managed opening](managed-opening.md) реализованы.
+Безопасный capture и production epoch не реализованы; исследования
+[namespace](capture-namespace-research.md) и [epoch](capture-epoch-decision.md)
+сохраняют историю ограничений. Автоматическое journal recovery отложено.
 
 ## Статусы
 
@@ -42,7 +36,22 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 пользователем 2026-11-03 (ADR 002 и 005). Эти правила объединения реализованы;
 проверки перечислены в разделе этапа объединения testing.md. Блокирующих продуктовых вопросов контракта нет.
 
+## Правила разработки
+
+Обязательные правила: [AGENTS.md](../AGENTS.md), [ревью и аудит](review-process.md),
+[журнал аудитов](audit-log.md), [переносимый шаблон нового проекта](project-start-template.md).
+Отчёт первого общего аудита на c1feb5b3b67f9a9335ac083ba389e70f5186ce49
+принят и слит в [PR #36](https://github.com/andreigkuznetsov/max-logistics-collector/pull/36),
+[#32 закрыта после приёмки](https://github.com/andreigkuznetsov/max-logistics-collector/issues/32#issuecomment-6665768975).
+Исправления #34/#35 перепроверены и слиты. Это не аудит всей новой main и не проверка E1.
+
 ## Оглавление
+
+- [Единый перечень реализованного и отсутствующего](implementation-status.md)
+- [Возвращение к отложенному E1](e1-resumption.md)
+- [Backup B1](managed-backup.md), [каталог B2](backup-catalog.md)
+- [Кандидат B3](restore-candidate.md), [активация B4](restore-activation.md)
+- [Координатор B5](collection-workflow.md), [maintenance #7](run-recovery.md)
 
 - [Архитектура и границы](architecture.md)
 - [База данных и алгоритм записи](database.md)
@@ -60,11 +69,11 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 - [Критерии и проверки](testing.md)
 - [Решение 001: модель и границы](decisions/001-storage-scope.md)
 - [Решение 002: согласованные конфликты имени/времени и порядок](decisions/002-conflicts-and-order.md)
-- [Решение 003: целостность и транзакции — предложение](decisions/003-integrity.md)
+- [Решение 003: целостность и транзакции](decisions/003-integrity.md)
 - [Решение 004: изменения, доступность и перепроверка](decisions/004-editing-and-availability.md)
 - [Решение 005: технические, продуктовые и будущие решения](decisions/005-pending-approval.md)
 - [Решение 006: offline recovery — согласовано 04.11.2026, не реализовано](decisions/006-recovery-copy.md)
-- [Решение 007: backup и повторный сбор — согласовано 04.11.2026, не реализовано](decisions/007-backup-and-recollection.md)
+- [Решение 007: backup и повторный сбор — B1–B5 реализованы, B6 и приёмка впереди](decisions/007-backup-and-recollection.md)
 
 Создание схемы не завершает реализацию шага 2.
 Будущие изменения документации вносятся вместе с соответствующим кодом в одном PR.

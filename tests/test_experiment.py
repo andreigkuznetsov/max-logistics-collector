@@ -14,7 +14,7 @@ from max_logistics_collector import experiment as e1
 from max_logistics_collector.access import AccessBusyError, session_gate
 from max_logistics_collector.managed import ManagedCleanupError, managed_open
 from max_logistics_collector.storage import (
-    MessageKey, MessageObservation, RequestedPeriod, RunScope, RunNotFoundError,
+    AvailabilityReading, MessageKey, MessageObservation, RequestedPeriod, RunScope, RunNotFoundError,
     StorageError, TextReading,
 )
 from max_logistics_collector.storage.sqlite import Store
@@ -135,6 +135,27 @@ def test_partial_does_not_erase_or_claim_complete(ready):
     with managed_open(sid, profile_dir=profile) as store:
         assert store.get_message(KEY).current_version.text == 'full'
         assert store.get_run(result.run_ids[1]).coverage_status == 'unknown'
+
+
+@pytest.mark.parametrize('failed_text,recovered_text', [('failed reading', ''), ('', 'recovered')])
+def test_two_passes_preserve_extraction_error_then_accept_success(ready, failed_text, recovered_text):
+    """Main #34 must hold through E1's managed passes and public reopen checks."""
+    sid, profile, _ = ready
+    failed = MessageObservation(
+        KEY, datetime.now(UTC), TextReading('complete', failed_text),
+        availability=AvailabilityReading('present', 'extraction_error'),
+    )
+    adapter = Adapter([[failed], [lambda: observation(recovered_text)]])
+    result = e1.run_experiment(sid, profile, factory(adapter), SCOPE, PERIOD)
+    assert result.second_results == {'updated': 1}
+    with managed_open(sid, profile_dir=profile) as store:
+        assert [v.text for v in store.list_versions(KEY)] == [None, recovered_text]
+        first, second = [store.list_run_observations(run)[0] for run in result.run_ids]
+        assert first.payload == json.loads(failed.payload())
+        assert first.effective_revision == 1
+        assert second.effective_revision == 2
+        assert store.get_message(KEY).current_version.text == recovered_text
+        assert [store.get_run(run).coverage_status for run in result.run_ids] == ['unknown', 'unknown']
 
 
 @pytest.mark.parametrize('pass_number', [1, 2])

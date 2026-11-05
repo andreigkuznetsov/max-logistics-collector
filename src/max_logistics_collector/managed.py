@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 from uuid import UUID, uuid4
 
@@ -44,6 +45,24 @@ class _ManagedStore(Store):
     def _check_active(self):
         if not self._active:
             raise StorageError('Managed Store is outside its lifetime')
+
+    def backup_to(self, staging_path, *, timeout=5.0):
+        """Verified standalone copy using this session's already held gate."""
+        self._check_active()
+        from .backup import _backup_to
+        return _backup_to(self, self._owner, staging_path, timeout=timeout)
+
+    def publish_backup(self, backup_id, *, trigger='initial', run_id=None, timeout=30.0):
+        """Create/verify/publish one attempt; retry by the same explicit UUID."""
+        self._check_active()
+        from .backup_catalog import publish_backup
+        return publish_backup(self, backup_id, trigger=trigger, run_id=run_id, timeout=timeout)
+
+    def backup_catalog(self, *, timeout=30.0):
+        """Validate and return the current index; no fallback to directory names."""
+        self._check_active()
+        from .backup_catalog import read_catalog
+        return read_catalog(self, timeout=timeout)
 
     def _read(self):
         self._check_active()
@@ -102,6 +121,8 @@ class PendingManagedClose:
         self._store = None
         self._view = None
         self._released = False
+        self._extra_connections = []
+        self._source_path = None
 
     @property
     def id(self):
@@ -126,6 +147,7 @@ class PendingManagedClose:
             except BaseException as exc:
                 errors.append(exc)
                 return False
+        all_closed = True
         if self._store is not None:
             connection = self._store._connection
             if initial:
@@ -140,13 +162,27 @@ class PendingManagedClose:
                 except BaseException as exc:
                     errors.append(exc)
                 closed = confirmed_closed(connection)
-            if not closed:
-                if not errors:
-                    errors.append(StorageError('SQLite closure could not be confirmed'))
-                _pending_closes[self.id] = self
-                failure = ManagedCleanupError(errors, self)
-                raise failure from BaseExceptionGroup('SQLite close attempts', errors)
-        self._resources.close()  # SQLite confirmed closed (or never opened), pin then gate
+            all_closed = closed
+        for connection in tuple(self._extra_connections):
+            closed = confirmed_closed(connection)
+            # Backup already made its bounded primary/final attempts. Context
+            # exit probes only; an explicit retry_close gets one further attempt.
+            if not closed and not initial:
+                try:
+                    _final_close(connection)
+                except BaseException as exc:
+                    errors.append(exc)
+                closed = confirmed_closed(connection)
+            if closed:
+                self._extra_connections.remove(connection)
+            else:
+                all_closed = False
+        if not all_closed:
+            if not errors:
+                errors.append(StorageError('SQLite closure could not be confirmed'))
+            failure = ManagedCleanupError(errors, self)
+            raise failure from BaseExceptionGroup('SQLite close attempts', errors)
+        self._resources.close()
         self._released = True
         _pending_closes.pop(self.id, None)
         if errors:
@@ -287,14 +323,23 @@ def _decode(raw):
         raise RegistrationError('Invalid, unsupported or ambiguous descriptor') from exc
 
 
-def _load(root):
+def _load_control(root):
+    from .descriptor_control import decode_control
     try:
-        if (root / 'store.json').is_symlink():
+        path=root/'store.json'
+        if os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise RegistrationError('Descriptor links are not supported')
-        with (root / 'store.json').open('rb') as stream:
-            return _decode(stream.read(65537))
+        with path.open('rb') as stream:
+            return decode_control(stream.read(65537))
     except OSError as exc:
         raise RegistrationError('Registration is absent or inaccessible; no automatic fallback') from exc
+
+
+def _load(root):
+    descriptor=_load_control(root)
+    if descriptor.phase!='active':
+        raise RegistrationError('Pending activation blocks ordinary access')
+    return descriptor
 
 
 def _publish(root, descriptor, *, previous=None):
@@ -302,7 +347,8 @@ def _publish(root, descriptor, *, previous=None):
     target = root / 'store.json'
     temporary = root / f'.store-{uuid4()}.tmp'
     raw = json.dumps(asdict(descriptor), ensure_ascii=True, sort_keys=True).encode('utf-8')
-    _decode(raw)
+    from .descriptor_control import decode_control
+    decode_control(raw)
     try:
         with temporary.open('xb') as stream:
             stream.write(raw)
@@ -311,7 +357,7 @@ def _publish(root, descriptor, *, previous=None):
         if previous is None:
             os.rename(temporary, target)  # Windows: atomic no-overwrite, unlike replace
         else:
-            if _load(root) != previous:
+            if _load_control(root) != previous:
                 raise RegistrationError('Registration changed before publication')
             os.replace(temporary, target)
     finally:
@@ -392,7 +438,7 @@ def rebind_store(path, *, profile_dir=None, timeout=5.0):
                 raise RegistrationError('Rebind requires the same physical file')
             if reference == previous.active:
                 raise RegistrationError('Path has not changed')
-            descriptor = Descriptor(1, previous.storage_id, previous.generation + 1,
+            descriptor = type(previous)(previous.format, previous.storage_id, previous.generation + 1,
                                     'active', POLICY, reference)
             _no_sidecars(Path(reference.path))
             _publish(root, descriptor, previous=previous)
@@ -400,7 +446,7 @@ def rebind_store(path, *, profile_dir=None, timeout=5.0):
 
 
 @contextmanager
-def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
+def _managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None, mode='session'):
     """Open only the registered path; close Store before releasing the session gate."""
     try:
         if not isinstance(storage_id, str) or str(UUID(storage_id)) != storage_id:
@@ -409,7 +455,7 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
         raise RegistrationError('An explicit canonical storage UUID is required') from exc
     root = _root(profile_dir)
     with ExitStack() as resources:
-        resources.enter_context(session_gate(mode='session', timeout=timeout, profile_dir=root))
+        token = resources.enter_context(session_gate(mode=mode, timeout=timeout, profile_dir=root))
         descriptor = _load(root)
         if descriptor.storage_id != storage_id:
             raise RegistrationError('Logical storage identity does not match registration')
@@ -419,9 +465,14 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
         _no_sidecars(Path(reference.path))
         owner = PendingManagedClose()
         owner._resources = resources.pop_all()
+        owner._source_path = Path(reference.path)
+        owner._gate_token = token
+        owner._profile_root = root
+        owner._descriptor = descriptor
         try:
             owner._store = open_store(reference.path, create=False, clock=clock)
             owner._view = _ManagedStore(owner._store._connection, clock=owner._store._clock)
+            owner._view._owner = owner
             yield owner._view
         except BaseException as body_error:
             try:
@@ -432,3 +483,10 @@ def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
             raise
         else:
             owner._complete(initial=True)
+
+
+@contextmanager
+def managed_open(storage_id, *, profile_dir=None, timeout=5.0, clock=None):
+    """Existing session API; no automatic run-state changes."""
+    with _managed_open(storage_id, profile_dir=profile_dir, timeout=timeout, clock=clock) as store:
+        yield store

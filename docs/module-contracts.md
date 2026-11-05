@@ -1,3 +1,13 @@
+run_recovery: [явный поиск/interrupt и handoff к B5](run-recovery.md) под одним maintenance gate. managed_open сохраняет session API; общий private helper P2 удерживает token до подтверждённого close.
+
+B5: [collection_workflow](collection-workflow.md) координирует initial/finish/backup/retry и план покрытия под одним managed gate. Низкоуровневые API и CLI не получают эту политику автоматически.
+
+B4: descriptor_control строго читает format 1/2; restore_activation реализует start/complete/cancel/status под общим gate, без SQLite source. [API и формат](restore-activation.md).
+
+Модуль restore_candidate реализует отдельный maintenance API B3 без открытия active source через SQLite. Registered READY связывает expected descriptor и новую physical identity; IMPORT_READY — явный новый logical import без догадок регистрации. [API и протокол B3/B4](restore-candidate.md).
+
+Модуль backup_catalog реализует B2 через managed Store.publish_backup/backup_catalog под тем же gate. private_files создаёт и проверяет SID+SYSTEM DACL. Форматы, модели, ошибки и взаимодействия — [контракт B2](backup-catalog.md). B1 и низкоуровневый API сохраняются.
+
 # Контракты модулей
 
 `experiment` — отдельный E1 entrypoint/двухпроходный оркестратор, только публичные
@@ -5,8 +15,12 @@
 свежая ссылка/даты/неизвестные поля; [API потока и ограничения](e1-runtime.md).
 Это не интеграция существующего информационного CLI и не регулярный сборщик.
 
-Будущие внутренние операции managed-владельца для backup и restore описаны в
-[согласованном проекте](backup-restore.md). Их публичных методов пока нет:
+Модуль backup реализует B1: только _ManagedStore.backup_to под уже удерживаемым gate,
+[проверка новой standalone-копии и immutable VerifiedBackup](managed-backup.md).
+Низкоуровневый Store, схема v1 и CLI не меняются. Ротация/recovery/активация не входят.
+
+Публичные операции managed-владельца для B1–B5 описаны в
+[согласованном проекте](backup-restore.md) и связанных контрактах:
 backup здорового соединения → проверенный каталог двух копий → подготовка
 кандидата → descriptor activation. Они не открывают аварийный source и не
 меняют running. Текущий Store/API и SQLite-схема v1 не изменены этим решением.

@@ -1,4 +1,4 @@
-"""Read-only application history checks on a private, schema-validated snapshot."""
+"""Read-only history checks on a private, schema-validated memory or backup copy."""
 
 from dataclasses import asdict
 import json
@@ -48,7 +48,7 @@ def _accepted(version):
 def validate_history(connection):
     """Validate existing invariants, not replay merge or prove historical completeness.
 
-    Caller owns a private memory database with exact v1/integrity/FK checked.
+    Caller owns a private database (memory snapshot or B1 copy), v1/integrity/FK checked.
     Public readers provide canonical time parsing and detached records.
     """
     from .sqlite import Store  # avoid module cycle; no source file opened
