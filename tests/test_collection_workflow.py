@@ -185,7 +185,7 @@ with w.managed_collection(sid,profile_dir=profile,clock=lambda:datetime(2030,2,1
     finally:
         if child.poll() is None:child.kill();child.communicate(timeout=5)
 
-@pytest.mark.parametrize('intervals,first', [([(1,5),(5,8)],8), ([(1,4),(6,8)],4), ([(1,8)],8), ([],1), ([(0,11)],10)])
+@pytest.mark.parametrize('intervals,first', [([(1,5),(5,8)],8), ([(1,5),(3,8)],8), ([(1,4),(6,8)],4), ([(1,8)],8), ([],1), ([(0,11)],10), ([(-2,1),(10,12)],1)])
 def test_union_first_gap_partial_does_not_subtract(registered,intervals,first):
     with managed.managed_open(registered[2],profile_dir=registered[1],clock=lambda:T+timedelta(days=30)) as store:
         for a,b in intervals:
@@ -368,3 +368,36 @@ def test_baseline_must_match_publication_generation_and_trigger(registered,damag
     with session(registered) as flow:
         with pytest.raises(workflow.CollectionError):flow.start_run(S,'browser',P)
         assert index(registered)==before
+
+
+def test_old_finish_retry_cannot_discharge_newer_backup_debt(registered,monkeypatch):
+    with session(registered) as flow:
+        first_run=flow.start_run(S,'browser',P)
+        flow.observe(first_run,'first',MessageObservation(K,T,TextReading('complete','first synthetic text')))
+        first=flow.finish_run(first_run,'succeeded')
+        saved=index(registered)
+        folder=registered[1]/'backups'/registered[2]/first.publication.backup_id
+        previous_bytes=files(folder)
+        second_run=flow.start_run(S,'browser',P)
+        flow.observe(second_run,'second',MessageObservation(K,T+timedelta(seconds=1),TextReading('complete','second synthetic text')))
+        original=managed._ManagedStore.backup_to
+        def fail(*a,**k):raise catalog.CatalogError('SENSITIVE_NEW_RUN_BACKUP')
+        monkeypatch.setattr(managed._ManagedStore,'backup_to',fail)
+        assert flow.finish_run(second_run,'succeeded').backup_state=='failed'
+        old=flow.finish_run(first_run,'succeeded')
+        assert old.backup_state=='published' and old.publication.backup_id==first.publication.backup_id
+        assert index(registered)==saved and files(folder)==previous_bytes
+        with pytest.raises(workflow.BackupRequiredError):flow.start_run(S,'browser',P)
+        assert flow.backup_status().run_id==second_run
+    monkeypatch.setattr(managed._ManagedStore,'backup_to',original)
+    with session(registered) as flow:
+        assert flow.get_run(first_run).status==flow.get_run(second_run).status=='succeeded'
+        assert flow.get_message(K).current_version.text=='second synthetic text'
+        assert [v.text for v in flow.list_versions(K)]==['first synthetic text','second synthetic text']
+        assert flow.finish_run(first_run,'succeeded').publication.backup_id==first.publication.backup_id
+        with pytest.raises(workflow.BackupRequiredError):flow.start_run(S,'browser',P)
+        publication=flow.retry_backup()
+        assert publication.generation==3 and publication.backup_id!=first.publication.backup_id
+        manifest=json.loads((registered[1]/'backups'/registered[2]/publication.backup_id/'manifest.json').read_bytes())
+        assert manifest['trigger_run_id']==second_run
+        assert flow.backup_status().state=='ready' and files(folder)==previous_bytes
