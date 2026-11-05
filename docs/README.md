@@ -1,8 +1,10 @@
-B4: [явная активация и descriptor format 2](restore-activation.md) реализованы по Issue #18. B5/B6 и #7 остаются отдельными задачами.
+[B5: управляемый backup и план повторного периода](collection-workflow.md). Регулярный сбор требует отдельного решения #7.
+
+B4: [явная активация и descriptor format 2](restore-activation.md) реализованы по Issue #18. B5 описан выше; B6 и #7 остаются незавершёнными.
 
 B3: [выбор backup, закрепление и рабочий кандидат](restore-candidate.md) реализованы отдельно по Issue #17; READY не означает активацию.
 
-B2: [публикация, manifest/index и latest/previous](backup-catalog.md) реализованы по Issue #16; B3–B6 остаются запланированными.
+B2: [публикация, manifest/index и latest/previous](backup-catalog.md) реализованы по Issue #16; B3/B4 реализованы отдельно; B5 описан выше, B6 предстоит.
 
 # Техническая документация
 
