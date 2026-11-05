@@ -12,7 +12,7 @@ from .observations import MessageKey, MessageObservation, ObservationResult
 from .records import MessageRecord, MessageVersionRecord, ObservationRecord
 from .errors import ScopeMismatchError, IdempotencyConflictError
 from .errors import StaleObservationError
-from .merge import merge_snapshot
+from .merge import accepts_text, merge_snapshot
 
 from .errors import (
     DatabaseNotFoundError, StorageBusyError, StorageError,
@@ -327,7 +327,7 @@ class Store:
                 'source_edit_evidence_raw,source_edited_at_raw,source_edited_at_value,'
                 'source_edited_at_precision,source_edited_at_zone) VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (message_id, observation_id, recorded,
-                 observation.text.value if observation.text.state == 'complete' else None,
+                 observation.text.value if accepts_text(observation) else None,
                  observation.author.name if observation.author else None,
                  observation.author.origin if observation.author else None,
                  time.raw if time else None, time.value if time else None,
