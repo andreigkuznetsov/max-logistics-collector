@@ -1,3 +1,8 @@
+Отдельное ревью PR #30: **29 целевых passed (36.61 s), 663 полного набора passed
+(853.83 s)**, pip check успешен. [P2, исправление и границы](run-recovery.md#отдельное-ревью-pr-30).
+Проверены COMMIT+ROLLBACK отказ без выдачи provisional результата, error 5 lock и
+фиксация выбора. Ниже 26/660 — исторические результаты исходного head.
+
 Issue #7: **26 целевых passed (20.83 s), 660 полного набора passed (667.95 s)**,
 pip check успешен. CPython 3.14.10 AMD64 / SQLite 3.50.4 / Windows 10 x64
 10.0.19045 / NTFS. [Матрица и границы run recovery](run-recovery.md#матрица-приёмки).

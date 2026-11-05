@@ -54,6 +54,14 @@ class RunMaintenance:
         if (threading.get_ident() != owner._thread or token is None
                 or not token._active or token.mode != 'maintenance' or owner.released):
             raise ActivityUnprovenError('Maintenance gate ownership required; inactivity unproven')
+        # A failed COMMIT AND ROLLBACK can leave provisional updates visible on
+        # this connection. Never expose them as saved state or hand it to B5.
+        try:
+            unresolved = self._store._connection.in_transaction
+        except sqlite3.Error:
+            raise RunRecoveryError('Maintenance connection unavailable; close and reopen safely') from None
+        if unresolved:
+            raise RunRecoveryError('Unresolved SQLite transaction; close maintenance and reopen before inspecting results')
 
     @property
     def registration(self) -> str:

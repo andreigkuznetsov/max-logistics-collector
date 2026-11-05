@@ -325,3 +325,65 @@ def test_old_ids_after_restore_cannot_interrupt_reused_run(registered):
             audit.get_run(old_record.id,expected_registration=old_registration)
         assert audit.get_run(replacement).status=='running'
         assert interrupt(audit, [replacement],confirm=True)[0].status=='interrupted'
+
+def test_failed_commit_and_rollback_never_expose_uncommitted_result(registered):
+    with managed_store(registered) as store:run=store.start_run(S,'browser',P)
+    with maintenance(registered) as audit:
+        stamp=audit.registration;connection=audit._store._connection
+        def deny_end(action,arg1,arg2,db,origin):
+            return sqlite3.SQLITE_DENY if action==sqlite3.SQLITE_TRANSACTION and arg1 in ('COMMIT','ROLLBACK') else sqlite3.SQLITE_OK
+        connection.set_authorizer(deny_end)
+        try:
+            with pytest.raises(recovery.RunRecoveryError):
+                audit.interrupt_runs([run],expected_registration=stamp,confirm=True)
+        finally:connection.set_authorizer(None)
+        assert connection.in_transaction  # UPDATE happened, neither end statement succeeded.
+        with pytest.raises(recovery.RunRecoveryError):audit.get_run(run,expected_registration=stamp)
+        with pytest.raises(recovery.RunRecoveryError):audit.list_running_runs()
+        with pytest.raises(recovery.RunRecoveryError):_ = audit.registration
+        with pytest.raises(recovery.RunRecoveryError):audit.resume_collection()
+        with pytest.raises(recovery.RunRecoveryError):audit.interrupt_runs([run],expected_registration=stamp,confirm=True)
+        assert audit._store._owner._gate_token.mode=='maintenance'
+        with pytest.raises(AccessBusyError):
+            with maintenance(registered,timeout=0):pass
+    assert managed._is_closed(connection)
+    with maintenance(registered) as audit:
+        assert audit.get_run(run,expected_registration=stamp).status=='running'
+        assert interrupt(audit,[run],confirm=True)[0].status=='interrupted'
+
+def test_access_denied_lock_is_not_busy_or_inactivity_proof(registered,monkeypatch):
+    import ctypes
+    from max_logistics_collector import access
+    with managed_store(registered) as store:run=store.start_run(S,'browser',P)
+    source_before=registered[0].read_bytes()
+    original_api=access._api;original_healthy=managed._healthy_file
+    api=original_api();real_close=api.CloseHandle
+    calls=[];closed=[]
+    def denied(*args):
+        calls.append(True);ctypes.set_last_error(5);return False
+    def close(handle):
+        closed.append(handle);return real_close(handle)
+    def forbidden(*args,**kwargs):pytest.fail('Database preflight must not follow a failed lock')
+    api.LockFileEx=denied;api.CloseHandle=close
+    monkeypatch.setattr(access,'_api',lambda:api)
+    monkeypatch.setattr(managed,'_healthy_file',forbidden)
+    with pytest.raises(OSError) as caught:
+        with maintenance(registered,timeout=0):pass
+    assert caught.value.winerror==5 and len(calls)==len(closed)==1
+    assert registered[0].read_bytes()==source_before
+    monkeypatch.setattr(access,'_api',original_api)
+    monkeypatch.setattr(managed,'_healthy_file',original_healthy)
+    with maintenance(registered,timeout=0) as audit:assert audit.get_run(run).status=='running'
+
+
+def test_selection_list_mutation_after_snapshot_cannot_change_target(registered):
+    with managed_store(registered) as store:
+        first=store.start_run(S,'browser',P);other=store.start_run(S,'bot',P)
+    chosen=[first]
+    def clock():
+        chosen[:]=[other]  # injected after selection validation, before the UPDATE
+        return T+timedelta(days=2)
+    with recovery.run_maintenance(registered[2],profile_dir=registered[1],clock=clock) as audit:
+        result=audit.interrupt_runs(chosen,expected_registration=audit.registration,confirm=True)
+        assert chosen==[other] and [r.id for r in result]==[first]
+        assert audit.get_run(first).status=='interrupted' and audit.get_run(other).status=='running'
