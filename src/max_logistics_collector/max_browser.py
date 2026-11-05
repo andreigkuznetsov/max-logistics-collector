@@ -99,10 +99,12 @@ def parse_day(raw, now, year=None):
 
 
 def time_reading(day, raw):
-    # Formatting is normalized for parsing only; the source raw field is preserved.
-    if not re.fullmatch(r'\d{1,2}:\d{2}', raw.strip()):
+    # Only the configured, unique clock element is input, never message/quote text.
+    # MAX's observed edit label shares that element; it provides no edit timestamp.
+    match = re.fullmatch(r'([01]?[0-9]|2[0-3]):([0-5][0-9])(?: ред\.)?', raw.strip())
+    if not match:
         raise ExperimentError('unconfirmed_message_time')
-    hour, minute = map(int, raw.strip().split(':'))
+    hour, minute = map(int, match.groups())
     value = datetime.combine(day, datetime.min.time()).replace(hour=hour, minute=minute)
     return MessageTimeReading(raw, value.isoformat(timespec='minutes'), 'minute', None), value
 

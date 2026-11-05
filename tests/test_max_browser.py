@@ -83,6 +83,32 @@ def test_no_invented_year_seconds_zone_or_context():
         time_reading(value.date(),'9:05:07')
 
 
+@pytest.mark.parametrize('raw,expected', [
+    ('00:00', '00:00'), ('23:59', '23:59'), ('9:05', '09:05'),
+    ('08:10 ред.', '08:10'), (' 9:05 ред. ', '09:05'),
+])
+def test_message_clock_with_optional_edit_label(raw, expected):
+    day = datetime(2030, 1, 2).date()
+    reading, value = time_reading(day, raw)
+    assert reading.raw == raw
+    assert reading.value == f'2030-01-02T{expected}'
+    assert reading.precision == 'minute' and reading.zone is None
+    assert value == datetime.fromisoformat(reading.value)
+
+
+@pytest.mark.parametrize('raw', [
+    '24:00', '23:60', '99:99 ред.', '24:00 ред.', '08:60 ред.',
+    '08:10:30', '08:10:30 ред.', '08:1 ред.', '008:10 ред.',
+    'ред.', 'ред. 08:10', '08:10ред.', '08:10 edited', '08:10 РЕД.',
+    '08:10 ред. ред.', '08:10 ред. 09:20', '08:10 09:20',
+    'Цитата 08:10 ред.', 'Встреча в 08:10', '08:10 текст',
+    '08:10\nред.', '08:10\tред.', '٠٨:١٠ ред.',
+])
+def test_message_clock_rejects_invalid_or_unconfirmed_format(raw):
+    with pytest.raises(ExperimentError, match='^unconfirmed_message_time$'):
+        time_reading(datetime(2030, 1, 2).date(), raw)
+
+
 @pytest.mark.parametrize('offset', ['03:00','+25:00','+03:99','SECRET'])
 def test_offset_invalid(offset):
     with pytest.raises(ExperimentError):
@@ -149,6 +175,58 @@ def contract(**overrides):
 def adapter(page, **kwargs):
     return BrowserAdapter(page,contract(**kwargs),SCOPE,
         RequestedPeriod('2030-01-02T09:05+00:00','2030-01-02T09:07+00:00'),parse_offset('+00:00'))
+
+
+@pytest.mark.parametrize('raw', ['09:05', '09:05 ред.'])
+def test_own_clock_dom_ignores_message_and_quote_times(local_page, raw):
+    # Observed DOM: the clock and edit label are text nodes of the same span.
+    local_page.locator('[data-id=A]').evaluate('''(node, raw) => {
+        node.querySelector('time').remove();
+        const meta = document.createElement('div');
+        meta.className = 'meta meta--text';
+        const clock = document.createElement('span');
+        clock.className = 'text';
+        clock.append(document.createTextNode(raw));
+        meta.append(clock);
+        node.append(meta);
+        node.querySelector(':scope > .text').textContent = 'Встреча в 22:45';
+        const quote = document.createElement('blockquote');
+        quote.textContent = 'Цитата 23:59 ред.';
+        node.append(quote);
+    }''', raw)
+    # Give B the same scoped clock structure with an ordinary time.
+    local_page.locator('[data-id=B] time').evaluate('''n => {
+        const meta = document.createElement('div');
+        meta.className = 'meta--text';
+        const clock = document.createElement('span');
+        clock.className = 'text';
+        clock.textContent = n.textContent;
+        meta.append(clock);
+        n.replaceWith(meta);
+    }''')
+    result = list(adapter(local_page, text=':scope > .text',
+                          clock='.meta--text > .text').read_pass(1))
+    assert [x.key.source_message_id for x in result] == ['A', 'B']
+    assert result[0].message_time.raw == raw
+    assert result[0].message_time.value == '2030-01-02T09:05'
+    assert result[0].message_time.zone is None
+    assert result[0].source_edit is None
+
+
+@pytest.mark.parametrize('state', ['missing', 'duplicate', 'unconfirmed'])
+def test_invalid_own_clock_cannot_fall_back_to_quote(local_page, state):
+    local_page.locator('[data-id=A]').evaluate('''(node, state) => {
+        const clock = node.querySelector(':scope > time');
+        if (state === 'missing') clock.remove();
+        if (state === 'duplicate') node.append(clock.cloneNode(true));
+        if (state === 'unconfirmed') clock.textContent = 'Встреча в 09:05';
+        const quote = document.createElement('blockquote');
+        quote.innerHTML = '<time>09:05 ред.</time>';
+        node.append(quote);
+    }''', state)
+    code = 'unconfirmed_message_time' if state == 'unconfirmed' else 'dom_field_not_unique'
+    with pytest.raises(ExperimentError, match=f'^{code}$'):
+        list(adapter(local_page, clock=':scope > time').read_pass(1))
 
 
 def test_actual_local_browser_dom_two_passes_and_unknown_author(local_page):
