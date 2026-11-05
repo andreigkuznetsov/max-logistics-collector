@@ -354,3 +354,85 @@ def test_batch_loaded_during_copy_is_rescanned(local_page, monkeypatch):
     monkeypatch.setattr(a,'_copy_key',copy)
     result=list(a.read_pass(1))
     assert {x.key.source_message_id for x in result}=={'A','B','LateBatch'}
+
+
+@pytest.fixture
+def hover_menu_page(local_page):
+    local_page.evaluate('''() => {
+        window.menuClicks = [];
+        document.querySelectorAll('.message').forEach(node => {
+            node.style.minHeight = '80px';
+            node.addEventListener('mouseenter', () => {
+                if (node.dataset.noMenu || node.querySelector('.menu-trigger')) return;
+                setTimeout(() => {
+                    const button = document.createElement('button');
+                    button.className = 'menu-trigger';
+                    button.textContent = 'Menu';
+                    button.style.visibility = 'hidden';
+                    button.onclick = () => {
+                        window.menuClicks.push(node.dataset.id);
+                        const action = document.createElement('button');
+                        action.textContent = '\u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435';
+                        action.onclick = async () => {
+                            await navigator.clipboard.writeText(
+                                'https://web.max.ru/test/SyntheticChat/' + node.dataset.id);
+                            action.remove();
+                        };
+                        document.body.append(action);
+                    };
+                    node.append(button);
+                    setTimeout(() => { button.style.visibility = 'visible'; }, 50);
+                }, 50);
+            });
+        });
+    }''')
+    return local_page
+
+
+def test_menu_button_mounted_after_hover_is_scoped_to_message(hover_menu_page):
+    page = hover_menu_page
+    assert page.locator('.menu-trigger').count() == 0
+    # Leave another message's valid menu button mounted before selecting A.
+    page.locator('[data-id=B]').hover()
+    page.locator('[data-id=B] .menu-trigger').wait_for(state='visible')
+    assert page.locator('[data-id=A] .menu-trigger').count() == 0
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        key = adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert key.source_message_id == 'A'
+    assert page.evaluate('window.menuClicks') == ['A']
+
+
+@pytest.mark.parametrize('state', ['absent', 'hidden', 'duplicate'])
+def test_menu_button_unavailable_cannot_use_other_message(hover_menu_page, state):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    page = hover_menu_page
+    page.locator('[data-id=B]').hover()
+    page.locator('[data-id=B] .menu-trigger').wait_for(state='visible')
+    page.locator('[data-id=A]').evaluate('''(node, state) => {
+        node.dataset.noMenu = 'true';
+        if (state !== 'absent') {
+            for (let i = 0; i < (state === 'duplicate' ? 2 : 1); i++) {
+                const button = document.createElement('button');
+                button.className = 'menu-trigger';
+                button.textContent = 'Menu';
+                if (state === 'hidden') button.style.display = 'none';
+                button.onclick = () => window.menuClicks.push('A');
+                node.append(button);
+            }
+        }
+    }''', state)
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        if state == 'duplicate':
+            with pytest.raises(ExperimentError, match='menu_trigger_not_unique'):
+                adapter(page, menu_button='.menu-trigger')._copy_key(node)
+        else:
+            with pytest.raises(BrowserTimeout):
+                adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')

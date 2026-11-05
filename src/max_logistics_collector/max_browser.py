@@ -217,11 +217,15 @@ class BrowserAdapter:
     def _copy_key(self, node):
         def copy():
             if self.contract.menu_button:
+                node.hover(timeout=self.contract.timeout_ms)
+                visible = node.wait_for_selector(self.contract.menu_button, state='visible',
+                                                 timeout=self.contract.timeout_ms)
+                visible.dispose()
                 buttons = node.query_selector_all(self.contract.menu_button)
                 if len(buttons) != 1:
                     raise ExperimentError('menu_trigger_not_unique')
                 try:
-                    buttons[0].click()
+                    buttons[0].click(timeout=self.contract.timeout_ms)
                 finally:
                     for button in buttons:
                         button.dispose()
