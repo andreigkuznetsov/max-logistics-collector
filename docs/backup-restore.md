@@ -3,7 +3,8 @@
 **Основной сценарий согласован пользователем 04.11.2026.**
 Реализованы [B1-примитив backup](managed-backup.md) по Issue #15 и
 [B2-публикация и ротация](backup-catalog.md) по Issue #16 и
-[B3-подготовка кандидата](restore-candidate.md) по Issue #17;
+[B3-подготовка кандидата](restore-candidate.md) по Issue #17,
+[B4-активация](restore-activation.md) по Issue #18;
 остальной пользовательский сценарий пока не реализован и не проверен целиком.
 Политика блокировки после ошибки backup и исключение для разового двухпроходного
 эксперимента также **согласованы пользователем 04.11.2026**. Это не реализация
@@ -182,12 +183,13 @@ index. Сбой после публикации каталога до index ос
 Это специализация [A0–A6](recovery-control.md#4-полный-протокол-активации-отдельным-этапом),
 а не второй конфиг active-path. Прежнее A1 с capture source manifest **заменено для
 backup restore** этапами R0–R3; отсутствие evidence не блокирует откат.
-Нужна явно спроектированная версия формата descriptor для switch_pending: текущий
-строгий P2 format=1 принимает только active/switch=null. B4 должен ввести версию 2
-с явной атомарной миграцией здоровой управляющей регистрации и fail-closed старого
-кода; нельзя молча начать писать pending в формат 1. SQLite-схема v1 не меняется.
-Pending хранит прежний active, B и validation_report_sha256/attempt_id; отчёт
-связывает backup и expected generation. Счётчик поколений растёт при публикациях.
+B4 реализует [descriptor format=2](restore-activation.md) с явной атомарной миграцией
+здоровой управляющей регистрации и fail-closed старого кода. Format=1 не расширяется
+молча: start требует отдельное подтверждение миграции и публикует v2 pending(g+1),
+затем active(g+2). Старый v1 decoder отвергает новый формат. SQLite-схема v1 не меняется.
+Pending хранит прежний active, B, ready_sha256/request_sha256 и attempt_id;
+expected_sha256 и expected_generation связывают операцию с прежним descriptor.
+Счётчик поколений растёт при публикациях.
 
 Если публикация R4 могла состояться, ошибку не трактовать как отмену: перечитать
 descriptor. При pending только явное продолжение после повторной проверки B либо
@@ -295,7 +297,7 @@ backup. Нельзя советовать пользователю удалит�
 ## 8. Implementation PR и приёмка
 
 B1 реализован как отдельный примитив: [managed-backup.md](managed-backup.md).
-B2 реализован отдельно: [backup-catalog.md](backup-catalog.md). B3 реализован в пределах подготовки/явного импорта: [restore-candidate.md](restore-candidate.md). B4–B6 **не выполнены**. Каждый B — отдельная Issue/PR:
+B2 реализован отдельно: [backup-catalog.md](backup-catalog.md). B3 реализован в пределах подготовки/явного импорта: [restore-candidate.md](restore-candidate.md). B4 реализован отдельно: [restore-activation.md](restore-activation.md). B5/B6 **не выполнены**. Каждый B — отдельная Issue/PR:
 [B1 #15](https://github.com/andreigkuznetsov/max-logistics-collector/issues/15),
 [B2 #16](https://github.com/andreigkuznetsov/max-logistics-collector/issues/16),
 [B3 #17](https://github.com/andreigkuznetsov/max-logistics-collector/issues/17),

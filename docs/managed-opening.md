@@ -1,3 +1,5 @@
+B4 добавляет [descriptor v2](restore-activation.md): новый managed_open принимает active v1/v2, pending отвергает до preflight/SQLite. Миграции при обычном открытии нет; rebind сохраняет формат.
+
 # P2: descriptor, bootstrap и managed opening
 
 Дополнение B1: управляемое представление имеет backup_to(staging_path, timeout=5.0).

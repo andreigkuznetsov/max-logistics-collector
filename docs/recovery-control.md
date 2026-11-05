@@ -1,3 +1,5 @@
+B4 реализован: [актуальный descriptor format 2 и протокол активации](restore-activation.md). Ниже сохранён исходный проект control; для runtime-формата, миграции и границ retry действует контракт B4. Journal recovery/capture не реализованы.
+
 # Дескриптор, доступ, evidence и активация — предлагаемый протокол
 
 **Актуальное изменение 04.11.2026:** [backup restore R0–R5 и план B1–B6](backup-restore.md)

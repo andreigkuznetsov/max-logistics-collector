@@ -1,3 +1,5 @@
+B4: activate_candidate требует явных READY-хеша/operation UUID и согласия; pending требует complete/cancel, обычный доступ блокируется. [Протокол](restore-activation.md).
+
 B3: restore_preparation / restore_import_preparation требуют явного выбора и согласия, создают кандидата без переключения descriptor. Persistent pin снимается только явно, READY не запускает сбор. [Контракт B3](restore-candidate.md).
 
 B2 доступен явно через managed Store.publish_backup; это не автоматический вызов после сбора. Ошибки index/manifest не разрешаются выбором по mtime. Группы cleanup нельзя напрямую выводить в пользовательские сообщения/логи. См. [контракт B2](backup-catalog.md).

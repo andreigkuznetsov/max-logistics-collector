@@ -1,3 +1,5 @@
+B4: descriptor_control строго читает format 1/2; restore_activation реализует start/complete/cancel/status под общим gate, без SQLite source. [API и формат](restore-activation.md).
+
 Модуль restore_candidate реализует отдельный maintenance API B3 без открытия active source через SQLite. Registered READY связывает expected descriptor и новую physical identity; IMPORT_READY — явный новый logical import без догадок регистрации. [API и протокол B3/B4](restore-candidate.md).
 
 Модуль backup_catalog реализует B2 через managed Store.publish_backup/backup_catalog под тем же gate. private_files создаёт и проверяет SID+SYSTEM DACL. Форматы, модели, ошибки и взаимодействия — [контракт B2](backup-catalog.md). B1 и низкоуровневый API сохраняются.
@@ -8,8 +10,8 @@
 [проверка новой standalone-копии и immutable VerifiedBackup](managed-backup.md).
 Низкоуровневый Store, схема v1 и CLI не меняются. Ротация/recovery/активация не входят.
 
-Будущие внутренние операции managed-владельца для backup и restore описаны в
-[согласованном проекте](backup-restore.md). Их публичных методов пока нет:
+Публичные операции managed-владельца для B1–B4 описаны в
+[согласованном проекте](backup-restore.md) и связанных контрактах:
 backup здорового соединения → проверенный каталог двух копий → подготовка
 кандидата → descriptor activation. Они не открывают аварийный source и не
 меняют running. Текущий Store/API и SQLite-схема v1 не изменены этим решением.
