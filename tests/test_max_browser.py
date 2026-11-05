@@ -139,8 +139,10 @@ document.body.append(b);
 
 
 def contract(**overrides):
+    # A cold local Chromium action can exceed 150 ms while waiting for layout
+    # stability. Keep a bounded test budget without changing runtime defaults.
     values=dict(timeline='#timeline',message='.message',day='.day',text='.text',
-                clock='time',author='b',link_pattern=PATTERN,timeout_ms=150,max_scrolls=2)
+                clock='time',author='b',link_pattern=PATTERN,timeout_ms=1000,max_scrolls=2)
     return DomContract(**(values|overrides))
 
 
