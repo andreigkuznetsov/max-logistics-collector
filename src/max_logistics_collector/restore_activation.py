@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 import re
 import math
+import sqlite3
 from . import managed, backup, backup_catalog as catalog, restore_candidate as preparation
 from .descriptor_control import DescriptorV2, decode_control, transition
 from .access import session_gate, AccessBusyError
@@ -24,7 +25,7 @@ class ActivationResult:
 def _safe(operation):
     try:return operation()
     except (ActivationError,managed.ManagedCleanupError,backup.BackupTimeoutError,AccessBusyError):raise
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,StorageError,managed.RegistrationError,PrivateDirectoryError):
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError,StorageError,managed.RegistrationError,PrivateDirectoryError):
         raise ActivationError('Activation refused or outcome uncertain; inspect operation status') from None
 
 

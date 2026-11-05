@@ -1,4 +1,4 @@
-﻿"""B4 synthetic activation, no active source SQLite connection in maintenance."""
+"""B4 synthetic activation, no active source SQLite connection in maintenance."""
 from datetime import UTC,datetime,timedelta
 from pathlib import Path
 from dataclasses import asdict
@@ -167,6 +167,11 @@ def test_close_failure_before_active_retains_gate(ready,monkeypatch):
 def test_process_kill_at_control_boundaries(ready,tmp_path,point,monkeypatch):
     source,profile,sid,bid,candidate=ready;op=str(uuid4());signal=tmp_path/'signal'
     before=source.read_bytes()
+    candidate_before=files(candidate.path.parent)
+    backup_before=files(profile/'backups'/sid/bid)
+    with managed.managed_open(sid,profile_dir=profile) as store:
+        history_before=(store.get_message(KEY),store.list_versions(KEY),
+                        store.list_run_observations(1),store.get_run(1),store.get_run(2))
     if point=='cancelled':op=pending(ready,monkeypatch)
     code=r'''
 import sys,time
@@ -201,7 +206,20 @@ else:a.activate_candidate(sid,attempt,op,sha,confirm_restore=True,confirm_format
         from max_logistics_collector.access import AccessBusyError
         with pytest.raises(AccessBusyError):activation.activation_status(sid,op,profile_dir=profile,timeout=0)
         child.kill();child.communicate(timeout=5)
+        assert files(candidate.path.parent)==candidate_before
+        assert files(profile/'backups'/sid/bid)==backup_before
+        intent=load(profile/'activation-operations'/sid/op/'intent.json')
+        assert intent['transition']['attempt_id']==candidate.attempt_id
+        assert intent['transition']['ready_sha256']==candidate.report_sha256
+        descriptor=managed._load_control(profile)
+        assert (descriptor.phase,descriptor.generation)=={
+            'intent':('active',1),'pending':('switch_pending',2),
+            'active':('active',3),'cancelled':('active',3)}[point]
+        control_before=(profile/'store.json').read_bytes()
         status=activation.activation_status(sid,op,profile_dir=profile)
+        assert (profile/'store.json').read_bytes()==control_before
+        assert files(candidate.path.parent)==candidate_before
+        assert files(profile/'backups'/sid/bid)==backup_before
         assert status.state=={'intent':'not_started','pending':'pending','active':'active','cancelled':'cancelled'}[point]
         if point=='pending':
             with pytest.raises(managed.RegistrationError):
@@ -212,7 +230,11 @@ else:a.activate_candidate(sid,attempt,op,sha,confirm_restore=True,confirm_format
         assert managed._load(profile).active.path==str(source if point=='cancelled' else candidate.path)
         assert source.read_bytes()==before
         with managed.managed_open(sid,profile_dir=profile) as store:
-            assert store.get_run(2).status=='running' and len(store.list_versions(KEY))==3
+            assert (store.get_message(KEY),store.list_versions(KEY),
+                    store.list_run_observations(1),store.get_run(1),store.get_run(2))==history_before
+        assert not (profile/'backups'/sid/bid/'restore.pin').exists()
+        assert load(candidate.path.parent/'released.json')==load(candidate.path.parent/'request.json')
+        assert (profile/'activation-operations'/sid/op/'cleanup.json').is_file()
     finally:
         if child.poll() is None:child.kill();child.communicate(timeout=5)
 
@@ -325,3 +347,55 @@ def test_corrupt_cleanup_json_types_report_warning_without_second_switch(ready):
     assert status.state=='active' and status.cleanup_warning
     assert invoke(ready,op).cleanup_warning
     assert (profile/'store.json').read_bytes()==before
+
+
+@pytest.mark.parametrize("after_pending", [False, True])
+def test_sqlite_verification_error_has_safe_diagnostic_and_releases_resources(ready, monkeypatch, after_pending):
+    source, profile, sid, bid, candidate = ready
+    op = pending(ready, monkeypatch) if after_pending else str(uuid4())
+    before = (profile / 'store.json').read_bytes()
+    original = backup._validate
+    def invalid_query(connection, expected, deadline):
+        # Real SQLite exception on the actual verification connection; injected SQL.
+        connection.execute('SELECT * FROM SENSITIVE_SQLITE_DIAGNOSTIC_MARKER')
+    monkeypatch.setattr(backup, '_validate', invalid_query)
+    with pytest.raises(activation.ActivationError) as caught:
+        if after_pending:
+            activation.complete_activation(sid, op, confirm_restore=True, profile_dir=profile)
+        else:
+            invoke(ready, op)
+    assert 'SENSITIVE_SQLITE_DIAGNOSTIC_MARKER' not in str(caught.value)
+    assert caught.value.__suppress_context__
+    assert (profile / 'store.json').read_bytes() == before
+    assert not managed.pending_managed_closes()
+    monkeypatch.setattr(backup, '_validate', original)
+    if after_pending:
+        assert activation.activation_status(sid, op, profile_dir=profile, timeout=0).state == 'pending'
+        assert activation.complete_activation(sid, op, confirm_restore=True, profile_dir=profile).state == 'active'
+    else:
+        with managed.managed_open(sid, profile_dir=profile, timeout=0) as store:
+            assert store.get_run(2).status == 'running'
+        assert invoke(ready, op).state == 'active'
+
+
+def test_v2_b1_b2_b3_use_new_active_file(ready, tmp_path):
+    source, profile, sid, bid, candidate = ready
+    invoke(ready)
+    new_bid = str(uuid4())
+    staging = tmp_path / 'v2-staging.sqlite3'
+    with managed.managed_open(sid, profile_dir=profile) as store:
+        assert store.start_run(RunScope('max','max_link','Synthetic'),'bot') == 3
+        copied = store.backup_to(staging)
+        published = store.publish_backup(new_bid)
+        assert store.backup_catalog()['latest']['backup_id'] == new_bid
+    with open_store(staging) as store:
+        assert store.get_run(3).status == 'running'
+        assert [o.effective_revision for o in store.list_run_observations(1)] == [1,2,2,3]
+    with prep.restore_preparation(sid, profile_dir=profile) as session:
+        selection = session.inspect_backup(new_bid)
+        assert selection.expected_descriptor['format'] == 2
+        prepared = session.prepare_backup(selection, str(uuid4()), confirm_data_loss=True)
+    with open_store(prepared.path) as store:
+        assert store.get_run(3).status == 'running'
+        assert [v.text for v in store.list_versions(KEY)] == ['\u03a9','second','']
+    assert copied.path == staging and published.backup_id == new_bid

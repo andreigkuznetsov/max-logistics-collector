@@ -187,8 +187,9 @@ B4 реализует [descriptor format=2](restore-activation.md) с явной
 здоровой управляющей регистрации и fail-closed старого кода. Format=1 не расширяется
 молча: start требует отдельное подтверждение миграции и публикует v2 pending(g+1),
 затем active(g+2). Старый v1 decoder отвергает новый формат. SQLite-схема v1 не меняется.
-Pending хранит прежний active, B и validation_report_sha256/attempt_id; отчёт
-связывает backup и expected generation. Счётчик поколений растёт при публикациях.
+Pending хранит прежний active, B, ready_sha256/request_sha256 и attempt_id;
+expected_sha256 и expected_generation связывают операцию с прежним descriptor.
+Счётчик поколений растёт при публикациях.
 
 Если публикация R4 могла состояться, ошибку не трактовать как отмену: перечитать
 descriptor. При pending только явное продолжение после повторной проверки B либо

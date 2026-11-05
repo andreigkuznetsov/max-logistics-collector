@@ -10,8 +10,8 @@ B4: descriptor_control строго читает format 1/2; restore_activation 
 [проверка новой standalone-копии и immutable VerifiedBackup](managed-backup.md).
 Низкоуровневый Store, схема v1 и CLI не меняются. Ротация/recovery/активация не входят.
 
-Будущие внутренние операции managed-владельца для backup и restore описаны в
-[согласованном проекте](backup-restore.md). Их публичных методов пока нет:
+Публичные операции managed-владельца для B1–B4 описаны в
+[согласованном проекте](backup-restore.md) и связанных контрактах:
 backup здорового соединения → проверенный каталог двух копий → подготовка
 кандидата → descriptor activation. Они не открывают аварийный source и не
 меняют running. Текущий Store/API и SQLite-схема v1 не изменены этим решением.
