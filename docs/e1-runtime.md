@@ -43,7 +43,35 @@ smoke не превращает её в официально поддержив�
 использовала greenlet cp314 win_amd64. Server 2019/2022, RDP/scheduler/cross-session
 не проверены. Не переносить результаты локального теста на эти среды.
 
-## Установка в существующую среду
+## Выбор актуальных исходников без изменения окружения
+
+При возвращении к E1 использовать существующий Python и браузерные бинарники;
+переустановку пакета не выполнять. Установленная копия E1 может совпадать с веткой,
+а managed/storage оставаться от старой main. Поэтому и синтетические проверки,
+и будущие явно разрешённые login/run должны выбирать src актуального worktree:
+
+```powershell
+Set-Location D:\git\max-logistics-collector
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$browsers = (Resolve-Path .\.playwright\browsers).Path
+$env:PLAYWRIGHT_BROWSERS_PATH = $browsers
+$env:PLAYWRIGHT_SKIP_BROWSER_GC = '1'
+& $python -B -c "import os,pathlib; from max_logistics_collector import experiment,max_browser,managed; from max_logistics_collector.storage import merge,sqlite; root=pathlib.Path(os.environ['PYTHONPATH']).resolve(); assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in (experiment,max_browser,managed,merge,sqlite)); print('Current src imports verified')"
+if ($LASTEXITCODE -ne 0) { throw 'Исходники E1 не подтверждены; остановка.' }
+```
+
+Переменные относятся только к текущему процессу PowerShell; установленные файлы
+Python/пакетов не меняются. Проверка импортов не запускает браузер или MAX.
+При новом процессе повторить выбор исходников. Остальные команды этой инструкции
+используют тот же процесс; login/run по-прежнему требуют независимого ревью нового
+head, явной готовности пользователя и сверки текущих параметров.
+
+## Первоначальная установка — историческая инструкция
+
+Ниже сохранён порядок первоначальной установки. При текущем возвращении к E1
+эти команды установки не выполнять: использовать существующие ресурсы и src выше.
 
 Не пересоздавать .venv, не менять глобальный Python/PATH/ExecutionPolicy.
 В корне проекта PowerShell:
