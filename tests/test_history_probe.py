@@ -652,6 +652,31 @@ def test_unstarted_manual_sessions_do_not_consume_real_trial_limit(tmp_path):
     assert len(kept)==5 and all((d/'attempt.json').exists() for d in kept)
 
 
+@pytest.mark.parametrize('selector',['xpath=..','..','#timeline','body'])
+def test_context_region_cannot_escape_bound_card(page,selector):
+    from dataclasses import replace
+    from playwright.sync_api import Error as BrowserError
+    a=adapter(page);a.contract=replace(a.contract,context_target=selector)
+    with pytest.raises((ExperimentError,BrowserError)):
+        a.preflight()
+    assert page.evaluate('calls')==[]
+
+
+@pytest.mark.parametrize('run_ids',[None,False,0,'',{}])
+def test_incomplete_run_history_does_not_exempt_manual_session(tmp_path,run_ids):
+    from max_logistics_collector.period_trial import reserve_attempt
+    from max_logistics_collector.private_files import private_directory
+    root=tmp_path/'trial';private_directory(root,exclusive=True);private_directory(root/'attempts',exclusive=True)
+    for i in range(3):
+        directory,plan=reserve_attempt(root,source_sha='a'*40,change_reason='synthetic analysis')
+        if run_ids is None:plan.pop('run_ids')
+        else:plan['run_ids']=run_ids
+        (directory/'attempt.json').write_text(json.dumps(plan),encoding='utf-8')
+        (directory/'session.json').write_text(json.dumps({'probe_attempts':0}),encoding='utf-8')
+    with pytest.raises(ExperimentError,match='trial_attempt_limit'):
+        reserve_attempt(root,source_sha='b'*40,change_reason='not allowed')
+
+
 def test_private_failure_reports_survive_outer_exception_logging(tmp_path):
     from max_logistics_collector.private_files import private_directory
     from max_logistics_collector.private_diagnostics import PrivateDiagnostics

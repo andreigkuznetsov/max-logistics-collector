@@ -317,10 +317,23 @@ class BrowserAdapter:
                 if not self.contract.menu_button:
                     hit = target
                     if self.contract.context_target:
-                        hit = target.locator(self.contract.context_target)
-                        if hit.count() != 1:
-                            raise ExperimentError('context_target_not_unique')
-                    action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                        # Native CSS query returns descendants only, unlike a
+                        # Playwright selector engine (e.g. xpath=..). Keep this
+                        # exact handle through input; never resolve a new card.
+                        region = node.evaluate_handle('''(node, selector) => {
+                            const matches = node.querySelectorAll(selector);
+                            return matches.length === 1 ? matches[0] : null;
+                        }''', self.contract.context_target)
+                        try:
+                            hit = region.as_element()
+                            if hit is None:
+                                raise ExperimentError('context_target_not_unique')
+                            check_target()
+                            action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                        finally:
+                            region.dispose()
+                    else:
+                        action('context_click', lambda: hit.click(button='right', timeout=remaining()))
                     break
                 buttons = target.locator(self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
