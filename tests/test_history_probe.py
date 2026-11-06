@@ -38,7 +38,7 @@ def page():
 let clipboard='PRIVATE-OLD';
 Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{clipboard=v},readText:async()=>clipboard}});
 window.calls=[]; window.delayed=false; window.lose=false; window.transitions=0;
-window.edgeRequests=0; window.loadDelay=150;
+window.edgeRequests=0; window.loadDelay=150; window.startDelay=0;
 const root=document.querySelector('#timeline');
 function render(ids) {
  document.querySelector('#cards').innerHTML=ids.map(id=>`<div class="message" data-id="${id}">PRIVATE-BODY</div>`).join('');
@@ -53,11 +53,15 @@ root.addEventListener('contextmenu',e=>{
 let ignore=false;
 root.addEventListener('scroll',()=>{
  if(!delayed || ignore || root.scrollTop!==0)return;
- edgeRequests++; transitions++; ignore=true; root.setAttribute('aria-busy','true'); document.querySelector('#loading').hidden=false;
- if(window.loadDelay===null)return;
- setTimeout(()=>{render(['X','A','B']);root.scrollTop=document.querySelector('.spacer').offsetHeight;
- root.setAttribute('aria-busy','false');document.querySelector('#loading').hidden=true;
- setTimeout(()=>ignore=false,100);},window.loadDelay);
+ edgeRequests++; transitions++; ignore=true;
+ const start=()=>{
+   root.setAttribute('aria-busy','true'); document.querySelector('#loading').hidden=false;
+   if(window.loadDelay===null)return;
+   setTimeout(()=>{render(['X','A','B']);root.scrollTop=document.querySelector('.spacer').offsetHeight;
+     root.setAttribute('aria-busy','false');document.querySelector('#loading').hidden=true;
+     setTimeout(()=>ignore=false,100);},window.loadDelay);
+ };
+ if(window.startDelay) setTimeout(start,window.startDelay); else start();
 });
 </script>'''))
             page = context.new_page()
@@ -378,6 +382,14 @@ def test_active_load_extends_observation_without_another_edge_action(page):
     assert report['loading_check']['result']=='ui_candidate_cycle_observed'
     assert page.evaluate('edgeRequests')==1
     assert len(report['transitions'])==2
+
+
+def test_start_in_last_observation_interval_is_sampled_before_grace_decision(page):
+    page.evaluate('window.delayed=true;window.startDelay=50;window.loadDelay=400')
+    report=probe(adapter(page),wait_ms=100,active_grace_ms=1000)
+    assert report['transitions'][0]['active_grace_used'] is True
+    assert report['loading_check']['result']=='ui_candidate_cycle_observed'
+    assert page.evaluate('edgeRequests')==1
 
 
 def _session_config(root):

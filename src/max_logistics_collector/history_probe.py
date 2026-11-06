@@ -222,18 +222,20 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000, active_
             grace_until = min(deadline, until + active_grace_ms / 1000)
             transition['active_grace_used'] = False
             while True:
+                # Read the current boundary state before deciding on grace or
+                # completion. A start during the last polling sleep is eligible.
+                remaining()
+                transition['signals'].append(signals())
+                pending = _loading_check(transition['signals'])['reason'] == 'candidate_still_active'
+                if transition['active_grace_used'] and not pending:
+                    break
                 if clock() >= until:
-                    pending = _loading_check(transition['signals'])['reason'] == 'candidate_still_active'
                     if (direction < 0 and pending and not transition['active_grace_used']
                             and active_grace_ms and grace_until > until):
                         until = grace_until
                         transition['active_grace_used'] = True
                     else:
                         break
-                remaining()
-                transition['signals'].append(signals())
-                if transition['active_grace_used'] and _loading_check(transition['signals'])['reason'] != 'candidate_still_active':
-                    break
                 adapter.page.wait_for_timeout(min(100, max(1, (until-clock())*1000)))
             transition['observation_ms'] = max(0, int((clock()-observation_start)*1000))
             if direction < 0:
