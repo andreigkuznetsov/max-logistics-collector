@@ -1082,3 +1082,47 @@ def test_second_guide_also_counts_toward_startup_navigation_cap(page):
     assert nav.report['transitions']==4 and len(requests)==3
     with pytest.raises(ExperimentError,match='navigation_transition_limit'):nav.go_to_guide(guide)
     assert len(requests)==3
+
+
+@pytest.mark.parametrize('raw',['ред.\n09:05','ред.\n9:05','09:05 ред.','9:05','  ред.\n09:05  '])
+def test_observed_prefix_edit_layout_preserves_raw_and_minute_precision(raw):
+    from datetime import date
+    from max_logistics_collector.max_browser import time_reading
+    reading,local=time_reading(date(2030,1,2),raw)
+    assert reading.raw==raw and reading.value=='2030-01-02T09:05'
+    assert reading.precision=='minute' and reading.zone is None
+    assert local.hour==9 and local.minute==5
+
+
+@pytest.mark.parametrize('raw',['ред. 09:05','ред.\r\n09:05','ред.\n09:05 ред.',
+    'Ред.\n09:05','ред.\n25:00','ред.\n09:60','09:05\nред.','ред.\n09:05 10:06',
+    'ред.\n09:05:00','ред.\u00a009:05','ред.\n٠٩:٠٥','ред.\n9:5'])
+def test_unobserved_edit_layouts_are_still_rejected(raw):
+    from datetime import date
+    from max_logistics_collector.max_browser import time_reading
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time'):time_reading(date(2030,1,2),raw)
+
+
+def test_prefix_edit_clock_dom_full_preflight_two_passes_and_reopen(page,tmp_path):
+    from max_logistics_collector import period_trial as trial
+    a,unused=setup_clock(page,tmp_path,'09:05')
+    a.contract=replace(a.contract,timeout_ms=1500)
+    # Synthetic layout produces the exact observed inner_text shape. The real
+    # CSS cause of the newline was not captured; do not claim display:block in MAX.
+    page.locator('time').evaluate('''n=>{n.innerHTML='<span class="edited" style="display:block">ред.</span>09:05';}''')
+    page.locator('.message').evaluate("n=>n.dataset.id='A'")
+    page.locator('#cards').evaluate('n=>n.insertAdjacentHTML("afterbegin",\'<div class="day">2030-01-01</div>\')')
+    assert page.locator('time').inner_text()=='ред.\n09:05'
+    browser=tmp_path/'browser';_session_config(browser)
+    root=tmp_path/'trial';trial.prepare(root,browser,a.period,'PRIVATE-CHAT','PRIVATE-TITLE','+03:00')
+    root,info,_=trial._load(root);directory,plan=trial.reserve_attempt(root,source_sha='a'*40)
+    result=trial.execute(root,info,directory,plan,page,{'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'},
+                         a.contract,a.scope,a.offset,sample_check=False)
+    assert result['stop']=='two_passes_reopened'
+    assert plan['unique_messages_all_attempts']==1 and plan['observations_all_attempts']==2
+    assert plan['versions_all_attempts']==1 and plan['public_reopen_verified'] is True
+    assert plan['results_by_run'][str(plan['run_ids'][1])]=={'no_change':1}
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        for run in plan['run_ids']:
+            assert store.get_run(run).status=='succeeded'
+            assert store.list_run_observations(run)[0].payload['message_time']['raw']=='ред.\n09:05'

@@ -99,7 +99,10 @@ def parse_day(raw, now, year=None):
     raise ExperimentError('unconfirmed_day_context')
 
 
-TIME_PATTERN = r'([01]?[0-9]|2[0-3]):([0-5][0-9])(?: ред\.)?'
+TIME_VALUE_PATTERN = r'([01]?[0-9]|2[0-3]):([0-5][0-9])'
+# Two observed layouts of the SAME own-clock field; no arbitrary whitespace
+# folding, timestamp search, duplicate edit labels or source-edit inference.
+TIME_PATTERN = rf'(?:{TIME_VALUE_PATTERN}(?: ред\.)?|ред\.\n{TIME_VALUE_PATTERN})'
 
 
 def time_reading(day, raw):
@@ -108,7 +111,7 @@ def time_reading(day, raw):
     match = re.fullmatch(TIME_PATTERN, raw.strip())
     if not match:
         raise ExperimentError('unconfirmed_message_time')
-    hour, minute = map(int, match.groups())
+    hour, minute = map(int,(group for group in match.groups() if group is not None))
     value = datetime.combine(day, datetime.min.time()).replace(hour=hour, minute=minute)
     return MessageTimeReading(raw, value.isoformat(timespec='minutes'), 'minute', None), value
 
