@@ -214,6 +214,8 @@ class AuthorResolver:
                 finally:own.dispose()
                 if not name.strip():raise ExperimentError('author_profile_name_empty')
                 a._event('author_profile_name_read',source_message_id=key.source_message_id)
+            a._event('author_profile_evidence',source_message_id=key.source_message_id,pass_number=self.pass_number,
+                own_header_raw=fields[1],profile_name_raw=name,unavailable_reason=reason)
             close=one(profile,self.c.profile_close,reason='author_profile_close_not_unique')
             try:
                 a._event('author_profile_close',source_message_id=key.source_message_id)

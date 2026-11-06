@@ -1527,12 +1527,16 @@ def test_media_selector_is_native_scoped_and_cleaned_on_failure(page):
     assert page.locator('[data-e1-copy-target]').count()==0
 
 
-def test_own_header_profile_conflict_never_accepts_quote_or_guessed_name(page):
+def test_own_header_profile_conflict_never_accepts_quote_or_guessed_name(page,tmp_path):
     a=author_page(page);a.author_contract=replace(a.author_contract,verify_headers=True)
+    directory=tmp_path/'header-conflict';private_directory(directory,exclusive=True);a.diagnostics=PrivateDiagnostics(directory)
     page.evaluate('''()=>{const old=openPerson;window.openPerson=id=>{old(id);if(id==='A')document.querySelector('#profile .name').textContent='OTHER-PROFILE';};}''')
     with pytest.raises(ExperimentError,match='author_profile_header_conflict'):list(a.read_pass(1))
     assert page.evaluate('opens')==['A'] and page.evaluate('profileCloses')==1
     assert not a.author_outcomes
+    events=[json.loads(line) for line in (directory/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+    evidence=next(e for e in events if e['stage']=='author_profile_evidence')
+    assert evidence['own_header_raw']=='AUTHOR-A' and evidence['profile_name_raw']=='OTHER-PROFILE'
 
 
 def test_profile_verification_rejects_misconfigured_quote_author_selector(page):
