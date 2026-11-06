@@ -248,8 +248,15 @@ def profile_structure(adapter,directory,known_name=None):
                 member_classes:members.map(n=>[...n.classList]),own_header_counts:names.map(x=>x.length),
                 nonempty_own_headers:nonempty.length,distinct_nonempty_own_names:new Set(nonempty).size};});}''',
         {'timeline':adapter.contract.timeline,'message':adapter.contract.message,'author':adapter.contract.author})
+    anchors=page.evaluate('''()=>[...document.querySelectorAll('h1,h2,h3,button:has(use[href="#icon_arrow_left"])')]
+        .filter(n=>n.getClientRects().length).slice(0,40).map(n=>{
+            const anchor=n;const chain=[];
+            for(let depth=0;n && depth<12;depth++,n=n.parentElement)
+                chain.push({tag:n.tagName,classes:[...n.classList],role:n.getAttribute('role')});
+            const r=anchor.getBoundingClientRect();return {kind:anchor.tagName==='BUTTON'?'back_button':'heading',
+                text_length:(anchor.innerText||'').length,rect:{x:r.x,y:r.y,width:r.width,height:r.height},chain};})''')
     import json
-    (directory/'profile-structure.json').write_text(json.dumps({'elements':data,'known_name_match_chains':matches,'group_candidates':groups},indent=2),encoding='utf-8')
+    (directory/'profile-structure.json').write_text(json.dumps({'elements':data,'known_name_match_chains':matches,'group_candidates':groups,'structural_anchors':anchors},indent=2),encoding='utf-8')
     page.screenshot(path=str(directory/'profile-setup.png'),timeout=adapter._budget())
 
 

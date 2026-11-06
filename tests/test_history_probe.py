@@ -1284,3 +1284,29 @@ def test_profile_close_ambiguity_stops_without_retrying_input(page):
     a=author_page(page);a.author_contract=replace(a.author_contract,profile_close='.missing-close')
     with pytest.raises(ExperimentError,match='author_profile_close_not_unique'):list(a.read_pass(1))
     assert page.evaluate('opens')==['B'] and page.evaluate('profileCloses')==0
+
+
+def test_profile_calibration_unknown_header_preserves_full_structural_chains(page,tmp_path):
+    from max_logistics_collector.author_resolution import begin_profile_setup,finish_profile_setup
+    a=author_page(page);a.deadline=time.monotonic()+15
+    page.locator('#profile').evaluate('''p=>{p.className='profile-shell';p.innerHTML=
+        '<div class="profile-toolbar"><button class="close" onclick="closePerson()"><svg><use href="#icon_arrow_left"></use></svg></button></div>'+
+        '<div class="profile-content"><header class="person"><h2 class="person-name"><span class="name"></span></h2></header><div class="unavailable" hidden>Unavailable</div></div>'; }''')
+    page.locator('.message').first.locator(':scope > .header .name').evaluate("n=>n.textContent='   '")
+    directory=tmp_path/'calibration';private_directory(directory,exclusive=True)
+    context=begin_profile_setup(a,directory,':scope > .avatar')
+    assert context[2] is None
+    # Prior guessed DIV ancestor cannot match the actual ASIDE shell. A screenshot
+    # and leaf+parent metadata alone did not expose that missing relationship.
+    assert page.locator('div:has(> .profile-toolbar):has(header.person)').count()==0
+    data=json.loads((directory/'profile-structure.json').read_text(encoding='utf-8'))
+    heading=next(x for x in data['structural_anchors'] if x['chain'][0]['classes']==['person-name'])
+    assert [x['tag'] for x in heading['chain'][:4]]==['H2','HEADER','DIV','ASIDE']
+    assert 'profile-shell' in heading['chain'][3]['classes']
+    back=next(x for x in data['structural_anchors'] if x['kind']=='back_button')
+    assert 'profile-shell' in back['chain'][2]['classes']
+    assert 'AUTHOR-A' not in json.dumps(data) and 'BODY-A' not in json.dumps(data)
+    c=replace(a.author_contract,profile='aside.profile-shell',profile_name='h2.person-name .name',
+              profile_close=':scope > .profile-toolbar button.close')
+    assert finish_profile_setup(a,directory,c,context)['return_identity_confirmed']
+    assert page.evaluate('opens')==['A'] and page.evaluate('profileCloses')==1
