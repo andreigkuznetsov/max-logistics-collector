@@ -658,3 +658,195 @@ def test_unresolved_clipboard_promise_is_bounded(local_page, operation, code):
     local_page.evaluate("name => navigator.clipboard[name] = () => new Promise(() => {})", operation)
     with pytest.raises(ExperimentError, match=f'^{code}$'):
         fresh_link(local_page, lambda: None, lambda value: pytest.fail('unexpected parse'), 150)
+
+
+@pytest.fixture
+def shifting_controls(local_page, monkeypatch):
+    """A real layout shift moves the hovered card away from a stationary pointer."""
+    from playwright.sync_api import Locator
+    page = local_page
+    page.evaluate('''() => {
+        const timeline = document.querySelector('#timeline');
+        timeline.style.cssText = 'height:300px;overflow:auto;position:absolute;top:64px;width:800px;overflow-anchor:none';
+        const tail = document.createElement('div');
+        tail.style.height = '1500px';
+        timeline.append(tail);
+        window.menuClicks = [];
+        window.hoverEvents = [];
+        document.querySelectorAll('.message').forEach(card => {
+            card.style.cssText = 'height:80px;position:relative';
+            function mount() {
+                if (card.querySelector('.menu-trigger')) return;
+                const button = document.createElement('button');
+                button.className = 'menu-trigger';
+                button.textContent = 'Menu';
+                button.style.cssText = 'position:absolute;right:0;top:0;width:32px;height:32px';
+                button.onclick = () => {
+                    window.menuClicks.push(card.dataset.id);
+                    const action = document.createElement('button');
+                    action.textContent = '\u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435';
+                    action.style.cssText = 'position:fixed;top:5px;left:5px;z-index:100';
+                    action.onclick = async () => {
+                        await navigator.clipboard.writeText('https://web.max.ru/test/SyntheticChat/' + card.dataset.id);
+                        action.remove();
+                    };
+                    document.body.append(action);
+                };
+                card.append(button);
+            }
+            card.addEventListener('mouseenter', () => { window.hoverEvents.push('enter-' + card.dataset.id); mount(); });
+            card.addEventListener('mouseleave', () => {
+                window.hoverEvents.push('leave-' + card.dataset.id);
+                card.querySelectorAll('.menu-trigger').forEach(button => button.remove());
+            });
+        });
+        timeline.scrollTop = 1000;
+    }''')
+    state = {'phase': 'click', 'remaining': 1, 'calls': 0, 'mode': 'shift', 'reorder': False}
+    originals = {name: getattr(Locator, name) for name in ('wait_for', 'click')}
+    for phase, original in originals.items():
+        def action(value, *args, _phase=phase, _original=original, **kwargs):
+            if (_phase == state['phase'] and state['remaining'] and value.count()
+                    and value.evaluate("n => n.matches('.menu-trigger')")):
+                state['calls'] += 1
+                state['remaining'] -= 1
+                value.evaluate('''(button, config) => {
+                    const card = button.closest('.message');
+                    const timeline = document.querySelector('#timeline');
+                    if (config.mode === 'replace') { card.replaceWith(card.cloneNode(true)); return; }
+                    if (config.mode === 'replace-unmarked') {
+                        const clone = card.cloneNode(true); clone.removeAttribute('data-e1-copy-target');
+                        card.replaceWith(clone); return;
+                    }
+                    if (config.mode === 'lost') { card.remove(); return; }
+                    if (config.mode === 'duplicate') { card.after(card.cloneNode(true)); return; }
+                    if (config.reorder) card.before(document.querySelector('[data-id=B]'));
+                    const prefix = document.createElement('div'); prefix.style.height = '1000px';
+                    card.before(prefix);
+                    // Loading/scroll anchoring moves the SAME card out from under the pointer.
+                    timeline.scrollTop += 1300;
+                }''', state)
+                if state['mode'] == 'shift':
+                    page.wait_for_function("() => !document.querySelector('[data-id=A] .menu-trigger')", timeout=500)
+            return _original(value, *args, **kwargs)
+        monkeypatch.setattr(Locator, phase, action)
+    return page, state
+
+
+@pytest.mark.parametrize('phase', ['wait_for', 'click'])
+@pytest.mark.parametrize('reorder', [False, True])
+def test_hover_shift_rehovers_same_connected_card(shifting_controls, phase, reorder):
+    page, state = shifting_controls
+    state.update(phase=phase, reorder=reorder)
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        key = adapter(page, menu_button='.menu-trigger', timeout_ms=1500)._copy_key(node)
+    finally:
+        node.dispose()
+    assert state['calls'] == 1
+    assert key.source_message_id == 'A'
+    assert page.evaluate('window.menuClicks') == ['A']
+    events = page.evaluate('window.hoverEvents')
+    assert events.count('enter-A') >= 2 and 'leave-A' in events
+    if reorder:
+        assert page.locator('.message').first.get_attribute('data-id') == 'B'
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.mark.parametrize('phase', ['wait_for', 'click'])
+def test_repeated_hover_shifts_are_bounded(shifting_controls, phase):
+    import time
+    page, state = shifting_controls
+    state.update(phase=phase, remaining=100)
+    node = page.locator('[data-id=A]').element_handle()
+    started = time.monotonic()
+    try:
+        with pytest.raises(ExperimentError, match='^(menu_rerender_limit|copy_deadline_exceeded)$'):
+            adapter(page, menu_button='.menu-trigger', timeout_ms=1500)._copy_key(node)
+    finally:
+        node.dispose()
+    assert 1 <= state['calls'] <= 3
+    # Bounded shared budget, with allowance for browser IPC/cleanup scheduling.
+    assert time.monotonic() - started < 2.5
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.mark.parametrize('mode,code', [
+    ('replace', 'message_target_lost'), ('replace-unmarked', 'message_target_lost'),
+    ('lost', 'message_target_lost'), ('duplicate', 'message_target_not_unique'),
+])
+def test_hover_recovery_does_not_adopt_changed_target(shifting_controls, mode, code):
+    page, state = shifting_controls
+    state['mode'] = mode
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(ExperimentError, match=f'^{code}$'):
+            adapter(page, menu_button='.menu-trigger', timeout_ms=1500)._copy_key(node)
+        assert node.evaluate("n => !n.hasAttribute('data-e1-copy-target')")
+    finally:
+        node.dispose()
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.mark.parametrize('kind', ['other', 'timeout'])
+def test_hover_recovery_preserves_unrelated_errors(hover_menu_page, monkeypatch, kind):
+    from playwright.sync_api import Error, TimeoutError, Locator
+    page = hover_menu_page
+    original = Locator.click
+    error = TimeoutError('synthetic timeout') if kind == 'timeout' else Error('synthetic protocol failure')
+    calls = []
+    def click(value, *args, **kwargs):
+        if value.evaluate("n => n.matches('.menu-trigger')"):
+            calls.append(1)
+            raise error
+        return original(value, *args, **kwargs)
+    monkeypatch.setattr(Locator, 'click', click)
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(type(error)) as caught:
+            adapter(page, menu_button='.menu-trigger')._copy_key(node)
+        assert caught.value is error
+    finally:
+        node.dispose()
+    assert calls == [1]
+    assert page.evaluate('window.menuClicks') == []
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+def test_hover_shift_after_pointerdown_has_uncertain_result(shifting_controls, monkeypatch):
+    from playwright.sync_api import TimeoutError, Locator
+    page, state = shifting_controls
+    state['remaining'] = 0
+    original = Locator.click
+    calls = []
+    def click(value, *args, **kwargs):
+        if value.evaluate("n => n.matches('.menu-trigger')"):
+            calls.append(1)
+            box = value.bounding_box()
+            page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+            page.mouse.down()
+            try:
+                value.evaluate('''button => {
+                    const card = button.closest('.message');
+                    const prefix = document.createElement('div'); prefix.style.height = '1000px';
+                    card.before(prefix); button.remove();
+                }''')
+            finally:
+                page.mouse.up()
+            raise TimeoutError('synthetic loss of response after pointerdown')
+        return original(value, *args, **kwargs)
+    monkeypatch.setattr(Locator, 'click', click)
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(ExperimentError, match='^copy_menu_open_result_uncertain$'):
+            adapter(page, menu_button='.menu-trigger', timeout_ms=1500)._copy_key(node)
+    finally:
+        node.dispose()
+    assert calls == [1]
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+    assert page.locator('[data-e1-copy-target]').count() == 0

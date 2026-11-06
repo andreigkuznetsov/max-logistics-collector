@@ -261,6 +261,14 @@ class BrowserAdapter:
             if target.count() != 1:
                 raise ExperimentError('message_target_not_unique')
 
+        def position():
+            return node.evaluate('''node => {
+                const r = node.getBoundingClientRect();
+                return [r.x, r.y, r.width, r.height];
+            }''')
+
+        interaction = None
+
         def copy():
             check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
@@ -273,9 +281,18 @@ class BrowserAdapter:
                     target.click(button='right', timeout=remaining())
                     break
                 buttons = target.locator(self.contract.menu_button)
+                # Reserve time for another hover if loading moves the card and
+                # removes its controls. All slices come from the SAME deadline.
+                attempt_deadline = time.monotonic() + remaining() / (3 - attempt) / 1000
+
+                def attempt_remaining():
+                    return min(remaining(), max(1, (attempt_deadline - time.monotonic()) * 1000))
+
+                hovered_position = None
                 try:
-                    target.hover(timeout=remaining())
-                    buttons.first.wait_for(state='visible', timeout=remaining())
+                    target.hover(timeout=attempt_remaining())
+                    hovered_position = position()
+                    buttons.first.wait_for(state='visible', timeout=attempt_remaining())
                     check_target()
                     count = buttons.count()
                     if count > 1:
@@ -283,16 +300,25 @@ class BrowserAdapter:
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
-                    buttons.click(timeout=remaining())
+                    buttons.click(timeout=attempt_remaining())
                     break
                 except BrowserError as error:
                     check_target()
                     if buttons.count() > 1:
                         raise ExperimentError('menu_trigger_not_unique') from None
-                    if any(item.nth(i).is_visible() for i in range(item.count())):
+                    if (interaction.evaluate('state => state.inputStarted')
+                            or any(item.nth(i).is_visible() for i in range(item.count()))):
                         raise ExperimentError('copy_menu_open_result_uncertain') from None
                     if isinstance(error, BrowserTimeout):
-                        raise  # A timeout is not a detached-node error.
+                        # A missing control after layout moved is recoverable
+                        # only before input began, with the original card intact.
+                        # Visible/unchanged controls and hover failures keep their
+                        # original timeout; this is not a generic timeout retry.
+                        if (hovered_position is not None and position() != hovered_position
+                                and (not buttons.count() or not buttons.is_visible())):
+                            remaining()
+                            continue
+                        raise
                     if 'not attached' not in str(error) and 'detached' not in str(error):
                         raise
             else:
@@ -306,6 +332,21 @@ class BrowserAdapter:
 
         try:
             check_target()
+            if self.contract.menu_button:
+                interaction = node.evaluate_handle('''(node, selector) => {
+                    const state = {inputStarted: false};
+                    const input = event => {
+                        const button = event.target instanceof Element && event.target.closest(selector);
+                        if (button && node.contains(button)) state.inputStarted = true;
+                    };
+                    node.addEventListener('pointerdown', input, true);
+                    node.addEventListener('click', input, true);
+                    state.stop = () => {
+                        node.removeEventListener('pointerdown', input, true);
+                        node.removeEventListener('click', input, true);
+                    };
+                    return state;
+                }''', self.contract.menu_button)
             key = fresh_link(self.page, copy,
                              lambda link: message_key(link, self.contract.link_pattern, self.scope),
                              self.contract.timeout_ms, deadline=deadline)
@@ -313,6 +354,11 @@ class BrowserAdapter:
             remaining()
             return key
         finally:
+            if interaction is not None:
+                try:
+                    interaction.evaluate('state => state.stop()')
+                finally:
+                    interaction.dispose()
             # Remove only our own local marker, including from a detached card.
             node.evaluate('''(node, token) => {
                 if (node.getAttribute('data-e1-copy-target') === token)
