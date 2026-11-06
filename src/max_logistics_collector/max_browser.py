@@ -99,10 +99,13 @@ def parse_day(raw, now, year=None):
     raise ExperimentError('unconfirmed_day_context')
 
 
+TIME_PATTERN = r'([01]?[0-9]|2[0-3]):([0-5][0-9])(?: ред\.)?'
+
+
 def time_reading(day, raw):
     # Only the configured, unique clock element is input, never message/quote text.
     # MAX's observed edit label shares that element; it provides no edit timestamp.
-    match = re.fullmatch(r'([01]?[0-9]|2[0-3]):([0-5][0-9])(?: ред\.)?', raw.strip())
+    match = re.fullmatch(TIME_PATTERN, raw.strip())
     if not match:
         raise ExperimentError('unconfirmed_message_time')
     hour, minute = map(int, match.groups())
@@ -172,7 +175,7 @@ def browser_session(profile, chat_url, *, deadline=None):
 
 class BrowserAdapter:
     def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
-                 deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False):
+                 deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None):
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
         self.offset = offset
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -182,6 +185,7 @@ class BrowserAdapter:
         self.scrolls = 0
         self.pass_stops = {}
         self.require_period_guide = require_period_guide
+        self.ui_zone=ui_zone  # Explicit informational context, never inferred from offset.
 
     def _budget(self):
         value = self.contract.timeout_ms
@@ -230,7 +234,77 @@ class BrowserAdapter:
             raise ExperimentError('timeline_not_unique_or_not_logged_in')
         return value
 
-    def _fields(self, node):
+    def _clock_failure(self,node,error,*,stage,raw,count,day=None,day_raw=None,rule):
+        if self.diagnostics is None:return
+        try:
+            self.diagnostics.clock_failure(stage=stage,selector=self.contract.clock,raw=raw,count=count,
+                context={'day':day.isoformat() if day else None,'day_raw':day_raw,
+                         'ui_offset':str(self.offset),'ui_zone':self.ui_zone},rule=rule,node=node)
+        except BaseException as diagnostic_error:
+            # Preserve the parser/source exception even if the disk or DOM fails.
+            error.add_note('private_clock_diagnostics_failed: '+type(diagnostic_error).__name__)
+
+    def _message_time(self,node,day,raw,day_raw=None):
+        try:return time_reading(day,raw)
+        except ExperimentError as error:
+            self._clock_failure(node,error,stage='message_time_parse',raw=raw,count=1,
+                day=day,day_raw=day_raw,rule={'name':'clock_fullmatch','pattern':TIME_PATTERN,
+                                           'transform':'str.strip only'})
+            raise
+
+    def _clock_text(self,node,day=None,day_raw=None):
+        values=node.query_selector_all(self.contract.clock)
+        try:
+            if len(values)!=1:
+                error=ExperimentError('dom_field_not_unique')
+                self._clock_failure(node,error,stage='clock_field_selection',raw=None,count=len(values),
+                    day=day,day_raw=day_raw,rule={'name':'clock_match_count_equals_one'})
+                raise error
+            try:return values[0].inner_text()
+            except BaseException as error:
+                self._clock_failure(node,error,stage='clock_field_read',raw=None,count=1,
+                    day=day,day_raw=day_raw,rule={'name':'clock_inner_text_read_succeeded'})
+                raise
+        finally:
+            for value in values:value.dispose()
+
+    def inspect_time_window(self):
+        """One currently loaded window; no scrolling, copying, Store or replay.
+
+        Caller confirms chat via existing preflight and supplies a short deadline.
+        Each fresh DOM batch is pinned once; never recover a lost target by ordinal.
+        No failure means not_reproduced, never that the historical card was checked.
+        """
+        self._budget()
+        if self.diagnostics is None:
+            raise ExperimentError('clock_probe_private_diagnostics_required')
+        if self.deadline is None or self.deadline-time.monotonic()>30:
+            raise ExperimentError('clock_probe_short_deadline_required')
+        root=self._timeline().element_handle()
+        try:nodes=root.query_selector_all(f'{self.contract.day}, {self.contract.message}')
+        finally:root.dispose()
+        day=None;day_raw=None;checked=0
+        try:
+            if len(nodes)>200:raise ExperimentError('probe_card_limit')
+            for node in nodes:
+                self._budget()
+                if not node.evaluate('n=>n.isConnected'):raise ExperimentError('message_target_lost')
+                if node.evaluate('(n,s)=>n.matches(s)',self.contract.day):
+                    day_raw=node.inner_text()
+                    day=parse_day(day_raw,self.clock().astimezone(self.offset),self.contract.calendar_year)
+                    continue
+                if day is None:raise ExperimentError('day_separator_required')
+                if checked>=100:raise ExperimentError('probe_card_limit')
+                raw=self._clock_text(node,day,day_raw)
+                if not node.evaluate('n=>n.isConnected'):raise ExperimentError('message_target_lost')
+                self._message_time(node,day,raw,day_raw)
+                checked+=1
+            return {'stop':'not_reproduced','checked_clocks':checked,'coverage':'unknown',
+                    'historical_target_identity':'unknown','explicit_scrolls':0}
+        finally:
+            for node in nodes:node.dispose()
+
+    def _fields(self, node, *, day=None, day_raw=None):
         def text(selector, optional=False):
             if selector is None:
                 return None
@@ -264,7 +338,7 @@ class BrowserAdapter:
         else:
             reading = TextReading('complete', content)
         author = text(c.author, optional=True)
-        return reading, author, text(c.clock)
+        return reading, author, self._clock_text(node,day,day_raw)
 
     def _copy_key(self, node):
         from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
@@ -467,6 +541,7 @@ class BrowserAdapter:
             self._event('read_window', pass_number=number, window=step)
             batch_text = timeline.inner_text()
             day = None  # Never inherit a day across recycled DOM batches.
+            day_raw = None
             oldest = None
             root = timeline.element_handle()
             try:
@@ -479,13 +554,14 @@ class BrowserAdapter:
                 for node in nodes:
                     self._budget()
                     if node.evaluate('(node, selector) => node.matches(selector)', c.day):
-                        day = parse_day(node.inner_text(), self.clock().astimezone(self.offset), c.calendar_year)
+                        day_raw=node.inner_text()
+                        day = parse_day(day_raw, self.clock().astimezone(self.offset), c.calendar_year)
                         oldest = day if oldest is None else min(oldest, day)
                         continue
                     if day is None:
                         raise ExperimentError('day_separator_required')
-                    fields = self._fields(node)
-                    reading, local = time_reading(day, fields[2])
+                    fields = self._fields(node,day=day,day_raw=day_raw)
+                    reading, local = self._message_time(node,day,fields[2],day_raw)
                     instant = local.replace(tzinfo=self.offset).astimezone(UTC)
                     # The UI offset is user-confirmed filtering context, not invented
                     # source-zone metadata (the saved reading.zone remains None).

@@ -1,6 +1,8 @@
 """Local synthetic DOM only. Every browser request is fulfilled, never MAX."""
 import json
 import os
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,9 @@ from max_logistics_collector.history_probe import probe, prepare, workspace_path
 from max_logistics_collector.max_browser import BrowserAdapter, DomContract, parse_offset
 from max_logistics_collector.storage import RunScope
 from max_logistics_collector.experiment import ExperimentError
+from max_logistics_collector.private_diagnostics import PrivateDiagnostics
+from max_logistics_collector.private_files import private_directory
+from max_logistics_collector.storage import RequestedPeriod
 
 
 @pytest.fixture(autouse=True)
@@ -805,3 +810,124 @@ def test_outer_attempt_boundary_hard_stops_scope_and_reopen_storage(page,tmp_pat
     assert plan.get('hard_stop') is True
     with pytest.raises(ExperimentError,match='retry_requires_analysis'):
         trial.reserve_attempt(root,source_sha='b'*40,change_reason='cannot override hard stop')
+
+
+def setup_clock(page,tmp_path,raw):
+    directory=tmp_path/'diagnostics';private_directory(directory,exclusive=True)
+    page.evaluate('''raw=>{document.querySelector('#cards').innerHTML=
+        '<div class="day">2030-01-02</div><div class="message"><span class="text">PRIVATE-BODY-SENTINEL</span><time class="own-clock" data-secret="SECRET-SENTINEL"></time></div>';
+        document.querySelector('time').textContent=raw;}''',raw)
+    a=adapter(page)
+    a.contract=replace(a.contract,timeout_ms=100)
+    a.period=RequestedPeriod('2030-01-02T00:00+03:00','2030-01-03T00:00+03:00')
+    a.diagnostics=PrivateDiagnostics(directory);a.ui_zone='Europe/Moscow'
+    return a,directory
+
+
+@pytest.mark.parametrize('raw',['09:10\u00a0ред.','\u200b09:10','25:00','09:10🙂',''])
+def test_read_pass_saves_exact_rejected_input_before_close_and_outer_logging(page,tmp_path,raw):
+    a,directory=setup_clock(page,tmp_path,raw)
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time') as caught:
+        list(a.read_pass(1))
+    path=directory/'clock-1.json';original=path.read_bytes()
+    value=json.loads(original)
+    assert value['raw']==raw and value['raw_ascii']==ascii(raw)
+    assert value['unicode_code_points']==[f'U+{ord(c):04X}' for c in raw]
+    assert value['stage']=='message_time_parse' and value['selector']=='time'
+    assert value['match_count_at_read']==1
+    assert value['context']=={'day':'2030-01-02','day_raw':'2030-01-02','ui_offset':'UTC+03:00','ui_zone':'Europe/Moscow'}
+    assert value['failed_rule']['name']=='clock_fullmatch'
+    assert value['dom']['card_connected'] is True
+    assert value['dom']['elements'][0]['html'].startswith('<time class="own-clock">')
+    assert b'PRIVATE-BODY-SENTINEL' not in original and b'SECRET-SENTINEL' not in original
+    page.close()
+    PrivateDiagnostics(directory).failure('outer_after_close',caught.value)
+    assert path.read_bytes()==original
+
+
+@pytest.mark.parametrize('count',[0,2])
+def test_clock_cardinality_failure_has_rule_and_available_date(page,tmp_path,count):
+    a,directory=setup_clock(page,tmp_path,'09:10')
+    page.locator('.message').evaluate('(n,count)=>{n.querySelector("time").remove();n.insertAdjacentHTML("beforeend","<time>09:10</time>".repeat(count))}',count)
+    with pytest.raises(ExperimentError,match='dom_field_not_unique'):list(a.read_pass(1))
+    value=json.loads((directory/'clock-1.json').read_text(encoding='utf-8'))
+    assert value['match_count_at_read']==count and value['raw'] is None
+    assert value['context']['day']=='2030-01-02'
+    assert value['failed_rule']['name']=='clock_match_count_equals_one'
+
+
+def test_core_is_durable_before_dom_query_and_survives_lost_dom(tmp_path):
+    directory=tmp_path/'diag';private_directory(directory,exclusive=True)
+    class LostNode:
+        def evaluate(self,*args):
+            assert json.loads((directory/'clock-1.json').read_text(encoding='utf-8'))['raw']=='BAD\u200b'
+            raise RuntimeError('synthetic closed DOM')
+    d=PrivateDiagnostics(directory)
+    d.clock_failure(stage='parse',selector='time',raw='BAD\u200b',count=1,context={},rule={},node=LostNode())
+    first=(directory/'clock-1.json').read_bytes()
+    value=json.loads(first)
+    assert value['dom_status']=='unavailable' and value['dom_error_type']=='RuntimeError'
+    PrivateDiagnostics(directory).clock_failure(stage='second',selector='time',raw='X',count=1,context={},rule={},node=LostNode())
+    assert (directory/'clock-1.json').read_bytes()==first and (directory/'clock-2.json').exists()
+
+
+def test_diagnostic_write_failure_preserves_original_parser_exception(page,tmp_path,monkeypatch):
+    a,directory=setup_clock(page,tmp_path,'BAD')
+    def broken(**kwargs):raise OSError('synthetic storage failure')
+    monkeypatch.setattr(a.diagnostics,'clock_failure',broken)
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time') as caught:list(a.read_pass(1))
+    assert caught.value.__notes__==['private_clock_diagnostics_failed: OSError']
+
+
+def test_short_window_probe_shares_parser_and_has_no_input_or_store(page,tmp_path):
+    a,directory=setup_clock(page,tmp_path,'09:10 ред.')
+    with pytest.raises(ExperimentError,match='short_deadline_required'):a.inspect_time_window()
+    a.deadline=time.monotonic()+10
+    before=page.locator('#timeline').evaluate('n=>n.scrollTop')
+    result=a.inspect_time_window()
+    assert result['stop']=='not_reproduced' and result['checked_clocks']==1
+    assert result['historical_target_identity']=='unknown' and result['coverage']=='unknown'
+    assert page.evaluate('calls')==[] and page.locator('#timeline').evaluate('n=>n.scrollTop')==before
+    page.locator('time').evaluate("n=>n.textContent='BAD'")
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time'):a.inspect_time_window()
+    assert (directory/'clock-1.json').exists()
+
+
+@pytest.mark.parametrize('mutation',['reorder','replace'])
+def test_probe_keeps_pinned_card_across_reorder_and_rejects_replacement(page,tmp_path,monkeypatch,mutation):
+    a,directory=setup_clock(page,tmp_path,'09:10')
+    page.locator('#cards').evaluate('n=>n.insertAdjacentHTML("beforeend",\'<div class="message"><time class="bad-clock">BAD</time></div>\')')
+    original=a._clock_text;calls=[]
+    def mutate(node,*args):
+        raw=original(node,*args);calls.append(raw)
+        if len(calls)==1:
+            page.evaluate('''mutation=>{const n=document.querySelector('.bad-clock').parentElement;
+                if(mutation==='reorder')n.parentElement.prepend(n);
+                else n.replaceWith(n.cloneNode(true));}''',mutation)
+        return raw
+    monkeypatch.setattr(a,'_clock_text',mutate);a.deadline=time.monotonic()+10
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time' if mutation=='reorder' else 'message_target_lost'):
+        a.inspect_time_window()
+    assert page.evaluate('calls')==[]
+    if mutation=='reorder':
+        value=json.loads((directory/'clock-1.json').read_text(encoding='utf-8'))
+        assert value['raw']=='BAD' and 'bad-clock' in value['dom']['elements'][0]['html']
+    else:assert not list(directory.glob('clock-*.json'))
+
+
+def test_trial_keeps_clock_diagnostic_and_failed_run_after_public_reopen(page,tmp_path):
+    from max_logistics_collector import period_trial as trial
+    a,unused=setup_clock(page,tmp_path,'BAD')
+    a.contract=replace(a.contract,timeout_ms=1500)
+    browser=tmp_path/'browser';_session_config(browser)
+    root=tmp_path/'trial'
+    trial.prepare(root,browser,a.period,'PRIVATE-CHAT','PRIVATE-TITLE','+03:00')
+    root,info,_=trial._load(root);directory,plan=trial.reserve_attempt(root,source_sha='a'*40)
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time'):
+        trial.execute(root,info,directory,plan,page,{'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'},
+                      a.contract,a.scope,a.offset,sample_check=False)
+    assert (directory/'clock-1.json').exists() and (directory/'failure-1.txt').exists()
+    assert plan['public_api_read_after_reopen'] is True
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        assert store.get_run(plan['run_ids'][0]).status=='failed'
+        assert store.list_run_observations(plan['run_ids'][0])==[]

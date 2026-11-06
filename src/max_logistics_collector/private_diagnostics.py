@@ -1,5 +1,6 @@
 """Explicit private post-login diagnostics, never a public or credential log."""
 import json
+import os
 from pathlib import Path
 import time
 import traceback
@@ -18,6 +19,44 @@ class PrivateDiagnostics:
     def event(self, stage, **details):
         with (self.directory/'events.jsonl').open('a',encoding='utf-8') as stream:
             stream.write(json.dumps({'monotonic':time.monotonic(),'stage':stage,**details})+'\n')
+
+    def clock_failure(self, *, stage, selector, raw, count, context, rule, node):
+        """Persist the original parser input BEFORE auxiliary live DOM queries.
+
+        Separate exclusive files survive the outer failure logger and browser close.
+        Only the configured clock nodes are serialized, never the whole card.
+        """
+        numbers=[int(p.stem.split('-')[-1]) for p in self.directory.glob('clock-*.json')
+                 if p.stem.split('-')[-1].isdigit()]
+        path=self.directory/f'clock-{max(numbers,default=0)+1}.json'
+        value={'stage':stage,'selector':selector,'match_count_at_read':count,
+               'raw':raw,'raw_ascii':ascii(raw),
+               'unicode_code_points':None if raw is None else [f'U+{ord(c):04X}' for c in raw],
+               'context':context,'failed_rule':rule,'dom_status':'not_captured'}
+        with path.open('x',encoding='utf-8') as stream:
+            json.dump(value,stream,ensure_ascii=True,indent=2);stream.flush();os.fsync(stream.fileno())
+        try:
+            # Native CSS query stays inside the original pinned card. A detached
+            # card is reported; a replacement/neighbor is never substituted.
+            value['dom']=node.evaluate('''(node,selector)=>{
+                const elements=[...node.querySelectorAll(selector)];
+                return {card_connected:node.isConnected,match_count_at_capture:elements.length,
+                    elements:elements.slice(0,4).map(n=>{
+                        const clone=n.cloneNode(true);
+                        clone.querySelectorAll('input,textarea,script,style,iframe').forEach(x=>x.remove());
+                        for(const x of [clone,...clone.querySelectorAll('*')])
+                            for(const a of [...x.attributes])if(!['class','role','datetime'].includes(a.name))x.removeAttribute(a.name);
+                        const html=clone.outerHTML;
+                        return {tag:n.tagName,html:html.slice(0,8192),html_truncated:html.length>8192};
+                    })};
+            }''',selector)
+            value['dom_status']='captured'
+        except BaseException as error:
+            value['dom_status']='unavailable';value['dom_error_type']=type(error).__name__
+        pending=path.with_suffix('.pending')
+        with pending.open('x',encoding='utf-8') as stream:
+            json.dump(value,stream,ensure_ascii=True,indent=2);stream.flush();os.fsync(stream.fileno())
+        os.replace(pending,path)
 
     def failure(self, stage, error, page=None, timeline=None, node=None):
         """Call only after manual authentication. Full exception may contain chat data."""
