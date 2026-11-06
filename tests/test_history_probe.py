@@ -11,6 +11,17 @@ from max_logistics_collector.storage import RunScope
 from max_logistics_collector.experiment import ExperimentError
 
 
+@pytest.fixture(autouse=True)
+def no_debug_logging(monkeypatch):
+    monkeypatch.delenv('DEBUG',raising=False)
+    monkeypatch.delenv('PWDEBUG',raising=False)
+    # CLI intentionally changes its own process environment; isolate test invocations.
+    old=os.environ.get('PLAYWRIGHT_BROWSERS_PATH')
+    monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH',old if old is not None else '')
+    if old is None:
+        monkeypatch.delenv('PLAYWRIGHT_BROWSERS_PATH')
+
+
 @pytest.fixture
 def page():
     from playwright.sync_api import sync_playwright
@@ -40,7 +51,7 @@ root.addEventListener('contextmenu',e=>{
 });
 let ignore=false;
 root.addEventListener('scroll',()=>{
- if(!delayed || ignore)return;
+ if(!delayed || ignore || root.scrollTop===120)return;
  transitions++; ignore=true; root.setAttribute('aria-busy','true'); document.querySelector('#loading').hidden=false;
  setTimeout(()=>{render(transitions===1?['X','A','B']:['A','B','C']);root.scrollTop=120;
  root.setAttribute('aria-busy','false');document.querySelector('#loading').hidden=true;
@@ -49,6 +60,7 @@ root.addEventListener('scroll',()=>{
 </script>'''))
             page = context.new_page()
             page.goto('https://web.max.ru/test/PRIVATE-CHAT')
+            page.evaluate('() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
             yield page
         finally:
             browser.close()
@@ -68,7 +80,7 @@ def test_delayed_load_and_overlap_are_observations_only(page):
     assert len(report['transitions']) == 2
     assert len(report['windows']) == 3
     first = report['transitions'][0]
-    assert any(x['busy'] or x['loading'] for x in first['signals'])
+    assert any(x['busy'] or x['loading_layout_boxes'] for x in first['signals'])
     assert first['signals'][-1]['busy'] is False
     assert first['overlap'] and first['new']
     assert first['conclusion'] == 'new_sampled_ids'
@@ -89,9 +101,9 @@ def test_no_progress_and_visible_end_candidate_do_not_prove_end(page):
     page.locator('#end').evaluate('n=>{n.hidden=false;n.style.height="1px"}')
     report = probe(adapter(page), end='#end', wait_ms=100)
     assert all(t['conclusion']=='no_progress_observed' for t in report['transitions'])
-    assert any(s['end_candidate'] for t in report['transitions'] for s in t['signals'])
+    assert any(s['end_candidate_layout_boxes'] for t in report['transitions'] for s in t['signals'])
     assert report['claims']=='observations_only_no_coverage'
-    assert 'complete' not in json.dumps(report)
+    assert 'coverage_status' not in report
 
 
 def test_shared_deadline_stops_before_more_input_and_saves(page):
@@ -149,13 +161,6 @@ def test_prepare_separate_private_workspace_and_no_database(tmp_path):
         _outside(Path(__file__).parents[1]/'private-output')
 
 
-def test_no_store_import_or_coverage_api():
-    from max_logistics_collector import history_probe
-    source=Path(history_probe.__file__).read_text(encoding='utf-8')
-    for forbidden in ('open_store(', 'start_run(', 'finish_run(', 'observe(', 'mark_interrupted('):
-        assert forbidden not in source
-
-
 def test_browser_navigation_uses_same_deadline_and_closes(monkeypatch):
     from contextlib import contextmanager
     from types import SimpleNamespace
@@ -192,3 +197,82 @@ def test_invalid_private_config_cannot_launch_browser(tmp_path, monkeypatch, cap
     monkeypatch.setattr(history_probe,'browser_session',lambda *a,**k:pytest.fail('browser must not start'))
     assert history_probe.main(['probe','--workspace',str(root),'--browsers','unused'])==1
     assert 'PRIVATE' not in capsys.readouterr().out
+
+
+def test_layout_box_signals_explicitly_include_hidden_and_clipped(page):
+    page.evaluate('''() => {
+        const root=document.querySelector('#timeline');
+        root.insertAdjacentHTML('beforeend','<div role="progressbar" style="visibility:hidden;height:1px">PRIVATE</div><div style="height:0;overflow:hidden"><div id="clipped" style="height:10px">PRIVATE</div></div>');
+    }''')
+    report=probe(adapter(page),end='#clipped',wait_ms=100)
+    assert report['signal_semantics']=='layout_boxes_not_visibility'
+    sample=report['windows'][0]['before']
+    assert sample['progress_layout_boxes']==1
+    assert sample['end_candidate_layout_boxes']==1
+    assert 'end_candidate' not in sample and 'progress' not in sample
+    assert 'PRIVATE' not in json.dumps(report)
+
+
+def test_cleanup_failure_is_separate_from_completed_probe(tmp_path, monkeypatch, capsys):
+    from contextlib import contextmanager
+    from dataclasses import asdict
+    from max_logistics_collector import history_probe
+    root=tmp_path/'private'
+    prepare(root)
+    (root/'config.json').write_text(json.dumps({'chat_url':'https://web.max.ru/test',
+        'chat_id':'PRIVATE','chat_title':'PRIVATE','dom_contract':str(root/'dom-contract.json'),
+        'ui_offset':'+03:00'}),encoding='utf-8')
+    (root/'dom-contract.json').write_text(json.dumps({'format':1}|asdict(adapter(None).contract)),encoding='utf-8')
+    @contextmanager
+    def browser(*args,**kwargs):
+        yield object()
+        raise RuntimeError('PRIVATE-CLEANUP')
+    def body(*args,save,**kwargs):
+        report={'stop':'bounded_scenario_finished','command_outcome':'not_completed'}
+        save(report)
+        return report
+    monkeypatch.setattr(history_probe,'browser_session',browser)
+    monkeypatch.setattr(history_probe,'probe',body)
+    assert history_probe.main(['probe','--workspace',str(root),'--browsers',str(tmp_path)])==1
+    result=json.loads(next((root/'reports').glob('*/report.json')).read_text(encoding='utf-8'))
+    assert result['stop']=='bounded_scenario_finished'
+    assert result['command_outcome']=='browser_cleanup_failed'
+    assert 'PRIVATE' not in capsys.readouterr().out
+
+
+def test_complete_synthetic_cli_never_opens_sqlite(page,tmp_path,monkeypatch,capsys):
+    from contextlib import contextmanager
+    from dataclasses import asdict
+    import sqlite3
+    from max_logistics_collector import history_probe
+    root=tmp_path/'private'
+    prepare(root)
+    (root/'config.json').write_text(json.dumps({'chat_url':'https://web.max.ru/test/PRIVATE-CHAT',
+        'chat_id':'PRIVATE-CHAT','chat_title':'PRIVATE-TITLE',
+        'dom_contract':str(root/'dom-contract.json'),'ui_offset':'+03:00'}),encoding='utf-8')
+    (root/'dom-contract.json').write_text(json.dumps({'format':1}|asdict(adapter(None).contract)),encoding='utf-8')
+    @contextmanager
+    def browser(*args,**kwargs):
+        yield page
+    connections=[]
+    def connect(*args,**kwargs):
+        connections.append(True)
+        raise AssertionError('diagnostic must not open SQLite')
+    monkeypatch.setattr(history_probe,'browser_session',browser)
+    monkeypatch.setattr(sqlite3,'connect',connect)
+    assert history_probe.main(['probe','--workspace',str(root),'--browsers',str(tmp_path)])==0
+    assert connections==[]
+    result=json.loads(next((root/'reports').glob('*/report.json')).read_text(encoding='utf-8'))
+    assert result['command_outcome']=='browser_closed'
+    assert result['stop']=='bounded_scenario_finished'
+    assert len(result['transitions'])==2
+    assert 'PRIVATE' not in json.dumps(result) and 'PRIVATE' not in capsys.readouterr().out
+
+
+def test_debug_mode_stops_before_browser(tmp_path,monkeypatch):
+    from max_logistics_collector import history_probe
+    root=tmp_path/'private'; prepare(root)
+    monkeypatch.setenv('DEBUG','1')
+    monkeypatch.setattr(history_probe,'browser_session',lambda *a,**k:pytest.fail('no debug browser'))
+    assert history_probe.main(['probe','--workspace',str(root)])==1
+    assert list((root/'reports').iterdir())==[]

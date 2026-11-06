@@ -56,6 +56,7 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
     deadline = min(deadline, started + budget_s) if deadline is not None else started + budget_s
     report = {'format': 1, 'kind': 'history_probe', 'windows': [], 'transitions': [],
               'stop': 'in_progress', 'claims': 'observations_only_no_coverage',
+              'signal_semantics': 'layout_boxes_not_visibility', 'command_outcome': 'not_completed',
               'limits': {'budget_s': budget_s, 'transitions': 2, 'anchors_per_window': 3,
                          'wait_ms': wait_ms, 'copy_ms': copy_ms}}
     identities = {}
@@ -72,11 +73,12 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
         remaining()
         # No text, attributes other than explicit aria-busy, URLs or HTML returned.
         return adapter._timeline().evaluate('''(root, selectors) => {
-            const visible = selector => selector === null ? null :
+            const boxes = selector => selector === null ? null :
                 [...root.querySelectorAll(selector)].filter(n => n.getClientRects().length > 0).length;
             return {busy: root.getAttribute('aria-busy') === 'true',
-                progress: visible('[role="progressbar"]'), loading: visible(selectors.loading),
-                end_candidate: visible(selectors.end),
+                progress_layout_boxes: boxes('[role="progressbar"]'),
+                loading_layout_boxes: boxes(selectors.loading),
+                end_candidate_layout_boxes: boxes(selectors.end),
                 cards: root.querySelectorAll(selectors.message).length};
         }''', {'loading': loading, 'end': end, 'message': original.message})
 
@@ -243,10 +245,19 @@ def main(argv=None):
                     os.replace(pending, report_dir / 'report.json')
                 # A failed navigation also leaves a fixed, non-sensitive stage indication.
                 save({'format': 1, 'stop': 'browser_open_not_completed', 'stage': 'navigation'})
-                with browser_session(root / 'browser-profile', url, deadline=deadline) as page:
-                    adapter = BrowserAdapter(page, contract, scope, None, offset,
-                                             expected_title=config['chat_title'])
-                    probe(adapter, loading=config.get('loading'), end=config.get('end'), deadline=deadline, save=save)
+                result = None
+                try:
+                    with browser_session(root / 'browser-profile', url, deadline=deadline) as page:
+                        adapter = BrowserAdapter(page, contract, scope, None, offset,
+                                                 expected_title=config['chat_title'])
+                        result = probe(adapter, loading=config.get('loading'), end=config.get('end'), deadline=deadline, save=save)
+                except BaseException:
+                    if result is not None:
+                        result['command_outcome'] = 'browser_cleanup_failed'
+                        save(result)
+                    raise
+                result['command_outcome'] = 'browser_closed'
+                save(result)
         print('{"code":"probe_command_finished"}')
         return 0
     except KeyboardInterrupt:
