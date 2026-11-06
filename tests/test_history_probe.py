@@ -1415,3 +1415,46 @@ def test_confirmed_authors_survive_later_card_failure_without_rollback(page,tmp_
             assert len(store.list_versions(message))==2
             assert store.get_message(message).current_version.last_content_change_detected_at is None
         assert store.get_message(MessageKey('max','max_link','PRIVATE-CHAT','C')).current_version.author_name is None
+
+
+@pytest.mark.parametrize('mutation',['owner_moved','boundaries_lost','other_header'])
+def test_group_evidence_is_revalidated_after_owner_link_copy(page,monkeypatch,mutation):
+    a=author_page(page,'group');original=a._copy_key;owner_copies=0
+    def copy(node):
+        nonlocal owner_copies
+        key=original(node)
+        if key.source_message_id=='A':
+            owner_copies+=1
+            if owner_copies==2:
+                if mutation=='owner_moved':
+                    node.evaluate('''n=>{const g=document.createElement('div');g.className='group';n.parentElement.parentElement.append(g);g.append(n);}''')
+                elif mutation=='boundaries_lost':node.evaluate("n=>n.classList.remove('first')")
+                else:page.locator('[data-id=B]').evaluate('''n=>n.insertAdjacentHTML('afterbegin','<div class="header"><b class="name">OTHER-OWNER</b></div>')''')
+        return key
+    monkeypatch.setattr(a,'_copy_key',copy)
+    stream=a.read_pass(1);assert next(stream).key.source_message_id=='A'
+    with pytest.raises(ExperimentError,match='author_group_changed'):next(stream)
+    assert not any(key.source_message_id=='B' for _,key in a.author_outcomes)
+
+
+@pytest.mark.parametrize('body',['<input type=tel value="SYNTHETIC-PHONE">','<button>Войти</button>'])
+def test_copy_diagnostics_skip_tel_or_login_only_screen(page,tmp_path,body):
+    directory=tmp_path/'auth-only';private_directory(directory,exclusive=True)
+    page.set_content(body);d=PrivateDiagnostics(directory);node=page.locator('body').element_handle()
+    try:d.copy_state('auth',page,node)
+    finally:node.dispose()
+    d.failure('guard',ExperimentError('safe_code'),page)
+    assert not list(directory.glob('copy-state-*.json')) and not list(directory.glob('*.png'))
+    assert json.loads((directory/'failure-1.json').read_text(encoding='utf-8'))['page_screenshot']=='skipped_auth'
+
+
+def test_explicit_author_structure_distinguishes_own_header_from_quote(page,tmp_path):
+    from max_logistics_collector.author_resolution import profile_structure
+    a=author_page(page);directory=tmp_path/'own-context';private_directory(directory,exclusive=True)
+    profile_structure(a,directory,avatar_selector=a.author_contract.avatar)
+    data=json.loads((directory/'profile-structure.json').read_text(encoding='utf-8'))
+    cards=data['author_candidates'];assert len(cards)==2
+    assert cards[0]['configured_headers'][0]['raw']=='AUTHOR-A'
+    assert cards[1]['configured_headers']==[]  # QUOTE-OTHER is never an own-header match.
+    assert all(len(card['avatar_triggers'])==1 for card in cards)
+    assert cards[0]['configured_headers'][0]['chain'][-1]['tag']=='DIV'

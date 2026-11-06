@@ -8,6 +8,13 @@ import traceback
 from .private_files import check_private
 
 
+_AUTH_UI_JS='''()=>{
+    const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+        return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
+    return [...document.querySelectorAll('input[type="tel"],input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')].some(visible) ||
+        [...document.querySelectorAll('button')].some(e=>visible(e)&&/^(Войти|Войти по номеру телефона)$/.test(e.textContent.trim()));
+}'''
+
 class PrivateDiagnostics:
     def __init__(self, directory):
         self.directory=Path(directory)
@@ -61,10 +68,11 @@ class PrivateDiagnostics:
     def copy_state(self, stage, page, node, *, token=None, menu_button=None):
         """Bounded post-login UI evidence, private only; never masks a source error."""
         try:
+            if page.evaluate(_AUTH_UI_JS):
+                self.event('copy_diagnostic_skipped_auth',diagnostic_stage=stage);return
             state=node.evaluate('''(n,c)=>{
                 const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
                     return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
-                if([...document.querySelectorAll('input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')].some(visible))return {auth_blocked:true};
                 const describe=e=>({tag:e.tagName,classes:[...e.classList],role:e.getAttribute('role'),
                     raw:e.textContent.slice(0,256),rect:(()=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})(),
                     icons:[...e.querySelectorAll('use')].slice(0,8).map(x=>x.getAttribute('href')).filter(x=>/^#[a-z0-9_-]+$/i.test(x||''))});
@@ -75,8 +83,6 @@ class PrivateDiagnostics:
                     exact_visible_leaves:exact.length,
                     visible_actions:[...document.querySelectorAll('button,[role="menuitem"],[role="menu"]')].filter(visible).slice(0,120).map(describe)};
             }''',{'menu_button':menu_button})
-            if state.get('auth_blocked'):
-                self.event('copy_diagnostic_skipped_auth',diagnostic_stage=stage);return
             state.update({'stage':stage,'token':token,'monotonic':time.monotonic()})
             for candidate in state['copy_texts']:
                 raw=candidate['element']['raw'];candidate['raw_ascii']=ascii(raw)
@@ -96,6 +102,14 @@ class PrivateDiagnostics:
             stream.write(f'stage={stage}\n'+''.join(traceback.format_exception(error)))
         self.event('failure',failed_stage=stage,error_type=type(error).__name__)
         context={'stage':stage,'error_type':type(error).__name__}
+        # Never capture a login/CAPTCHA/2FA screen, including a surviving timeline.
+        if page is not None:
+            try:auth=page.evaluate(_AUTH_UI_JS)
+            except BaseException:auth=True
+            if auth:
+                context['page_screenshot']='skipped_auth'
+                prefix.with_suffix('.json').write_text(json.dumps(context,indent=2),encoding='utf-8')
+                return
         # Auxiliary reads must not replace the original exception.
         if page is not None and node is not None:self.copy_state('failure_'+stage,page,node)
         try:
@@ -113,13 +127,7 @@ class PrivateDiagnostics:
             context['auxiliary_error_type']=type(diagnostic_error).__name__
         if page is not None:
             try:
-                auth=page.locator('input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')
-                import re
-                login=page.get_by_role('button',name=re.compile(r'^(Войти|Войти по номеру телефона)$'))
-                if any(auth.nth(i).is_visible() for i in range(auth.count())) or any(login.nth(i).is_visible() for i in range(login.count())):
-                    context['page_screenshot']='skipped_auth'
-                else:
-                    page.screenshot(path=str(prefix.with_name(prefix.name+'-page').with_suffix('.png')),timeout=1000)
-                    context['page_screenshot']='captured'
+                page.screenshot(path=str(prefix.with_name(prefix.name+'-page').with_suffix('.png')),timeout=1000)
+                context['page_screenshot']='captured'
             except BaseException as diagnostic_error:context['page_screenshot_error_type']=type(diagnostic_error).__name__
         prefix.with_suffix('.json').write_text(json.dumps(context,indent=2),encoding='utf-8')

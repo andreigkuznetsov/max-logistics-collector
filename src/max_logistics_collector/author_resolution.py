@@ -137,6 +137,18 @@ class AuthorResolver:
                 raise ExperimentError('author_group_changed')
             if not node.evaluate('(n,g)=>n.closest(g.selector)===g.element',{'selector':c.group,'element':element}):
                 raise ExperimentError('author_group_changed')
+            valid=element.evaluate('''(g,c)=>{
+                const cards=[...g.querySelectorAll(c.message)].filter(n=>n.closest(c.group)===g);
+                if(!g.isConnected || cards.length<2 || cards[0]!==c.owner || !cards.includes(c.target) ||
+                    !cards.every(n=>n.parentElement===g) || c.owner.closest(c.group)!==g ||
+                    c.target.closest(c.group)!==g || g.querySelector(c.day) ||
+                    cards.filter(n=>n.matches(c.first)).length!==1 || !cards[0].matches(c.first) ||
+                    cards.filter(n=>n.matches(c.last)).length!==1 || !cards.at(-1).matches(c.last))return false;
+                return cards.every(n=>{const h=[...n.querySelectorAll(c.author)];
+                    return h.length<=1 && (!h.length || !h[0].innerText.trim() || h[0].innerText===c.name);});
+            }''',{'message':a.contract.message,'group':c.group,'first':c.group_first,'last':c.group_last,
+                  'day':a.contract.day,'author':a.contract.author,'owner':owner,'target':node,'name':name})
+            if not valid or a._day_for(owner)!=fingerprint[2]:raise ExperimentError('author_group_changed')
             a._event('author_group_evidence',pass_number=self.pass_number,
                 source_message_id=key.source_message_id,owner_source_message_id=owner_key.source_message_id)
             return name
@@ -222,11 +234,11 @@ class AuthorResolver:
         self.record(key,'profile');return AuthorReading(name,'profile')
 
 
-def profile_structure(adapter,directory,known_name=None):
+def profile_structure(adapter,directory,known_name=None,*,avatar_selector=None):
     """Private post-chat-confirmation calibration; no input/auth values or HTML."""
     adapter._budget()
     page=adapter.page
-    passwords=page.locator('input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')
+    passwords=page.locator('input[type="tel"],input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')
     if any(passwords.nth(i).is_visible() for i in range(passwords.count())):
         raise ExperimentError('author_setup_auth_required')
     import re
@@ -261,8 +273,22 @@ def profile_structure(adapter,directory,known_name=None):
                 chain.push({tag:n.tagName,classes:[...n.classList],role:n.getAttribute('role')});
             const r=anchor.getBoundingClientRect();return {kind:anchor.tagName==='BUTTON'?'back_button':'heading',
                 text_length:(anchor.innerText||'').length,rect:{x:r.x,y:r.y,width:r.width,height:r.height},chain};})''')
+    candidates=page.evaluate('''c=>{
+        if(!c.avatar)return [];
+        const root=document.querySelector(c.timeline);if(!root)return [];
+        const describe=n=>{const chain=[];let e=n;for(let i=0;e&&i<8;i++,e=e.parentElement){
+            chain.push({tag:e.tagName,classes:[...e.classList],role:e.getAttribute('role')});
+            if(e.matches(c.message))break;}return {raw:n.innerText,chain};};
+        return [...root.querySelectorAll(c.message)].slice(0,100).map((n,index)=>({index,
+            attributes:[...n.attributes].filter(a=>['id','role'].includes(a.name)||a.name.startsWith('data-')).slice(0,20).map(a=>({name:a.name,value:a.value.slice(0,256)})),
+            configured_headers:c.author?[...n.querySelectorAll(c.author)].slice(0,4).map(describe):[],
+            avatar_triggers:c.avatar?[...n.querySelectorAll(c.avatar)].slice(0,4).map(describe):[],
+            message_ancestors:(()=>{const chain=[];for(let e=n,i=0;e&&i<4;i++,e=e.parentElement)
+                chain.push({tag:e.tagName,classes:[...e.classList],attributes:[...e.attributes].filter(a=>['id','role'].includes(a.name)||a.name.startsWith('data-')).slice(0,16).map(a=>({name:a.name,value:a.value.slice(0,256)}))});return chain;})()
+        }));}''',{'timeline':adapter.contract.timeline,'message':adapter.contract.message,
+                 'author':adapter.contract.author,'avatar':avatar_selector})
     import json
-    (directory/'profile-structure.json').write_text(json.dumps({'elements':data,'known_name_match_chains':matches,'group_candidates':groups,'structural_anchors':anchors},indent=2),encoding='utf-8')
+    (directory/'profile-structure.json').write_text(json.dumps({'elements':data,'known_name_match_chains':matches,'group_candidates':groups,'structural_anchors':anchors,'author_candidates':candidates},indent=2),encoding='utf-8')
     page.screenshot(path=str(directory/'profile-setup.png'),timeout=adapter._budget())
 
 

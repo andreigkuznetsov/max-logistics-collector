@@ -209,3 +209,23 @@ Store.observe. Поздний source failure завершает run failed/unkno
 ранние observations/versions; второй проход не начинается. После failure сначала
 полная диагностика/анализ и обоснованное изменение, затем review нового SHA.
 Ручная сверка14keys по-прежнему подтверждена; author-review pending; coverage unknown.
+
+Независимое ревью45a5 выявило group-proof(P1), неполный auth guard(P2) и retry на
+прежнем SHA(P2). На45a5 все5новых repro ожидаемо отказали:3group-мутации после
+owner-copy продолжали наследование;tel/login-only экран не блокировал copy-state.
+Исправлено: после owner-copy заново проверяются членство owner/target, direct
+siblings, first/last/day, все собственные имена; при изменении — stop. Единый auth
+predicate блокирует tel/password/OTP/CAPTCHA/login-only до любого screenshot или
+copy-state. Launcher запрещает повтор failed-сценария на прежнем SHA; новый SHA
+проходит отдельное review. Эти исправления не доказывают причину MAX copy-menu.
+
+Первая из новых3попыток уточнена как **pre-Store диагностика**: auto-nav60s/4goto,
+затем30s/100cards, одно profile-open/close и тот же full-key refind. До profile
+явно запрашиваются private raw own-header/avatar candidate chains и доступные
+DOM identity attributes; это не присваивание автора по индексу/атрибуту. Обычный
+structural snapshot по умолчанию не сохраняет raw имена. Это нужно, потому что
+старые setup003–005 содержат selector counts, но не доказывают принадлежность
+header к sender или quote. Сходство CSS не является доказательством ошибки.
+Сначала факты о header/menu, затем обоснованное исправление и review перед
+второй попыткой с Store. Остальные бюджеты не увеличиваются. Диагностика входит
+в лимит3; прежние2попытки и все данные сохраняются. Author-review pending.
