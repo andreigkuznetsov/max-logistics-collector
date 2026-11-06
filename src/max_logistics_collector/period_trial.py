@@ -33,6 +33,14 @@ def _storage_uncertain(error):
         and any(_storage_uncertain(item) for item in error.exceptions))
 
 
+def _hard_stop_error(error):
+    if _storage_uncertain(error):return True
+    if isinstance(error,BaseExceptionGroup):return any(_hard_stop_error(item) for item in error.exceptions)
+    return isinstance(error,ExperimentError) and str(error) in {
+        'wrong_chat','link_identity_mismatch','selected_chat_title_mismatch',
+        'trial_scope_mismatch','session_title_config_mismatch'}
+
+
 def prepare(root,browser_workspace,period,chat_id,chat_title,ui_offset):
     RunScope('max','max_link',chat_id)
     parse_offset(ui_offset)
@@ -177,8 +185,7 @@ def execute(root,info,directory,plan,page,config,contract,scope,offset,*,sample_
         failure=error
         diagnostics.failure(plan.get('stage','preflight'),error,page)
         plan['status']='failed';plan['error_type']=type(error).__name__
-        if _storage_uncertain(error) or (isinstance(error,ExperimentError) and str(error) in {
-                'wrong_chat','link_identity_mismatch','selected_chat_title_mismatch','trial_scope_mismatch'}):
+        if _hard_stop_error(error):
             plan['hard_stop']=True
     finally:
         plan['scrolls']=adapter.scrolls;plan['pass_stops']=adapter.pass_stops
@@ -244,7 +251,7 @@ def main(argv=None):
                     manual_session(page,browser,directory,save,info['chat_title'],operation=operation)
             except BaseException as error:
                 PrivateDiagnostics(directory).failure('session_or_cleanup',error)
-                if plan['status']=='passes_finished':plan['hard_stop']=True
+                if plan['status']=='passes_finished' or _hard_stop_error(error):plan['hard_stop']=True
                 plan['status']='session_failed';plan['session_error_type']=type(error).__name__
                 _json(directory/'attempt.json',plan)
                 raise

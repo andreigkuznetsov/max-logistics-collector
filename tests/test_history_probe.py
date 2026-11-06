@@ -630,3 +630,51 @@ def test_selector_validation_reports_only_counts(page):
     result=selector_counts(page,adapter(page).contract)
     assert result['timeline_count']==1 and len(result['cards'])==3
     assert 'PRIVATE' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('case',['title_before_operation','chat','title','offset','scope_group',
+                              'reopen_storage','read_storage','close_storage','storage_group'])
+def test_outer_attempt_boundary_hard_stops_scope_and_reopen_storage(page,tmp_path,monkeypatch,case):
+    from contextlib import contextmanager
+    from max_logistics_collector import period_trial as trial
+    from max_logistics_collector.storage import RequestedPeriod,StorageError
+    browser=tmp_path/'browser';_session_config(browser)
+    root=tmp_path/'trial'
+    trial.prepare(root,browser,RequestedPeriod('2030-01-02T00:00+03:00','2030-01-03T00:00+03:00'),
+        'PRIVATE-CHAT','PRIVATE-TITLE','+03:00')
+    @contextmanager
+    def fake_browser(*args,**kwargs):yield page
+    def session(page,browser,directory,save,title,*,operation):
+        if case=='title_before_operation':raise ExperimentError('session_title_config_mismatch')
+        if case=='scope_group':raise ExceptionGroup('synthetic',[ExperimentError('trial_scope_mismatch')])
+        config={'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'}
+        scope=RunScope('max','max_link','PRIVATE-CHAT')
+        if case=='chat':scope=RunScope('max','max_link','OTHER')
+        if case=='title':config['chat_title']='OTHER'
+        if case=='offset':config['ui_offset']='+00:00'
+        return operation(page,config,adapter(page).contract,scope,parse_offset('+03:00'))
+    if case in ('reopen_storage','read_storage','close_storage','storage_group'):
+        original=trial.managed_open;calls=[]
+        @contextmanager
+        def fail_reopen(*args,**kwargs):
+            calls.append(True)
+            if len(calls)==2 and case=='reopen_storage':raise StorageError('synthetic reopen uncertainty')
+            with original(*args,**kwargs) as store:
+                yield store
+                if len(calls)==2 and case=='close_storage':raise StorageError('synthetic close uncertainty')
+        def source_error(*args,**kwargs):raise ExperimentError('synthetic source failure')
+        monkeypatch.setattr(trial,'managed_open',fail_reopen)
+        monkeypatch.setattr(trial,'probe',source_error)
+        if case in ('read_storage','storage_group'):
+            def fail_read(*args,**kwargs):
+                error=StorageError('synthetic read uncertainty')
+                if case=='storage_group':raise ExceptionGroup('synthetic',[RuntimeError('other'),error])
+                raise error
+            monkeypatch.setattr(trial,'snapshot',fail_read)
+    monkeypatch.setattr(trial,'browser_session',fake_browser)
+    monkeypatch.setattr(trial,'manual_session',session)
+    assert trial.main(['session','--root',str(root),'--browsers',str(tmp_path),'--source-sha','a'*40])==1
+    plan=json.loads((root/'attempts'/'001'/'attempt.json').read_text(encoding='utf-8'))
+    assert plan.get('hard_stop') is True
+    with pytest.raises(ExperimentError,match='retry_requires_analysis'):
+        trial.reserve_attempt(root,source_sha='b'*40,change_reason='cannot override hard stop')
