@@ -119,7 +119,7 @@ def snapshot(store,run_ids):
             'messages':messages,'versions':versions}
 
 
-def export_table(saved,run_ids,directory,attempt=None):
+def export_table(saved,run_ids,directory,attempt=None,*,baseline=None,author_details=None):
     """Render actual per-run observations, never pretend retained versions were reread."""
     selected=run_ids[-2:] if len(run_ids)>=2 else run_ids
     by_pass=[]
@@ -148,9 +148,29 @@ def export_table(saved,run_ids,directory,attempt=None):
         if b is None:issues.append('нет наблюдения во втором проходе; удаление не подтверждено')
         if a is not None and b is not None and a.payload!=b.payload:issues.append('содержимое/метаданные изменились между проходами')
         link='https://max.ru/c/'+quote(key[2],safe='')+'/'+quote(key[3],safe='')
+        previous=(baseline or {}).get('messages',{}).get(MessageKey(*key))
+        change='новое сообщение' if baseline is not None and previous is None else 'не классифицировано'
+        if previous is not None and payloads[0] is not None:
+            prior=previous.current_version;payload=payloads[0]
+            if payload['text']['state']=='complete' and prior.text!=payload['text']['value']:
+                change='наблюдалось изменение текста; редактирование автором требует отдельного свидетельства'
+            elif (prior.author_name is None and payload.get('author') is not None
+                    and prior.text==payload['text'].get('value') and payload.get('source_edit') is None
+                    and prior.message_time_value==(payload.get('message_time') or {}).get('value')):
+                change='обогащение: подтверждён ранее неизвестный автор; само по себе не свидетельствует о редактировании'
+            else:change='нет обогащения неизвестного автора'
+        origins=[]
+        for number,payload in enumerate(payloads,1):
+            detail=(author_details or {}).get((number,MessageKey(*key)),{})
+            if payload is not None and payload.get('author') is None and detail.get('unknown_reason'):
+                reasons={'profile_unavailable_confirmed':'MAX подтвердил недоступность профиля',
+                    'no_visible_own_avatar_and_group_unconfirmed':'нет видимого аватара этой карточки; продолжение группы не подтверждено'}
+                issues.append(f"проход {number}: {reasons.get(detail['unknown_reason'],detail['unknown_reason'])}")
+            origins.append(payload['author']['origin'] if payload and payload.get('author') else 'unknown')
         rows.append({'datetime':timestamp,'author':author,'text':text,'link':link,
                      'first_result':a.result if a else 'не наблюдалось',
                      'second_result':b.result if b else 'не наблюдалось','issues':issues,
+                     'author_origins':origins,'change_classification':change,
                      'first_payload':payloads[0],'second_payload':payloads[1]})
     _json(directory/'comparison.json',{'manual_review':'pending','run_ids':selected,'rows':rows,'attempt':attempt})
     cells=[]
@@ -159,18 +179,20 @@ def export_table(saved,run_ids,directory,attempt=None):
         content=''.join('<td>'+html.escape(str(value))+'</td>' for value in plain)
         content+='<td><a rel="noopener noreferrer" target="_blank" href="'+html.escape(row['link'],quote=True)+'">ссылка</a></td>'
         content+=''.join('<td>'+html.escape(str(row[field]))+'</td>' for field in ('first_result','second_result'))
+        labels={'message_header':'Заголовок','profile':'Профиль','group_continuation':'Подтверждённая группа','unknown':'Неизвестно'}
+        content+='<td>'+html.escape(' / '.join(labels.get(v,v) for v in row['author_origins']))+'</td><td>'+html.escape(row['change_classification'])+'</td>'
         content+='<td>'+html.escape('; '.join(row['issues']))+'</td>'
         cells.append('<tr>'+content+'</tr>')
     banner=html.escape(json.dumps(attempt or {},ensure_ascii=False))
     document='''<!doctype html><meta charset="utf-8"><title>Ручная сверка периода</title>
 <style>body{font:14px sans-serif}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:6px;vertical-align:top}td{white-space:pre-wrap;max-width:650px}</style>
 <h1>Ручная сверка — ещё не выполнена</h1><p>Coverage unknown. Отсутствие во втором проходе не означает удаления. Фото не распознавались. Таблица содержит переписку: не публиковать.</p>
-'''+ '<p>Состояние попытки/ошибки: '+banner+'</p>'+'''<table><tr><th>Дата/время UI</th><th>Автор</th><th>Текст</th><th>Ссылка</th><th>Первый проход</th><th>Второй проход</th><th>Ошибки/расхождения</th></tr>'''+''.join(cells)+'</table>'
+'''+ '<p>Состояние попытки/ошибки: '+banner+'</p>'+'''<table><tr><th>Дата/время UI</th><th>Автор</th><th>Текст</th><th>Ссылка</th><th>Первый проход</th><th>Второй проход</th><th>Источники авторов</th><th>Классификация изменения</th><th>Ошибки/расхождения</th></tr>'''+''.join(cells)+'</table>'
     (directory/'comparison.html').write_text(document,encoding='utf-8')
     return rows
 
 
-def execute(root,info,directory,plan,page,config,contract,scope,offset,*,sample_check=True):
+def execute(root,info,directory,plan,page,config,contract,scope,offset,*,sample_check=True,author_contract=None):
     diagnostics=PrivateDiagnostics(directory)
     period=RequestedPeriod(info['requested_from'],info['requested_to'])
     if (scope.chat_id!=info['chat_id'] or config['ui_offset']!=info['ui_offset']
@@ -178,13 +200,15 @@ def execute(root,info,directory,plan,page,config,contract,scope,offset,*,sample_
         raise ExperimentError('trial_scope_mismatch')
     deadline=time.monotonic()+max(0,plan['budget_s']-plan.get('startup_ms',0)/1000)
     adapter=BrowserAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],
-        deadline=deadline,scroll_limit=plan['scroll_limit'],diagnostics=diagnostics,require_period_guide=True)
-    before=None; failure=None
+        deadline=deadline,scroll_limit=plan['scroll_limit'],diagnostics=diagnostics,require_period_guide=True,
+        author_contract=author_contract,ui_zone=config.get('ui_zone'))
+    before=None; failure=None;initial=None
     def started(run):
         plan['run_ids'].append(run);info['run_ids'].append(run)
         _json(root/'trial.json',info);_json(directory/'attempt.json',plan)
     try:
         with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+            if author_contract is not None:initial=snapshot(store,info['run_ids'])
             if sample_check:
                 plan['stage']='initial_sample_diagnostic';_json(directory/'attempt.json',plan)
                 probe(adapter,sample_only=True,budget_s=30,save=lambda value:_json(directory/'sample.json',value))
@@ -213,7 +237,15 @@ def execute(root,info,directory,plan,page,config,contract,scope,offset,*,sample_
         table_context={key:plan[key] for key in ('status','stage','error_type','pass_stops') if key in plan}
         table_context.update({key:info[key] for key in ('requested_from','requested_to','ui_offset')})
         table_context['coverage']='unknown'
-        rows=export_table(after,plan['run_ids'],directory,table_context)
+        rows=export_table(after,plan['run_ids'],directory,table_context,baseline=initial,
+                          author_details=adapter.author_outcomes)
+        if author_contract is not None:
+            details=[{'pass':number,'run_id':plan['run_ids'][number-1] if len(plan['run_ids'])>=number else None,
+                      'source_message_id':key.source_message_id,**value}
+                     for (number,key),value in adapter.author_outcomes.items()]
+            _json(directory/'author-results.json',details)
+            plan['author_profile_opens']=adapter.author_profile_opens
+            plan['author_copy_operations']=adapter.author_copy_count
         counts={str(run):dict(Counter(o.result for o in after['observations'][run])) for run in plan['run_ids']}
         plan['public_reopen_verified']=before is not None
         plan['public_api_read_after_reopen']=True

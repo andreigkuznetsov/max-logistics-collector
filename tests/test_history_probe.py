@@ -1126,3 +1126,161 @@ def test_prefix_edit_clock_dom_full_preflight_two_passes_and_reopen(page,tmp_pat
         for run in plan['run_ids']:
             assert store.get_run(run).status=='succeeded'
             assert store.list_run_observations(run)[0].payload['message_time']['raw']=='ред.\n09:05'
+
+
+def author_page(page,mode='profile'):
+    from max_logistics_collector.author_resolution import AuthorContract
+    errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+    page.set_content('''<meta charset="utf-8"><h1>PRIVATE-TITLE</h1>
+<style>#timeline{height:260px;width:500px;overflow:auto}.message{height:70px}#profile{position:fixed;right:0;top:0;background:white}</style>
+<div id=timeline></div><aside id=profile hidden><span class=name></span><div class=unavailable hidden>Unavailable</div><button class=close onclick="closePerson()">Close</button></aside>
+<script>window.mode=MODE;window.opens=[];window.copies=[];window.profileCloses=0;
+function card(id,first,last){const named=id==='A';const avatar=mode!=='group' && mode!=='ungrouped' || named;
+ return `<div class="message ${first?'first':''} ${last?'last':''}" data-id="${id}">${named?'<div class="header"><b class="name">AUTHOR-A</b></div>':''}${avatar?'<button class="avatar" data-owner="'+id+'" onclick="openPerson(this.dataset.owner)">Avatar</button>':''}<span class="text">BODY-${window.sameBody?'SAME':id}</span><time>09:05</time>${id==='B'?'<blockquote><div class="header"><b class="name">QUOTE-OTHER</b></div></blockquote>':''}</div>`;}
+function render(){const root=document.querySelector('#timeline');
+ let cards=card('A',true,false)+card('B',false,true);
+ if(mode==='lost' && profileCloses)cards=card('A',true,true);
+ if(mode.startsWith('ambiguous') && profileCloses)cards+=card('B',false,true).replace('BODY-B',mode==='ambiguous_different'?'BODY-DIFFERENT':'BODY-B');
+ if(mode==='reorder' && profileCloses)cards=card('B',false,true)+card('A',true,false);
+ root.innerHTML='<div class=day>2030-01-01</div><div class=day>2030-01-02</div>'+(mode==='ungrouped'?'<div class=group>'+card('A',true,true)+'</div><div class=group>'+card('B',true,true)+'</div>':'<div class=group>'+cards+'</div>');
+}
+function openPerson(id){opens.push(id);const p=document.querySelector('#profile');p.hidden=false;
+ p.querySelector('.name').textContent=id==='A'?'AUTHOR-A':'AUTHOR-B';
+ p.querySelector('.name').hidden=mode==='unavailable';p.querySelector('.unavailable').hidden=mode!=='unavailable';
+ render();}
+function closePerson(){profileCloses++;document.querySelector('#profile').hidden=true;render();}
+document.addEventListener('contextmenu',e=>{const n=e.target.closest('.message');if(!n)return;e.preventDefault();
+ const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+ b.onclick=async()=>{copies.push(n.dataset.id);await navigator.clipboard.writeText('https://web.max.ru/test/PRIVATE-CHAT/'+n.dataset.id);b.remove()};document.body.append(b)});
+render();</script>'''.replace('MODE',json.dumps(mode)))
+    assert page.locator('.message').count()>0,errors
+    a=adapter(page)
+    a.contract=replace(a.contract,author=':scope > .header .name',timeout_ms=1500)
+    a.period=RequestedPeriod('2030-01-02T00:00+03:00','2030-01-03T00:00+03:00')
+    a.author_contract=AuthorContract(avatar=':scope > .avatar',profile='#profile',profile_name='.name',profile_close='button.close',
+        unavailable='.unavailable',group='.group',group_first='.first',group_last='.last')
+    return a
+
+
+@pytest.mark.parametrize('mode',['profile','group','unavailable','ungrouped'])
+def test_author_resolution_own_profile_group_and_explicit_unknown(page,tmp_path,mode):
+    a=author_page(page,mode);directory=tmp_path/'diag';private_directory(directory,exclusive=True)
+    a.diagnostics=PrivateDiagnostics(directory)
+    observations=list(a.read_pass(1))
+    assert len(observations)==2
+    assert json.loads(observations[0].payload())['author']=={'name':'AUTHOR-A','origin':'message_header'}
+    author=json.loads(observations[1].payload())['author']
+    if mode=='profile':
+        assert author=={'name':'AUTHOR-B','origin':'profile'}
+        assert page.evaluate('opens')==['B'] and page.evaluate('profileCloses')==1
+    elif mode=='group':
+        assert author=={'name':'AUTHOR-A','origin':'group_continuation'}
+        assert page.evaluate('opens')==[]
+    else:
+        assert author is None
+        events=[json.loads(line) for line in (directory/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+        reasons=[v.get('unknown_reason') for v in events if v['stage']=='author_result']
+        assert ('profile_unavailable_confirmed' if mode=='unavailable' else 'no_visible_own_avatar_and_group_unconfirmed') in reasons
+    assert not author or author['name']!='QUOTE-OTHER'
+
+
+@pytest.mark.parametrize('mode,error',[('lost','author_target_lost'),('ambiguous','author_target_ambiguous'),
+    ('ambiguous_different','author_target_ambiguous')])
+def test_profile_rerender_requires_original_key_not_neighbor(page,mode,error):
+    a=author_page(page,mode)
+    with pytest.raises(ExperimentError,match=error):list(a.read_pass(1))
+    assert page.evaluate('opens')==['B']
+
+
+def test_author_profile_budget_does_not_repeat_unknown_input(page):
+    a=author_page(page);a.author_profile_opens=50
+    with pytest.raises(ExperimentError,match='author_profile_limit'):list(a.read_pass(1))
+    assert page.evaluate('opens')==[]
+
+
+def test_author_enrichment_public_versions_then_unchanged_reopen(page,tmp_path):
+    from max_logistics_collector import period_trial as trial
+    from max_logistics_collector.storage import MessageObservation,TextReading,MessageTimeReading,MessageKey
+    from datetime import datetime,UTC
+    a=author_page(page);browser=tmp_path/'browser';_session_config(browser)
+    root=tmp_path/'trial';trial.prepare(root,browser,a.period,'PRIVATE-CHAT','PRIVATE-TITLE','+03:00')
+    root,info,_=trial._load(root)
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        old=store.start_run(a.scope,'browser',a.period)
+        for key in ('A','B'):
+            store.observe(old,key,MessageObservation(MessageKey('max','max_link','PRIVATE-CHAT',key),datetime.now(UTC),
+                TextReading('complete','BODY-'+key),None,MessageTimeReading('09:05','2030-01-02T09:05','minute',None)))
+        store.finish_run(old,'succeeded',coverage_status='unknown')
+    info['run_ids'].append(old);trial._json(root/'trial.json',info)
+    directory,plan=trial.reserve_attempt(root,source_sha='a'*40)
+    trial.execute(root,info,directory,plan,page,{'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'},a.contract,a.scope,a.offset,
+                  sample_check=False,author_contract=a.author_contract)
+    assert plan['results_by_run'][str(plan['run_ids'][0])]=={'updated':2}
+    assert plan['results_by_run'][str(plan['run_ids'][1])]=={'no_change':2}
+    table=json.loads((directory/'comparison.json').read_text(encoding='utf-8'))
+    assert all('обогащение:' in row['change_classification'] for row in table['rows'])
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        for key in ('A','B'):
+            versions=store.list_versions(MessageKey('max','max_link','PRIVATE-CHAT',key))
+            assert len(versions)==2
+            assert versions[-1].author_name=='AUTHOR-'+key
+            assert versions[-1].last_content_change_detected_at is None
+            assert versions[-1].last_source_edit_detected_at is None
+
+
+def test_same_text_time_is_only_prefilter_full_key_proves_author_target(page):
+    a=author_page(page)
+    page.evaluate('window.sameBody=true;render()')
+    observations=list(a.read_pass(1))
+    assert len(observations)==2 and observations[0].key!=observations[1].key
+    assert json.loads(observations[1].payload())['author']['name']=='AUTHOR-B'
+    assert page.evaluate('opens')==['B']
+
+
+def test_author_profile_setup_discards_handles_and_reconfirms_key(page,tmp_path):
+    from max_logistics_collector.author_resolution import begin_profile_setup,finish_profile_setup
+    a=author_page(page);a.deadline=time.monotonic()+10
+    directory=tmp_path/'setup';private_directory(directory,exclusive=True)
+    context=begin_profile_setup(a,directory,':scope > .avatar')
+    assert page.evaluate('opens')==['A']
+    assert (directory/'profile-structure.json').exists() and (directory/'profile-setup.png').exists()
+    result=finish_profile_setup(a,directory,a.author_contract,context)
+    assert result['return_identity_confirmed'] is True and result['own_header_agrees'] is True
+    assert page.evaluate('profileCloses')==1
+
+
+def test_author_avatar_selector_cannot_escape_card(page):
+    a=author_page(page)
+    a.author_contract=replace(a.author_contract,avatar='xpath=..')
+    from playwright.sync_api import Error as BrowserError
+    with pytest.raises(BrowserError):list(a.read_pass(1))
+    assert page.evaluate('opens')==[]
+
+
+def test_reordered_cards_after_profile_keep_the_original_key_author(page):
+    a=author_page(page,'reorder')
+    observations=list(a.read_pass(1))
+    assert observations[1].key.source_message_id=='B'
+    assert json.loads(observations[1].payload())['author']['name']=='AUTHOR-B'
+
+
+def test_unproven_group_boundaries_never_inherit_adjacent_name(page):
+    a=author_page(page,'group')
+    page.locator('.last').evaluate("n=>n.classList.remove('last')")
+    # Preserve the invalid structure if another UI operation would render again.
+    observations=list(a.read_pass(1))
+    assert json.loads(observations[1].payload())['author'] is None
+    assert page.evaluate('opens')==[]
+
+
+def test_empty_own_header_uses_its_profile_instead_of_blank_author(page):
+    a=author_page(page)
+    page.locator('.message').first.locator('.header .name').evaluate("n=>n.textContent='   '")
+    observations=list(a.read_pass(1))
+    assert json.loads(observations[0].payload())['author']=={'name':'AUTHOR-A','origin':'profile'}
+
+
+def test_profile_close_ambiguity_stops_without_retrying_input(page):
+    a=author_page(page);a.author_contract=replace(a.author_contract,profile_close='.missing-close')
+    with pytest.raises(ExperimentError,match='author_profile_close_not_unique'):list(a.read_pass(1))
+    assert page.evaluate('opens')==['B'] and page.evaluate('profileCloses')==0

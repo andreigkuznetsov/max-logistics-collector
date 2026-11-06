@@ -178,7 +178,8 @@ def browser_session(profile, chat_url, *, deadline=None):
 
 class BrowserAdapter:
     def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
-                 deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None):
+                 deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None,
+                 author_contract=None):
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
         self.offset = offset
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -189,6 +190,9 @@ class BrowserAdapter:
         self.pass_stops = {}
         self.require_period_guide = require_period_guide
         self.ui_zone=ui_zone  # Explicit informational context, never inferred from offset.
+        self.author_contract=author_contract
+        self.author_profile_opens=0;self.author_copy_count=0
+        self.author_outcomes={}
 
     def _budget(self):
         value = self.contract.timeout_ms
@@ -344,6 +348,9 @@ class BrowserAdapter:
         return reading, author, self._clock_text(node,day,day_raw)
 
     def _copy_key(self, node):
+        if self.author_contract is not None:
+            if self.author_copy_count>=1200:raise ExperimentError('author_lookup_copy_limit')
+            self.author_copy_count+=1
         from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
         # Bind to this exact card, not its current ordinal or a text fingerprint.
@@ -533,82 +540,87 @@ class BrowserAdapter:
 
     def read_pass(self, number):
         from playwright.sync_api import TimeoutError as BrowserTimeout
+        from .author_resolution import AuthorResolver
         c = self.contract
         self.page.set_default_timeout(c.timeout_ms)
         timeline = self._timeline()
-        # A supplied message link is only a chat selector, never the period anchor.
         self._seek_newest(timeline)
-        seen = {}
+        seen = {}; seen_fields = {}
+        resolver=AuthorResolver(self,self.author_contract,number) if self.author_contract else None
         for step in range(c.max_scrolls):
-            self._budget()
-            self._event('read_window', pass_number=number, window=step)
-            batch_text = timeline.inner_text()
-            day = None  # Never inherit a day across recycled DOM batches.
-            day_raw = None
-            oldest = None
-            root = timeline.element_handle()
-            try:
-                nodes = root.query_selector_all(f'{c.day}, {c.message}')
-            finally:
-                root.dispose()
-            if not nodes:
-                raise ExperimentError('empty_timeline_or_dom_changed')
-            try:
-                for node in nodes:
-                    self._budget()
-                    if node.evaluate('(node, selector) => node.matches(selector)', c.day):
-                        day_raw=node.inner_text()
-                        day = parse_day(day_raw, self.clock().astimezone(self.offset), c.calendar_year)
-                        oldest = day if oldest is None else min(oldest, day)
-                        continue
-                    if day is None:
-                        raise ExperimentError('day_separator_required')
-                    fields = self._fields(node,day=day,day_raw=day_raw)
-                    reading, local = self._message_time(node,day,fields[2],day_raw)
-                    instant = local.replace(tzinfo=self.offset).astimezone(UTC)
-                    # The UI offset is user-confirmed filtering context, not invented
-                    # source-zone metadata (the saved reading.zone remains None).
-                    if not self.period.requested_from <= instant < self.period.requested_to:
-                        continue
-                    if self._day_for(node) != day:
-                        raise ExperimentError('message_day_context_changed')
-                    key = self._copy_key(node)
-                    if self._fields(node) != fields or self._day_for(node) != day:
-                        raise ExperimentError('message_changed_during_link_copy')
-                    observation = MessageObservation(key, self.clock(), fields[0],
-                        AuthorReading(fields[1], 'message_header') if fields[1] else None, reading)
-                    if key in seen:
-                        if seen[key] != observation.payload():
-                            raise ExperimentError('message_changed_inside_pass')
-                        continue
-                    seen[key] = observation.payload()
-                    self.keys.add(key)
-                    yield observation
-            finally:
-                for node in nodes:
-                    node.dispose()
-            if oldest is not None and oldest < self.period.requested_from.astimezone(self.offset).date():
-                self.pass_stops[number] = 'older_day_guide_reached'
-                self._event('pass_stop', pass_number=number, reason=self.pass_stops[number])
+            rescan=True
+            while rescan:
+                rescan=False
+                self._budget()
+                self._event('read_window',pass_number=number,window=step)
+                timeline=self._timeline()
+                batch_text=timeline.inner_text()
+                day=None;day_raw=None;oldest=None
+                root=timeline.element_handle()
+                try:nodes=root.query_selector_all(f'{c.day}, {c.message}')
+                finally:root.dispose()
+                if not nodes:raise ExperimentError('empty_timeline_or_dom_changed')
+                try:
+                    for node in nodes:
+                        self._budget()
+                        if node.evaluate('(node, selector) => node.matches(selector)',c.day):
+                            day_raw=node.inner_text()
+                            day=parse_day(day_raw,self.clock().astimezone(self.offset),c.calendar_year)
+                            oldest=day if oldest is None else min(oldest,day)
+                            continue
+                        if day is None:raise ExperimentError('day_separator_required')
+                        fields=self._fields(node,day=day,day_raw=day_raw)
+                        reading,local=self._message_time(node,day,fields[2],day_raw)
+                        instant=local.replace(tzinfo=self.offset).astimezone(UTC)
+                        if not self.period.requested_from<=instant<self.period.requested_to:continue
+                        if self._day_for(node)!=day:raise ExperimentError('message_day_context_changed')
+                        key=self._copy_key(node)
+                        if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
+                            raise ExperimentError('message_changed_during_link_copy')
+                        fingerprint=(fields[0],fields[2],day)
+                        if resolver is not None and key in seen:
+                            if fingerprint!=seen_fields[key]:raise ExperimentError('message_changed_inside_pass')
+                            old_name=json.loads(seen[key]).get('author')
+                            if fields[1] and old_name and fields[1]!=old_name['name']:
+                                raise ExperimentError('author_changed_inside_pass')
+                            continue
+                        author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
+                        if resolver is not None and author is None:
+                            # Dispose ALL old-window handles before any profile
+                            # input, including the current one. Only plain key /
+                            # field/date values cross that UI boundary.
+                            for handle in nodes:handle.dispose()
+                            nodes=[]
+                            author=resolver.resolve(key,fingerprint)
+                            rescan=True
+                        elif resolver is not None:
+                            resolver.record(key,'message_header')
+                        observation=MessageObservation(key,self.clock(),fields[0],author,reading)
+                        if key in seen:
+                            if seen[key]!=observation.payload():raise ExperimentError('message_changed_inside_pass')
+                            continue
+                        seen[key]=observation.payload();seen_fields[key]=fingerprint
+                        self.keys.add(key)
+                        yield observation
+                        if rescan:break
+                finally:
+                    for node in nodes:node.dispose()
+            if oldest is not None and oldest<self.period.requested_from.astimezone(self.offset).date():
+                self.pass_stops[number]='older_day_guide_reached'
+                self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
                 break
-            if timeline.inner_text() != batch_text:
-                # Copy/menu auto-scroll may already have loaded another batch.
-                # Rescan it rather than wait for a second scroll event at scrollTop=0.
-                continue
-            # Bounded scroll/loading wait; a timeout is not proof of history end.
-            before = timeline.inner_text()
+            if timeline.inner_text()!=batch_text:continue
+            before=timeline.inner_text()
             self._scroll(timeline)
             try:
-                self.page.wait_for_function(
-                    '([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[c.timeline, before], timeout=self._budget())
+                self.page.wait_for_function('([selector, before]) => document.querySelector(selector)?.innerText !== before',
+                    arg=[c.timeline,before],timeout=self._budget())
             except BrowserTimeout:
-                self.pass_stops[number] = 'quiet_dom_not_history_end'
-                self._event('pass_stop', pass_number=number, reason=self.pass_stops[number])
+                self.pass_stops[number]='quiet_dom_not_history_end'
+                self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
                 break
         else:
-            self.pass_stops[number] = 'window_limit_not_history_end'
-            self._event('pass_stop', pass_number=number, reason=self.pass_stops[number])
-        # No amount of scrolling here is evidence of complete coverage.
+            self.pass_stops[number]='window_limit_not_history_end'
+            self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
         if self.require_period_guide and self.pass_stops.get(number)!='older_day_guide_reached':
             raise ExperimentError('period_lower_guide_not_reached')
