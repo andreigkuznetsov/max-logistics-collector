@@ -43,9 +43,26 @@ def workspace_path(workspace):
     return root
 
 
+def _loading_check(samples):
+    """A same-channel UI-candidate cycle, not proof of a history/network request."""
+    fields = ('busy', 'progress_layout_boxes', 'loading_layout_boxes')
+    eligible = [key for key in fields if samples[0][key] is not None and not samples[0][key]]
+    started = [key for key in eligible if any(sample[key] for sample in samples[1:])]
+    completed = [key for key in started if not samples[-1][key]]
+    if len(completed) < len(started):
+        result, reason = 'not_checked', 'candidate_still_active'
+    elif completed:
+        result, reason = 'ui_candidate_cycle_observed', 'same_channel_start_and_return_to_baseline'
+    else:
+        result, reason = 'not_checked', 'no_candidate_cycle_observed'
+    return {'result': result, 'reason': reason, 'started_channels': started,
+            'completed_channels': completed, 'phase': 'before_identity_copy',
+            'meaning': 'ui_candidates_only_not_causal_history_request_or_exhaustion'}
+
+
 def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
           copy_ms=1500, clock=time.monotonic, deadline=None, save=lambda report: None):
-    """Initial window, half viewport older, half viewport back; three sampled IDs/window.
+    """One nearby loaded-DOM edge attempt and bounded coordinate return; sampled IDs.
 
     Signals are observations, never proof of loading completion or exhaustion.
     save receives only pseudonyms/counts/flags/codes, including on failure.
@@ -57,8 +74,15 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
     report = {'format': 1, 'kind': 'history_probe', 'windows': [], 'transitions': [],
               'stop': 'in_progress', 'claims': 'observations_only_no_coverage',
               'signal_semantics': 'layout_boxes_not_visibility', 'command_outcome': 'not_completed',
+              'sampling': {'selection': 'up_to_three_visible_cards_in_dom_order',
+                           'overlap_claim': 'shared_sampled_messages_only',
+                           'full_window_continuity': 'not_assessed'},
+              'limitations': ['initial_copy_can_trigger_delayed_loading',
+                              'ui_cycle_does_not_prove_cause_or_request',
+                              'sample_overlap_not_continuity'],
+              'loading_check': {'result': 'not_checked', 'reason': 'edge_not_attempted'},
               'limits': {'budget_s': budget_s, 'transitions': 2, 'anchors_per_window': 3,
-                         'wait_ms': wait_ms, 'copy_ms': copy_ms}}
+                         'wait_ms': wait_ms, 'copy_ms': copy_ms, 'max_distance_viewports': 1}}
     identities = {}
     original = adapter.contract
 
@@ -146,6 +170,8 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
         report['preflight_signals'].append(signals())
         previous = window()
         seen = set(previous)
+        remaining()
+        origin = adapter._timeline().evaluate('n => n.scrollTop')
         for direction in (-1, 1):
             report['stage'] = 'older_transition' if direction < 0 else 'return_transition'
             remaining()
@@ -154,18 +180,38 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
             report['transitions'].append(transition)
             transition['signals'].append(signals())
             remaining()
-            # Same timeline and DOM scroll mechanism used by BrowserAdapter.read_pass;
-            # bounded relative movement, not seek_newest/scrollTop=0/history collection.
-            transition['motion'] = adapter._timeline().evaluate('''(n, direction) => {
+            # Reach only the nearby loaded-DOM edge (the E1 scroll mechanism).
+            # Never seek a distant edge or repeat to consume history.
+            transition['motion'] = adapter._timeline().evaluate('''(n, target) => {
                 const before=n.scrollTop;
-                n.scrollTop += direction * Math.max(1, n.clientHeight / 2);
-                return {moved: n.scrollTop !== before};
-            }''', direction)
+                const height=n.clientHeight, distance=Math.abs(before-target);
+                if (before<0 || height<=0 || distance>height)
+                    return {allowed:false,moved:false,before,target,height,distance};
+                n.scrollTop=target;
+                return {allowed:true,moved:n.scrollTop!==before,before,target,height,distance,
+                        after:n.scrollTop,at_container_top:n.scrollTop===0};
+            }''', 0 if direction < 0 else origin)
+            motion = transition['motion']
+            if not motion['allowed'] or (direction < 0 and not motion['moved']):
+                reason = ('edge_outside_local_budget' if direction < 0 else 'return_outside_local_budget')
+                if motion['allowed']:
+                    reason = 'already_at_container_top_no_movement'
+                transition['conclusion'] = 'not_checked'
+                transition['reason'] = reason
+                if direction < 0:
+                    report['loading_check'] = {'result': 'not_checked', 'reason': reason}
+                report['stop'] = 'bounded_scenario_not_checked'
+                return report
+            if direction < 0:
+                report['loading_check'] = {'result': 'not_checked', 'reason': 'edge_attempt_incomplete'}
             until = min(deadline, clock() + wait_ms / 1000)
             while clock() < until:
                 remaining()
                 transition['signals'].append(signals())
                 adapter.page.wait_for_timeout(min(100, max(1, (until-clock())*1000)))
+            if direction < 0:
+                report['loading_check'] = _loading_check(transition['signals'])
+                transition['loading_check'] = report['loading_check']
             current = window()
             transition['overlap'] = sorted(previous & current)
             transition['new'] = sorted(current - previous)
@@ -258,7 +304,12 @@ def main(argv=None):
                     raise
                 result['command_outcome'] = 'browser_closed'
                 save(result)
-        print('{"code":"probe_command_finished"}')
+        if args.command == 'probe':
+            code = ('probe_not_checked' if result['loading_check']['result'] == 'not_checked'
+                    else 'probe_ui_candidate_cycle_observed')
+            print(json.dumps({'code': code}))
+        else:
+            print('{"code":"probe_login_closed"}')
         return 0
     except KeyboardInterrupt:
         print('{"code":"probe_cancelled"}')
