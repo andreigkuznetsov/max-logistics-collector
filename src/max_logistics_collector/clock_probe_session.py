@@ -30,16 +30,21 @@ def diagnose(page,workspace,directory,plan,prep_deadline,*,command=input,emit=pr
     for guide in guides:message_key(guide,contract.link_pattern,scope)
     adapter=BrowserAdapter(page,replace(contract,timeout_ms=min(1500,contract.timeout_ms)),scope,None,offset,
                            expected_title=config['chat_title'],deadline=prep_deadline,ui_zone=plan['ui_zone'])
-    nav=ChatNavigator(adapter,deadline=prep_deadline,save=lambda r:_save(directory/'navigation.json',r))
-    try:nav.open(guides[0])
-    except ExperimentError as error:
-        if str(error)!='manual_auth_required':raise
+    nav=ChatNavigator(adapter,deadline=prep_deadline,save=lambda r:_save(directory/'navigation.json',r),initial_transitions=1)
+    def manual_auth():
+        if nav.report.get('auth_waits'):raise ExperimentError('clock_probe_auth_not_completed')
+        nav.report['auth_waits']=1;nav.save(nav.report)
         # No DOM capture or credentials in stdin during manual authentication.
         emit('{"code":"manual_auth_required"}')
         waiting=time.monotonic()
         if command().strip()!='auth-ready':raise ExperimentError('clock_probe_auth_cancelled')
         nav.deadline+=time.monotonic()-waiting
         adapter.deadline=nav.deadline
+    if nav.auth_required():manual_auth()
+    try:nav.open(guides[0])
+    except ExperimentError as error:
+        if str(error)!='manual_auth_required':raise
+        manual_auth()
         nav.open(guides[0])
     def section():
         nav._remaining()

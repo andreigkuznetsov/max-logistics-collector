@@ -1047,3 +1047,38 @@ def test_clock_probe_cli_is_one_browser_session_and_never_opens_store(page,tmp_p
     assert session.main(args)==1 and len(opened)==1
     report=next((root/'reports').iterdir())
     assert json.loads((report/'outcome.json').read_text(encoding='utf-8'))['stop']=='not_reproduced'
+
+
+@pytest.mark.parametrize('initial_auth',[True,False])
+def test_auth_navigation_keeps_startup_and_previous_gotos_in_same_cap(page,tmp_path,initial_auth):
+    from max_logistics_collector.clock_probe_session import diagnose
+    root=tmp_path/'browser';_session_config(root)
+    directory=tmp_path/'report';private_directory(directory,exclusive=True)
+    requests=navigation_page(page,'auth')
+    if initial_auth:page.set_content('<input type=tel>')
+    def login():
+        navigation_page(page,'list')
+        page.set_content('<div class=scrollListScrollable></div>')
+        return 'auth-ready'
+    plan={'chat_id':'PRIVATE-CHAT','chat_title':'PRIVATE-TITLE','ui_offset':'+03:00',
+          'ui_zone':'Europe/Moscow','guides':['https://web.max.ru/test/PRIVATE-CHAT/GUIDE'],'guide_day':'2030-01-02'}
+    if initial_auth:
+        result=diagnose(page,root,directory,plan,time.monotonic()+10,command=login,emit=lambda value:None)
+        assert result['stop']=='not_reproduced'
+    else:
+        with pytest.raises(ExperimentError,match='navigation_transition_limit'):
+            diagnose(page,root,directory,plan,time.monotonic()+10,command=login,emit=lambda value:None)
+    nav=json.loads((directory/'navigation.json').read_text(encoding='utf-8'))
+    assert nav['startup_transitions']==1 and nav['transitions']==(3 if initial_auth else 4)
+    assert nav['auth_waits']==1
+
+
+def test_second_guide_also_counts_toward_startup_navigation_cap(page):
+    from max_logistics_collector.chat_navigation import ChatNavigator
+    requests=navigation_page(page,'target')
+    nav=ChatNavigator(adapter(page),deadline=time.monotonic()+10,initial_transitions=1)
+    guide='https://web.max.ru/test/PRIVATE-CHAT/GUIDE'
+    nav.open(guide);nav.go_to_guide(guide);nav.go_to_guide(guide)
+    assert nav.report['transitions']==4 and len(requests)==3
+    with pytest.raises(ExperimentError,match='navigation_transition_limit'):nav.go_to_guide(guide)
+    assert len(requests)==3

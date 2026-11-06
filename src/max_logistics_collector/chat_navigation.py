@@ -19,10 +19,13 @@ class NavigationContract:
 
 
 class ChatNavigator:
-    def __init__(self,adapter,*,deadline,contract=None,save=lambda report:None):
+    def __init__(self,adapter,*,deadline,contract=None,save=lambda report:None,initial_transitions=0):
         self.adapter=adapter;self.page=adapter.page;self.deadline=deadline
         self.contract=contract or NavigationContract();self.save=save
-        self.report={'stage':'navigation','confirmed':False,'transitions':0,'actions':[]}
+        if type(initial_transitions) is not int or not 0<=initial_transitions<=4:
+            raise ExperimentError('navigation_initial_transition_count')
+        self.report={'stage':'navigation','confirmed':False,'transitions':initial_transitions,
+                     'startup_transitions':initial_transitions,'actions':[]}
 
     def _remaining(self,cap=1500):
         left=int((self.deadline-time.monotonic())*1000)
@@ -92,6 +95,17 @@ class ChatNavigator:
         if len(matches)>1:raise ExperimentError('navigation_ambiguous_title')
         return matches
 
+    def auth_required(self):
+        self._remaining();validate_chat_url(self.page.url)
+        rows=self.page.locator(self.contract.chat_buttons)
+        if any(rows.nth(i).is_visible() for i in range(min(rows.count(),100))):return False
+        header=self.page.locator(self.adapter.contract.chat_title)
+        if any(header.nth(i).is_visible() for i in range(min(header.count(),2))):return False
+        auth=self.page.locator('input[type="password"], input[type="tel"]')
+        buttons=self.page.get_by_role('button',name=re.compile(r'^(Войти|Войти по номеру телефона)$'))
+        return (any(auth.nth(i).is_visible() for i in range(auth.count()))
+                or any(buttons.nth(i).is_visible() for i in range(buttons.count())))
+
     def open(self,entry_link):
         self._remaining()
         if not self.adapter.expected_title:raise ExperimentError('navigation_title_required')
@@ -103,10 +117,7 @@ class ChatNavigator:
         # Reload the existing web client route to leave a profile/menu safely.
         self._goto('https://web.max.ru')
         if self._target_title():return self._confirm()
-        auth=self.page.locator('input[type="password"], input[type="tel"]')
-        auth_buttons=self.page.get_by_role('button',name=re.compile(r'^(Войти|Войти по номеру телефона)$'))
-        if (any(auth.nth(i).is_visible() for i in range(auth.count()))
-                or any(auth_buttons.nth(i).is_visible() for i in range(auth_buttons.count()))):
+        if self.auth_required():
             raise ExperimentError('manual_auth_required')
         rows=self._rows()
         if not rows:
