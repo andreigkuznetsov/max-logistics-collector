@@ -485,7 +485,6 @@ def test_menu_button_mounted_after_hover_is_scoped_to_message(hover_menu_page):
 
 @pytest.mark.parametrize('state', ['absent', 'hidden', 'duplicate'])
 def test_menu_button_unavailable_cannot_use_other_message(hover_menu_page, state):
-    from playwright.sync_api import TimeoutError as BrowserTimeout
     page = hover_menu_page
     page.locator('[data-id=B]').hover()
     page.locator('[data-id=B] .menu-trigger').wait_for(state='visible')
@@ -508,7 +507,7 @@ def test_menu_button_unavailable_cannot_use_other_message(hover_menu_page, state
             with pytest.raises(ExperimentError, match='menu_trigger_not_unique'):
                 adapter(page, menu_button='.menu-trigger')._copy_key(node)
         else:
-            with pytest.raises(BrowserTimeout):
+            with pytest.raises(ExperimentError, match='^(menu_rerender_limit|copy_deadline_exceeded)$'):
                 adapter(page, menu_button='.menu-trigger')._copy_key(node)
     finally:
         node.dispose()
@@ -847,6 +846,147 @@ def test_hover_shift_after_pointerdown_has_uncertain_result(shifting_controls, m
     finally:
         node.dispose()
     assert calls == [1]
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.fixture
+def preflight_controls_page(shifting_controls, monkeypatch):
+    """Shift after native hover but BEFORE its caller can sample a baseline."""
+    from playwright.sync_api import Locator, TimeoutError
+    page, injection = shifting_controls
+    injection['remaining'] = 0
+    state = {'mode': 'early-shift', 'remaining': 1, 'reorder': False,
+             'hover_targets': [], 'returned_positions': [], 'waits': [], 'on_timeout': None}
+    native_hover = Locator.hover
+    native_wait = Locator.wait_for
+    def position():
+        return page.evaluate('''() => {
+            const n = document.querySelector('[data-id=A]');
+            if (!n) return null;
+            const r = n.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
+        }''')
+    def hover(value, *args, **kwargs):
+        state['hover_targets'].append(value.get_attribute('data-id'))
+        result = native_hover(value, *args, **kwargs)
+        before = position()
+        if state['remaining']:
+            state['remaining'] -= 1
+            if state['mode'] == 'early-shift':
+                value.evaluate('''(card, reorder) => {
+                    const timeline = document.querySelector('#timeline');
+                    if (reorder) card.before(document.querySelector('[data-id=B]'));
+                    const prefix = document.createElement('div'); prefix.style.height = '1000px';
+                    card.before(prefix); timeline.scrollTop += 1300;
+                }''', state['reorder'])
+                page.wait_for_function("() => !document.querySelector('[data-id=A] .menu-trigger')", timeout=500)
+            elif state['mode'] == 'no-shift':
+                page.mouse.move(1, 1)  # Loss of hover without moving/replacing the card.
+                page.wait_for_function("() => !document.querySelector('[data-id=A] .menu-trigger')", timeout=500)
+            elif state['mode'] == 'lost':
+                value.evaluate('card => card.remove()')
+            elif state['mode'] == 'replace':
+                value.evaluate('card => card.replaceWith(card.cloneNode(true))')
+            elif state['mode'] == 'duplicate':
+                value.evaluate('card => card.after(card.cloneNode(true))')
+        state['returned_positions'].append({'before': before, 'returned': position()})
+        # Old _copy_key samples its geometry only AFTER this function returns.
+        return result
+    def wait(value, *args, **kwargs):
+        entry = None
+        if not page.evaluate('window.menuClicks.length'):
+            entry = {'before': position(), 'budget_ms': kwargs.get('timeout')}
+            state['waits'].append(entry)
+        try:
+            return native_wait(value, *args, **kwargs)
+        except TimeoutError:
+            if entry is not None:
+                entry['after'] = position()
+                if state['on_timeout']:
+                    state['on_timeout']()
+            raise
+    monkeypatch.setattr(Locator, 'hover', hover)
+    monkeypatch.setattr(Locator, 'wait_for', wait)
+    return page, state
+
+
+def assert_missing_controls_preflight_passes(page, state):
+    checked = adapter(page, menu_button='.menu-trigger', timeout_ms=1500,
+                      chat_title='#chat-title')
+    checked.expected_title = 'Synthetic Chat'
+    checked.preflight()  # Exercise title check, first-card selection, nonce, menu and full ID.
+    assert state['hover_targets'] == ['A', 'A']
+    assert page.evaluate('window.menuClicks') == ['A']
+    assert page.evaluate('navigator.clipboard.readText()') == 'https://web.max.ru/test/SyntheticChat/A'
+    assert state['waits'][0]['before'] == state['waits'][0]['after']
+    assert state['waits'][0]['before'] == state['returned_positions'][0]['returned']
+    assert 0 < state['waits'][0]['budget_ms'] <= 500
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.mark.parametrize('reorder', [False, True])
+def test_preflight_rehovers_after_shift_before_baseline(preflight_controls_page, reorder):
+    page, state = preflight_controls_page
+    state['reorder'] = reorder
+    assert_missing_controls_preflight_passes(page, state)
+    assert state['returned_positions'][0]['before'] != state['returned_positions'][0]['returned']
+    events = page.evaluate('window.hoverEvents')
+    assert events.count('enter-A') >= 2 and 'leave-A' in events
+    if reorder:
+        assert page.locator('.message').first.get_attribute('data-id') == 'B'
+
+
+def test_preflight_rehovers_without_geometry_change(preflight_controls_page):
+    page, state = preflight_controls_page
+    state['mode'] = 'no-shift'
+    assert_missing_controls_preflight_passes(page, state)
+    assert state['returned_positions'][0]['before'] == state['returned_positions'][0]['returned']
+
+
+def test_preflight_missing_controls_exhausts_three_attempts(preflight_controls_page):
+    page, state = preflight_controls_page
+    state.update(mode='no-shift', remaining=100)
+    with pytest.raises(ExperimentError, match='^(menu_rerender_limit|copy_deadline_exceeded)$'):
+        adapter(page, menu_button='.menu-trigger', timeout_ms=1500).preflight()
+    assert state['hover_targets'] == ['A', 'A', 'A']
+    assert len(state['waits']) == 3
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+def test_preflight_missing_controls_uses_original_deadline(preflight_controls_page, monkeypatch):
+    from types import SimpleNamespace
+    import time
+    from max_logistics_collector import max_browser as module
+    page, state = preflight_controls_page
+    state.update(mode='no-shift', remaining=100)
+    now = time.monotonic
+    offset = [0]
+    # Isolate the product clock; Playwright's own timers remain real and unchanged.
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now() + offset[0]))
+    def expire():
+        offset[0] += 2
+    state['on_timeout'] = expire
+    with pytest.raises(ExperimentError, match='^copy_deadline_exceeded$'):
+        adapter(page, menu_button='.menu-trigger', timeout_ms=1500).preflight()
+    assert state['hover_targets'] == ['A']
+    assert len(state['waits']) == 1 and 0 < state['waits'][0]['budget_ms'] <= 500
+    assert page.evaluate('window.menuClicks') == []
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.mark.parametrize('mode,code', [
+    ('lost', 'message_target_lost'), ('replace', 'message_target_lost'),
+    ('duplicate', 'message_target_not_unique'),
+])
+def test_preflight_missing_controls_never_adopts_another_card(preflight_controls_page, mode, code):
+    page, state = preflight_controls_page
+    state['mode'] = mode
+    with pytest.raises(ExperimentError, match=f'^{code}$'):
+        adapter(page, menu_button='.menu-trigger', timeout_ms=1500).preflight()
+    assert state['hover_targets'] == ['A']
     assert page.evaluate('window.menuClicks') == []
     assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
     assert page.locator('[data-e1-copy-target]').count() == 0

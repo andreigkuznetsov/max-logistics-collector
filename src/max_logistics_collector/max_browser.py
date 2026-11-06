@@ -261,12 +261,6 @@ class BrowserAdapter:
             if target.count() != 1:
                 raise ExperimentError('message_target_not_unique')
 
-        def position():
-            return node.evaluate('''node => {
-                const r = node.getBoundingClientRect();
-                return [r.x, r.y, r.width, r.height];
-            }''')
-
         interaction = None
 
         def copy():
@@ -288,10 +282,10 @@ class BrowserAdapter:
                 def attempt_remaining():
                     return min(remaining(), max(1, (attempt_deadline - time.monotonic()) * 1000))
 
-                hovered_position = None
+                hover_completed = False
                 try:
                     target.hover(timeout=attempt_remaining())
-                    hovered_position = position()
+                    hover_completed = True
                     buttons.first.wait_for(state='visible', timeout=attempt_remaining())
                     check_target()
                     count = buttons.count()
@@ -310,12 +304,11 @@ class BrowserAdapter:
                             or any(item.nth(i).is_visible() for i in range(item.count()))):
                         raise ExperimentError('copy_menu_open_result_uncertain') from None
                     if isinstance(error, BrowserTimeout):
-                        # A missing control after layout moved is recoverable
-                        # only before input began, with the original card intact.
-                        # Visible/unchanged controls and hover failures keep their
-                        # original timeout; this is not a generic timeout retry.
-                        if (hovered_position is not None and position() != hovered_position
-                                and (not buttons.count() or not buttons.is_visible())):
+                        # Controls can disappear before a geometry snapshot could
+                        # observe movement. Retry their absence after a completed
+                        # hover, only before input and on the same verified card.
+                        # A hover failure or visible control keeps its timeout.
+                        if hover_completed and (not buttons.count() or not buttons.is_visible()):
                             remaining()
                             continue
                         raise
