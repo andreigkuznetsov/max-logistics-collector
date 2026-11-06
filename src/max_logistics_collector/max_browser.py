@@ -138,18 +138,26 @@ def fresh_link(page, click_copy, parse, timeout_ms, *, deadline=None):
 
 
 @contextmanager
-def browser_session(profile, chat_url):
+def browser_session(profile, chat_url, *, deadline=None):
     # Lazy dependency; importing the informational CLI never imports Playwright.
     from playwright.sync_api import sync_playwright
+    def budget():
+        if deadline is None:
+            return 30000
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
+            raise ExperimentError('browser_deadline')
+        return min(30000, remaining)
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             str(profile), headless=False, accept_downloads=False,
             permissions=['clipboard-read', 'clipboard-write'],
+            timeout=budget(),
         )
         try:
             page = context.new_page()
             page.set_default_timeout(5000)
-            page.goto(validate_chat_url(chat_url), wait_until='domcontentloaded', timeout=30000)
+            page.goto(validate_chat_url(chat_url), wait_until='domcontentloaded', timeout=budget())
             yield page
         except BaseException as original:
             try:
