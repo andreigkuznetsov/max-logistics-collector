@@ -1,0 +1,148 @@
+"""Bounded UI navigation; identity is established by a fresh full-chat link.
+
+No Store access. Reusable by later daily orchestration before it starts any run.
+Selectors for the sidebar come from observed MAX structure, not message content.
+"""
+from dataclasses import dataclass
+import re
+import time
+
+from .experiment import ExperimentError
+from .max_browser import message_key,validate_chat_url
+
+
+@dataclass(frozen=True)
+class NavigationContract:
+    chat_buttons:str='.scrollListScrollable button.cell:has(h3.title)'
+    row_title:str='h3.title'
+    search:str='input[placeholder="Поиск"], input[placeholder="Поиск..."], input[placeholder="Поиск по чатам"], input[placeholder="Поиск…"]'
+
+
+class ChatNavigator:
+    def __init__(self,adapter,*,deadline,contract=None,save=lambda report:None):
+        self.adapter=adapter;self.page=adapter.page;self.deadline=deadline
+        self.contract=contract or NavigationContract();self.save=save
+        self.report={'stage':'navigation','confirmed':False,'transitions':0,'actions':[]}
+
+    def _remaining(self,cap=1500):
+        left=int((self.deadline-time.monotonic())*1000)
+        if left<=0:raise ExperimentError('navigation_deadline')
+        self.page.set_default_timeout(min(cap,left));return min(cap,left)
+
+    def _event(self,name):
+        self.report['actions'].append(name);self.save(self.report)
+
+    def _goto(self,url):
+        self._remaining()
+        if self.report['transitions']>=4:raise ExperimentError('navigation_transition_limit')
+        validate_chat_url(url)
+        self.report['transitions']+=1;self._event('goto')
+        from playwright.sync_api import Error as BrowserError,TimeoutError as BrowserTimeout
+        try:self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(10000))
+        except BrowserError as error:
+            if self.page.is_closed():raise
+            self.report.setdefault('navigation_errors',[]).append({'type':type(error).__name__,'call_log':str(error)})
+            self._event('goto_failed')
+            return  # Root/UI fallback still has to prove identity; no success claim.
+        validate_chat_url(self.page.url)
+        try:
+            self.page.wait_for_function('s=>!!document.querySelector(s)',
+                arg='.scrollListScrollable,input[type="password"],input[type="tel"],'+self.adapter.contract.chat_title,
+                timeout=self._remaining(3000))
+        except BrowserTimeout:
+            self._event('client_not_observed')  # Permitted fallback, not identity proof.
+
+    def _target_title(self):
+        self._remaining();selector=self.adapter.contract.chat_title
+        if not selector:raise ExperimentError('chat_title_contract_required')
+        nodes=self.page.locator(selector)
+        if nodes.count()>1:raise ExperimentError('navigation_header_not_unique')
+        return nodes.count()==1 and nodes.is_visible() and nodes.inner_text()==self.adapter.expected_title
+
+    def _confirm(self):
+        if not self._target_title():raise ExperimentError('navigation_target_title_missing')
+        self.adapter.deadline=self.deadline
+        nodes=self.adapter._timeline().locator(self.adapter.contract.message).element_handles()
+        selected=None
+        try:
+            if len(nodes)>100:raise ExperimentError('navigation_card_limit')
+            for node in nodes:
+                self._remaining()
+                if node.evaluate('''(n,selector)=>{const r=n.getBoundingClientRect(),t=n.closest(selector).getBoundingClientRect();
+                    return n.isConnected && r.width>0 && r.height>0 && r.top>=Math.max(0,t.top) && r.bottom<=Math.min(innerHeight,t.bottom);}''',self.adapter.contract.timeline):
+                    selected=node;break
+            if selected is None:raise ExperimentError('navigation_no_fully_visible_card')
+            key=self.adapter._copy_key(selected)
+            # _copy_key already enforces nonce, exact-card input and full chat ID.
+            if not self._target_title():raise ExperimentError('navigation_title_changed')
+            self.report.update(confirmed=True,stage='confirmed',fresh_message_id=key.source_message_id)
+            self._event('fresh_full_chat_link_confirmed');return self.report
+        finally:
+            for node in nodes:node.dispose()
+
+    def _rows(self):
+        self._remaining()
+        rows=self.page.locator(self.contract.chat_buttons);matches=[]
+        if rows.count()>100:raise ExperimentError('navigation_row_limit')
+        for i in range(rows.count()):
+            self._remaining()
+            row=rows.nth(i);titles=row.locator(self.contract.row_title)
+            if row.is_visible() and titles.count()==1 and titles.inner_text()==self.adapter.expected_title:
+                matches.append(row)
+        if len(matches)>1:raise ExperimentError('navigation_ambiguous_title')
+        return matches
+
+    def open(self,entry_link):
+        self._remaining()
+        if not self.adapter.expected_title:raise ExperimentError('navigation_title_required')
+        if not self.adapter.contract.chat_title:raise ExperimentError('chat_title_contract_required')
+        # Validate the supplied guide before any navigation/input.
+        message_key(entry_link,self.adapter.contract.link_pattern,self.adapter.scope)
+        self._goto(entry_link)
+        if self._target_title():return self._confirm()
+        # Reload the existing web client route to leave a profile/menu safely.
+        self._goto('https://web.max.ru')
+        if self._target_title():return self._confirm()
+        auth=self.page.locator('input[type="password"], input[type="tel"]')
+        auth_buttons=self.page.get_by_role('button',name=re.compile(r'^(Войти|Войти по номеру телефона)$'))
+        if (any(auth.nth(i).is_visible() for i in range(auth.count()))
+                or any(auth_buttons.nth(i).is_visible() for i in range(auth_buttons.count()))):
+            raise ExperimentError('manual_auth_required')
+        rows=self._rows()
+        if not rows:
+            fields=self.page.locator(self.contract.search)
+            visible=[fields.nth(i) for i in range(fields.count()) if fields.nth(i).is_visible()]
+            if len(visible)!=1:raise ExperimentError('navigation_search_not_unique_or_unavailable')
+            if visible[0].get_attribute('type') not in (None,'text','search'):
+                raise ExperimentError('navigation_search_field_unsafe')
+            self._event('search_exact_title')
+            visible[0].fill(self.adapter.expected_title,timeout=self._remaining())
+            # A short observation interval is not evidence that all matches exist.
+            self.page.wait_for_timeout(min(600,self._remaining()))
+            rows=self._rows()
+        if not rows:raise ExperimentError('navigation_target_unavailable')
+        # Recheck immediately before input; never choose the first similar result.
+        rows=self._rows()
+        if len(rows)!=1:raise ExperimentError('navigation_target_changed')
+        row=rows[0].element_handle()
+        try:
+            titles=row.query_selector_all(self.contract.row_title)
+            try:
+                if (not row.evaluate('n=>n.isConnected') or len(titles)!=1
+                        or titles[0].inner_text()!=self.adapter.expected_title):
+                    raise ExperimentError('navigation_target_changed')
+            finally:
+                for title in titles:title.dispose()
+            self._event('open_unique_exact_title')
+            row.click(timeout=self._remaining())
+        finally:row.dispose()
+        header=self.page.locator(self.adapter.contract.chat_title).filter(
+            has_text=re.compile('^'+re.escape(self.adapter.expected_title)+'$'))
+        header.wait_for(state='visible',timeout=self._remaining())
+        return self._confirm()
+
+    def go_to_guide(self,link):
+        """Optional second guide within the SAME preparation deadline/transition cap."""
+        message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
+        self._goto(link)
+        return self._confirm()

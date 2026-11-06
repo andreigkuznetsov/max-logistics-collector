@@ -931,3 +931,119 @@ def test_trial_keeps_clock_diagnostic_and_failed_run_after_public_reopen(page,tm
     with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
         assert store.get_run(plan['run_ids'][0]).status=='failed'
         assert store.list_run_observations(plan['run_ids'][0])==[]
+
+
+def navigation_page(page,state,raw='09:10'):
+    """Every URL, including guide links and web root, is fulfilled locally."""
+    requests=[]
+    def route(request):
+        requests.append(request.request.url)
+        root=request.request.url.rstrip('/')=='https://web.max.ru'
+        target=state in ('target','wrong_id')
+        rows=0 if state in ('search','unavailable','auth') else 2 if state=='duplicate' else 1
+        header='PRIVATE-TITLE' if target else 'OTHER' if state=='other' and not root else ''
+        profile=('<aside>PRIVATE-PROFILE</aside>' if state=='profile' else '<div role=menu>PRIVATE-MENU</div>') if state in ('profile','menu') and not root else ''
+        auth='<input type=tel>' if state=='auth' else ''
+        buttons=''.join('<button class=cell onclick="openChat()"><h3 class=title>PRIVATE-TITLE</h3></button>' for _ in range(rows))
+        body='''<meta charset="utf-8"><style>.scrollListScrollable{height:80px}#timeline{height:180px;width:400px;overflow:auto}.message{height:50px}</style>'''+profile+auth
+        body+='<div class=scrollListScrollable><input placeholder="Поиск"><div id=rows>'+buttons+'</div></div><div id=chat></div>'
+        body+='''<script>window.opens=0;window.copies=[];let clip='OLD';
+Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>clip=v,readText:async()=>clip}});
+function openChat(){window.opens++;document.querySelector('#chat').innerHTML='<h1>PRIVATE-TITLE</h1><div id="timeline"><div class="day">2030-01-02</div><div class="message" data-id="GUIDE"><span class="text">PRIVATE-BODY</span><time></time></div></div>';document.querySelector('time').textContent=RAW;}
+document.querySelector('input[placeholder]').addEventListener('input',()=>{if(STATE==='search')document.querySelector('#rows').innerHTML='<button class="cell" onclick="openChat()"><h3 class="title">PRIVATE-TITLE</h3></button>'});
+document.addEventListener('contextmenu',e=>{const n=e.target.closest('.message');if(!n)return;e.preventDefault();
+ const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';b.onclick=async()=>{copies.push(n.dataset.id);await navigator.clipboard.writeText('https://web.max.ru/test/'+CHAT+'/'+n.dataset.id);b.remove()};document.body.append(b)});
+if(TARGET)openChat();else if(HEADER)document.querySelector('#chat').innerHTML='<h1>'+HEADER+'</h1>';
+</script>'''.replace('RAW',json.dumps(raw)).replace('STATE',json.dumps(state)).replace('CHAT',json.dumps('OTHER' if state=='wrong_id' else 'PRIVATE-CHAT')).replace('TARGET',json.dumps(target)).replace('HEADER',json.dumps(header))
+        request.fulfill(content_type='text/html',body=body)
+    page.route('**/*',route)
+    return requests
+
+
+@pytest.mark.parametrize('state',['list','other','target','profile','menu','search'])
+def test_automatic_chat_navigation_initial_states_confirm_fresh_id(page,state):
+    from max_logistics_collector.chat_navigation import ChatNavigator
+    requests=navigation_page(page,state)
+    nav=ChatNavigator(adapter(page),deadline=time.monotonic()+10)
+    result=nav.open('https://web.max.ru/test/PRIVATE-CHAT/GUIDE')
+    assert result['confirmed'] is True and result['fresh_message_id']=='GUIDE'
+    assert page.evaluate('copies')==['GUIDE']
+    if state in ('profile','menu','other','list','search'):assert 'https://web.max.ru/' in requests
+    if state=='search':assert 'search_exact_title' in result['actions']
+
+
+@pytest.mark.parametrize('state,error',[('duplicate','navigation_ambiguous_title'),
+    ('unavailable','navigation_target_unavailable'),('wrong_id','link_identity_mismatch'),('auth','manual_auth_required')])
+def test_chat_navigation_never_selects_first_ambiguous_or_wrong_id(page,state,error):
+    from max_logistics_collector.chat_navigation import ChatNavigator
+    navigation_page(page,state)
+    nav=ChatNavigator(adapter(page),deadline=time.monotonic()+10)
+    with pytest.raises(ExperimentError,match=error):nav.open('https://web.max.ru/test/PRIVATE-CHAT/GUIDE')
+    assert nav.report['confirmed'] is False
+    if state in ('duplicate','unavailable','auth'):assert page.evaluate('opens')==0
+
+
+def test_navigation_deadline_and_wrong_guide_prevent_input(page):
+    from max_logistics_collector.chat_navigation import ChatNavigator
+    requests=navigation_page(page,'list')
+    nav=ChatNavigator(adapter(page),deadline=time.monotonic()-1)
+    with pytest.raises(ExperimentError,match='navigation_deadline'):nav.open('https://web.max.ru/test/PRIVATE-CHAT/GUIDE')
+    nav.deadline=time.monotonic()+10
+    with pytest.raises(ExperimentError,match='link_identity_mismatch'):nav.open('https://web.max.ru/test/OTHER/GUIDE')
+    assert requests==[] and nav.report['actions']==[]
+
+
+def test_clock_only_session_navigates_and_preserves_raw_without_store(page,tmp_path,monkeypatch):
+    from max_logistics_collector.clock_probe_session import diagnose
+    import max_logistics_collector.storage as storage
+    root=tmp_path/'browser';_session_config(root)
+    directory=tmp_path/'report';private_directory(directory,exclusive=True)
+    navigation_page(page,'list',raw='BAD\u200b')
+    def no_store(*args,**kwargs):raise AssertionError('Store must not open')
+    monkeypatch.setattr(storage,'open_store',no_store)
+    plan={'chat_id':'PRIVATE-CHAT','chat_title':'PRIVATE-TITLE','ui_offset':'+03:00',
+          'ui_zone':'Europe/Moscow','guides':['https://web.max.ru/test/PRIVATE-CHAT/GUIDE'],'guide_day':'2030-01-02'}
+    with pytest.raises(ExperimentError,match='unconfirmed_message_time'):
+        diagnose(page,root,directory,plan,time.monotonic()+10)
+    nav=json.loads((directory/'navigation.json').read_text(encoding='utf-8'))
+    raw=json.loads((directory/'clock-1.json').read_text(encoding='utf-8'))
+    assert nav['confirmed'] is True and nav['guide_day_present'] is True
+    assert raw['raw']=='BAD\u200b' and raw['context']['ui_zone']=='Europe/Moscow'
+    assert len(page.evaluate('copies'))==1
+
+
+def test_navigation_reordered_result_is_not_clicked_as_neighbor(page,monkeypatch):
+    from max_logistics_collector.chat_navigation import ChatNavigator
+    navigation_page(page,'list')
+    nav=ChatNavigator(adapter(page),deadline=time.monotonic()+10)
+    original=nav._rows;calls=[]
+    def change():
+        rows=original();calls.append(True)
+        if len(calls)==2:
+            page.locator('#rows').evaluate('n=>n.insertAdjacentHTML("afterbegin",\'<button class="cell" onclick="window.opens+=100"><h3 class="title">SIMILAR</h3></button>\')')
+        return rows
+    monkeypatch.setattr(nav,'_rows',change)
+    with pytest.raises(ExperimentError,match='navigation_target_changed'):
+        nav.open('https://web.max.ru/test/PRIVATE-CHAT/GUIDE')
+    assert page.evaluate('opens')==0
+
+
+def test_clock_probe_cli_is_one_browser_session_and_never_opens_store(page,tmp_path,monkeypatch):
+    from contextlib import contextmanager
+    from max_logistics_collector import clock_probe_session as session
+    import max_logistics_collector.storage as storage
+    browser=tmp_path/'browser';_session_config(browser)
+    root=tmp_path/'report-root';private_directory(root,exclusive=True);private_directory(root/'reports',exclusive=True)
+    plan={'chat_id':'PRIVATE-CHAT','chat_title':'PRIVATE-TITLE','ui_offset':'+03:00','ui_zone':'Europe/Moscow',
+          'guides':['https://web.max.ru/test/PRIVATE-CHAT/GUIDE'],'guide_day':'2030-01-02'}
+    path=root/'plan.json';path.write_text(json.dumps(plan),encoding='utf-8')
+    navigation_page(page,'target');opened=[]
+    @contextmanager
+    def fake_browser(*args,**kwargs):opened.append(True);yield page
+    def forbidden(*args,**kwargs):raise AssertionError('Store opened')
+    monkeypatch.setattr(session,'browser_session',fake_browser);monkeypatch.setattr(storage,'open_store',forbidden)
+    args=['--workspace',str(browser),'--output-root',str(root),'--plan',str(path),'--browsers',str(tmp_path),'--source-sha','a'*40]
+    assert session.main(args)==0
+    assert session.main(args)==1 and len(opened)==1
+    report=next((root/'reports').iterdir())
+    assert json.loads((report/'outcome.json').read_text(encoding='utf-8'))['stop']=='not_reproduced'
