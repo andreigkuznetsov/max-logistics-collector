@@ -45,12 +45,13 @@ class DomContract:
     max_scrolls: int = 50
     timeout_ms: int = 5000
     chat_title: str | None = None
+    context_target: str | None = None
 
     def __post_init__(self):
         for name in ('timeline', 'message', 'day', 'text', 'clock', 'link_pattern'):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ExperimentError('invalid_dom_contract')
-        for name in ('author', 'empty_text', 'partial_text', 'menu_button', 'chat_title'):
+        for name in ('author', 'empty_text', 'partial_text', 'menu_button', 'chat_title', 'context_target'):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ExperimentError('invalid_dom_contract')
@@ -314,7 +315,12 @@ class BrowserAdapter:
             for attempt in range(3):
                 check_target()
                 if not self.contract.menu_button:
-                    action('context_click', lambda: target.click(button='right', timeout=remaining()))
+                    hit = target
+                    if self.contract.context_target:
+                        hit = target.locator(self.contract.context_target)
+                        if hit.count() != 1:
+                            raise ExperimentError('context_target_not_unique')
+                    action('context_click', lambda: hit.click(button='right', timeout=remaining()))
                     break
                 buttons = target.locator(self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and

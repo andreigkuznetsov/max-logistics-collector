@@ -77,7 +77,20 @@ def reserve_attempt(root, *, budget_s=300, scroll_limit=40, source_sha, change_r
     if budget_s!=300 or scroll_limit!=40:
         raise ExperimentError('trial_budget_requires_new_plan')
     existing=list((root/'attempts').iterdir())
-    if len(existing)>=3 or any(p.name not in {'001','002','003'} or not p.is_dir() for p in existing):
+    if any(not p.is_dir() or not p.name.isdigit() or p.name != f'{i:03d}'
+           for i,p in enumerate(sorted(existing),1)):
+        raise ExperimentError('trial_attempt_limit')
+    consumed=0
+    for path in existing:
+        prior=json.loads((path/'attempt.json').read_text(encoding='utf-8'))
+        if prior.get('hard_stop'):
+            raise ExperimentError('retry_requires_analysis_and_safe_change')
+        # Only positive evidence of no Run command exempts a manual session.
+        session=path/'session.json'
+        setup=json.loads(session.read_text(encoding='utf-8')) if session.exists() else {}
+        if prior.get('run_ids') or type(setup.get('probe_attempts')) is not int or setup['probe_attempts'] != 0:
+            consumed+=1
+    if consumed>=3:
         raise ExperimentError('trial_attempt_limit')
     number=len(existing)+1
     if number>1:

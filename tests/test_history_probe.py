@@ -596,6 +596,62 @@ def test_three_trial_attempts_require_analysis_and_preserve_files(tmp_path):
     assert all((path/'attempt.json').exists() for path in (first,second,third))
 
 
+def test_context_region_keeps_same_media_card_through_preflight_and_sample(page):
+    from dataclasses import replace
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    page.set_content('''<meta charset="utf-8"><h1>PRIVATE-TITLE</h1>
+<style>#timeline{height:250px;overflow:auto;width:400px}.message{height:60px}
+#media{height:300px}img{display:block;width:380px;height:240px}.text{display:block;height:40px}</style>
+<div id="timeline"><div class="message" id="media" data-id="M"><img><span class="text">PRIVATE-CAPTION</span></div>
+<div class="message" data-id="T"><span class="text">PRIVATE-TEXT</span></div><div style="height:400px"></div></div>
+<script>window.hits=[];document.querySelector('#timeline').scrollTop=150;
+document.querySelector('#timeline').addEventListener('contextmenu',e=>{
+ const card=e.target.closest('.message');if(!card)return;e.preventDefault();hits.push([card.dataset.id,e.target.tagName]);
+ if(e.target.tagName==='IMG')return;
+ const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+ b.onclick=async()=>{await navigator.clipboard.writeText('https://web.max.ru/test/PRIVATE-CHAT/'+card.dataset.id);b.remove()};document.body.append(b);
+});</script>''')
+    old=adapter(page)
+    old.contract=replace(old.contract,timeout_ms=400)
+    with pytest.raises(BrowserTimeout,match='visible'):
+        probe(old,sample_only=True)
+    assert page.evaluate('hits')==[['T','SPAN'],['M','IMG']]
+    page.evaluate("document.querySelector('#timeline').scrollTop=150;hits=[]")
+    fixed=adapter(page)
+    fixed.contract=replace(fixed.contract,context_target='.text')
+    result=probe(fixed,sample_only=True)
+    assert result['stop']=='initial_sample_verified'
+    assert page.evaluate('hits')==[['T','SPAN'],['M','SPAN'],['T','SPAN']]
+
+
+@pytest.mark.parametrize('count',[0,2])
+def test_context_region_ambiguity_never_clicks_neighbor(page,count):
+    from dataclasses import replace
+    page.locator('.message').first.evaluate('(n,count)=>n.innerHTML="<span class=text>x</span>".repeat(count)',count)
+    a=adapter(page);a.contract=replace(a.contract,context_target='.text')
+    with pytest.raises(ExperimentError,match='context_target_not_unique'):
+        a.preflight()
+    assert page.evaluate('calls')==[]
+
+
+def test_unstarted_manual_sessions_do_not_consume_real_trial_limit(tmp_path):
+    from max_logistics_collector.period_trial import reserve_attempt
+    from max_logistics_collector.private_files import private_directory
+    root=tmp_path/'trial';private_directory(root,exclusive=True);private_directory(root/'attempts',exclusive=True)
+    kept=[]
+    for i in range(2):
+        directory,_=reserve_attempt(root,source_sha='a'*40,change_reason='manual session closed before Run')
+        (directory/'session.json').write_text(json.dumps({'probe_attempts':0}),encoding='utf-8')
+        kept.append(directory)
+    for i in range(3):
+        directory,_=reserve_attempt(root,source_sha='b'*40,change_reason='analyzed source fix')
+        (directory/'session.json').write_text(json.dumps({'probe_attempts':1}),encoding='utf-8')
+        kept.append(directory)
+    with pytest.raises(ExperimentError,match='trial_attempt_limit'):
+        reserve_attempt(root,source_sha='c'*40,change_reason='not allowed')
+    assert len(kept)==5 and all((d/'attempt.json').exists() for d in kept)
+
+
 def test_private_failure_reports_survive_outer_exception_logging(tmp_path):
     from max_logistics_collector.private_files import private_directory
     from max_logistics_collector.private_diagnostics import PrivateDiagnostics

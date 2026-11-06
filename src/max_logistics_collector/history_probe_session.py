@@ -46,9 +46,11 @@ def selector_counts(page,contract):
         cards:[...root.querySelectorAll(c.message)].slice(0,100).map((n,index)=>({index,
             clock:n.querySelectorAll(c.clock).length,text:n.querySelectorAll(c.text).length,
             author:c.author===null?null:n.querySelectorAll(c.author).length,
-            menu:c.menu===null?null:n.querySelectorAll(c.menu).length}))})''',
+            menu:c.menu===null?null:n.querySelectorAll(c.menu).length,
+            context:c.context===null?null:n.querySelectorAll(c.context).length}))})''',
         {'day':contract.day,'message':contract.message,'clock':contract.clock,
-         'text':contract.text,'author':contract.author,'menu':contract.menu_button})
+         'text':contract.text,'author':contract.author,'menu':contract.menu_button,
+         'context':contract.context_target})
 
 
 def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
