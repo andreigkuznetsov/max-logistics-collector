@@ -177,7 +177,7 @@ class BrowserAdapter:
         self.keys = set()
         self.expected_title = expected_title
 
-    def preflight(self):
+    def preflight(self, *, selected_node=None):
         timeline = self._timeline()
         if self.expected_title is not None:
             if not self.contract.chat_title:
@@ -189,11 +189,12 @@ class BrowserAdapter:
         messages = timeline.locator(self.contract.message)
         if not messages.count():
             raise ExperimentError('no_message_for_chat_confirmation')
-        node = messages.first.element_handle()
+        node = selected_node if selected_node is not None else messages.first.element_handle()
         try:
             self._copy_key(node)
         finally:
-            node.dispose()
+            if selected_node is None:
+                node.dispose()
 
     def _timeline(self):
         validate_chat_url(self.page.url)

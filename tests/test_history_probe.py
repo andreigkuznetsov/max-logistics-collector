@@ -55,7 +55,7 @@ root.addEventListener('scroll',()=>{
  if(!delayed || ignore || root.scrollTop!==0)return;
  edgeRequests++; transitions++; ignore=true; root.setAttribute('aria-busy','true'); document.querySelector('#loading').hidden=false;
  if(window.loadDelay===null)return;
- setTimeout(()=>{render(['X','A','B']);root.scrollTop=120;
+ setTimeout(()=>{render(['X','A','B']);root.scrollTop=document.querySelector('.spacer').offsetHeight;
  root.setAttribute('aria-busy','false');document.querySelector('#loading').hidden=true;
  setTimeout(()=>ignore=false,100);},window.loadDelay);
 });
@@ -144,7 +144,7 @@ def test_wrong_chat_title_stops_before_input(page):
 
 def test_offscreen_first_card_is_not_sought_for_preflight(page):
     page.locator('#timeline').evaluate('n=>n.scrollTop=250')
-    with pytest.raises(ExperimentError,match='probe_first_card_outside_window'):
+    with pytest.raises(ExperimentError,match='probe_no_fully_visible_card'):
         probe(adapter(page))
     assert page.evaluate('calls')==[]
 
@@ -291,16 +291,19 @@ def test_debug_mode_stops_before_browser(tmp_path,monkeypatch):
     assert list((root/'reports').iterdir())==[]
 
 
-def test_loaded_edge_farther_than_one_viewport_is_not_sought(page):
+def test_one_jump_to_container_top_is_allowed_from_farther_than_viewport(page):
     page.evaluate('''() => {
         document.querySelector('.spacer').style.height='500px';
         document.querySelector('#timeline').scrollTop=500;
         window.delayed=true;
     }''')
-    report=probe(adapter(page),wait_ms=100)
-    assert report['loading_check']=={'result':'not_checked','reason':'edge_outside_local_budget'}
-    assert report['transitions'][0]['motion']['allowed'] is False
-    assert page.evaluate('edgeRequests')==0
+    report=probe(adapter(page),wait_ms=500)
+    assert report['loading_check']['result']=='ui_candidate_cycle_observed'
+    motion=report['transitions'][0]['motion']
+    assert motion['allowed'] is True and motion['before']==500 and motion['after']==0
+    assert motion['distance']>motion['height']
+    assert len(report['transitions'])==2
+    assert page.evaluate('edgeRequests')==1  # No second edge search after loading.
     assert page.locator('#timeline').evaluate('n=>n.scrollTop')==500
 
 
@@ -319,7 +322,7 @@ def test_loading_not_finished_in_observation_slice_is_not_checked(page):
     reports=[]
     # At the edge the old cards are not visible until the delayed load completes.
     with pytest.raises(ExperimentError,match='probe_no_visible_anchor'):
-        probe(adapter(page),wait_ms=100,save=lambda r:reports.append(json.loads(json.dumps(r))))
+        probe(adapter(page),wait_ms=100,active_grace_ms=0,save=lambda r:reports.append(json.loads(json.dumps(r))))
     assert page.evaluate('edgeRequests')==1
     assert reports[-1]['loading_check']['result']=='not_checked'
     assert reports[-1]['loading_check']['reason']=='candidate_still_active'
@@ -364,3 +367,104 @@ def test_original_half_viewport_motion_can_stay_inside_loaded_dom(page):
     page.evaluate('() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
     assert root.evaluate('n=>n.scrollTop')==120
     assert page.evaluate('edgeRequests')==0
+
+
+def test_active_load_extends_observation_without_another_edge_action(page):
+    page.evaluate('window.delayed=true;window.loadDelay=250')
+    report=probe(adapter(page),wait_ms=100,active_grace_ms=500)
+    first=report['transitions'][0]
+    assert first['active_grace_used'] is True
+    assert first['observation_ms']>=100
+    assert report['loading_check']['result']=='ui_candidate_cycle_observed'
+    assert page.evaluate('edgeRequests')==1
+    assert len(report['transitions'])==2
+
+
+def _session_config(root):
+    from dataclasses import asdict
+    prepare(root)
+    (root/'config.json').write_text(json.dumps({'chat_url':'https://web.max.ru/test/PRIVATE-CHAT',
+        'chat_id':'PRIVATE-CHAT','chat_title':'PRIVATE-TITLE','dom_contract':str(root/'dom-contract.json'),
+        'ui_offset':'+03:00'}),encoding='utf-8')
+    (root/'dom-contract.json').write_text(json.dumps({'format':1}|asdict(adapter(None).contract)),encoding='utf-8')
+
+
+def test_setup_structure_does_not_capture_auth_values_or_message_text(page):
+    from max_logistics_collector.history_probe_session import structure
+    page.evaluate("document.body.insertAdjacentHTML('beforeend','<input type=password value=PRIVATE-PASSWORD><textarea>PRIVATE-AUTH</textarea>')")
+    result=structure(page,'PRIVATE-TITLE')
+    assert result['expected_title_matches']==1
+    assert 'PRIVATE' not in json.dumps(result)
+
+
+def test_manual_session_gates_inspection_and_runs_once_excluding_wait(page,tmp_path,monkeypatch):
+    from max_logistics_collector import history_probe_session as session
+    from max_logistics_collector.history_probe import report_writer
+    root=tmp_path/'private';_session_config(root)
+    directory,save=report_writer(root)
+    actions=iter(['inspect','run','ready','inspect','run','run'])
+    count=[]; now=[10.]
+    def command():
+        action=next(actions);count.append(action)
+        if action=='ready':now[0]+=3600
+        return action
+    probes=[]
+    def once(*args,deadline,save,**kwargs):
+        probes.append(True)
+        assert deadline-now[0]==59  # Startup counted; one hour of manual wait excluded.
+        report={'stop':'bounded_scenario_not_checked'};save(report);return report
+    monkeypatch.setattr(session,'probe',once)
+    session.manual_session(page,root,directory,save,'PRIVATE-TITLE',startup_s=1,
+        command=command,emit=lambda value:None,clock=lambda:now[0])
+    assert probes==[True] and count==['inspect','run','ready','inspect','run']
+    state=json.loads((directory/'session.json').read_text(encoding='utf-8'))
+    assert state['manual_wait_excluded'] is True and state['probe_attempts']==1
+    assert len(list(directory.glob('setup-*.json')))==1
+
+
+def test_manual_session_error_never_retries(page,tmp_path,monkeypatch):
+    from max_logistics_collector import history_probe_session as session
+    from max_logistics_collector.history_probe import report_writer
+    root=tmp_path/'private';_session_config(root)
+    directory,save=report_writer(root)
+    actions=iter(['ready','run','run'])
+    def fail(*args,**kwargs):raise ExperimentError('synthetic_failure')
+    monkeypatch.setattr(session,'probe',fail)
+    with pytest.raises(ExperimentError,match='synthetic_failure'):
+        session.manual_session(page,root,directory,save,'PRIVATE-TITLE',command=lambda:next(actions),emit=lambda value:None)
+    assert next(actions)=='run'
+    state=json.loads((directory/'session.json').read_text(encoding='utf-8'))
+    assert state['stage']=='stopped_preserve_files' and state['probe_attempts']==1
+
+
+def test_visible_preflight_card_is_bound_once_not_replaced_after_loss(page):
+    page.locator('#timeline').evaluate('n=>n.scrollTop=160')
+    page.evaluate('window.lose=true')
+    with pytest.raises(ExperimentError,match='message_target_lost'):
+        probe(adapter(page),wait_ms=100)
+    assert page.evaluate('calls')==['B']  # A is offscreen; selected B lost; never C.
+
+
+def test_manual_entrypoint_runs_one_synthetic_probe_without_sqlite(page,tmp_path,monkeypatch):
+    from contextlib import contextmanager
+    import sqlite3
+    from max_logistics_collector import history_probe_session as session
+    root=tmp_path/'private';_session_config(root)
+    page.evaluate("document.querySelector('.spacer').style.height='0';document.querySelector('#timeline').scrollTop=0")
+    @contextmanager
+    def browser(*args,**kwargs):yield page
+    original=session.manual_session
+    commands=iter(['ready','run','run'])
+    def run_once(*args,**kwargs):
+        return original(*args,**kwargs,command=lambda:next(commands),emit=lambda value:None)
+    connections=[]
+    def connect(*args,**kwargs):
+        connections.append(True);raise AssertionError('no SQLite in manual diagnostic')
+    monkeypatch.setattr(session,'browser_session',browser)
+    monkeypatch.setattr(session,'manual_session',run_once)
+    monkeypatch.setattr(sqlite3,'connect',connect)
+    assert session.main(['--workspace',str(root),'--browsers',str(tmp_path),'--expected-title','PRIVATE-TITLE'])==0
+    assert connections==[] and next(commands)=='run'
+    report=json.loads(next((root/'reports').glob('*/report.json')).read_text(encoding='utf-8'))
+    assert report['loading_check']['result']=='not_checked'
+    assert report['command_outcome']=='browser_closed'

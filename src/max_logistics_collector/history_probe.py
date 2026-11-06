@@ -60,14 +60,15 @@ def _loading_check(samples):
             'meaning': 'ui_candidates_only_not_causal_history_request_or_exhaustion'}
 
 
-def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
+def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000, active_grace_ms=3000,
           copy_ms=1500, clock=time.monotonic, deadline=None, save=lambda report: None):
-    """One nearby loaded-DOM edge attempt and bounded coordinate return; sampled IDs.
+    """One container-top attempt and one coordinate return; no repeated edge search.
 
     Signals are observations, never proof of loading completion or exhaustion.
     save receives only pseudonyms/counts/flags/codes, including on failure.
     """
-    if not 0 < budget_s <= 60 or not 0 < wait_ms <= 2000 or not 100 <= copy_ms <= 1500:
+    if (not 0 < budget_s <= 60 or not 0 < wait_ms <= 2000
+            or not 0 <= active_grace_ms <= 3000 or not 100 <= copy_ms <= 1500):
         raise ExperimentError('invalid_probe_limits')
     started = clock()
     deadline = min(deadline, started + budget_s) if deadline is not None else started + budget_s
@@ -82,7 +83,8 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
                               'sample_overlap_not_continuity'],
               'loading_check': {'result': 'not_checked', 'reason': 'edge_not_attempted'},
               'limits': {'budget_s': budget_s, 'transitions': 2, 'anchors_per_window': 3,
-                         'wait_ms': wait_ms, 'copy_ms': copy_ms, 'max_distance_viewports': 1}}
+                         'wait_ms': wait_ms, 'copy_ms': copy_ms, 'edge_attempts': 1,
+                         'coordinate_returns': 1, 'active_grace_ms': active_grace_ms}}
     identities = {}
     original = adapter.contract
 
@@ -155,18 +157,30 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
         report['stage'] = 'preflight'
         save(report)
         remaining()
-        # E1 preflight deliberately selects the first card. Do not let that
-        # selection seek a distant off-screen card merely for this diagnostic.
-        first = adapter._timeline().locator(original.message).first
-        if not first.count() or not first.evaluate('''(n, selector) => {
-            const r=n.getBoundingClientRect(), t=n.closest(selector).getBoundingClientRect();
-            return r.height>0 && r.width>0 && r.top>=Math.max(0,t.top) && r.bottom<=Math.min(innerHeight,t.bottom);
-        }''', original.timeline):
-            raise ExperimentError('probe_first_card_outside_window')
-        report['preflight_signals'] = [signals()]
-        adapter.contract = replace(original, timeout_ms=min(copy_ms, remaining()))
-        adapter.preflight()  # Same selected chat title and freshly copied full chat ID.
-        adapter.contract = original
+        # Diagnostic scope selects one fully visible card once. No fallback after
+        # selection; E1's no-argument preflight keeps its original first-card policy.
+        candidates=adapter._timeline().locator(original.message).element_handles()
+        try:
+            if len(candidates)>100:
+                raise ExperimentError('probe_card_limit')
+            selected=None
+            for candidate in candidates:
+                remaining()
+                if candidate.evaluate('''(n, selector) => {
+                    const r=n.getBoundingClientRect(), t=n.closest(selector).getBoundingClientRect();
+                    return r.height>0 && r.width>0 && r.top>=Math.max(0,t.top) && r.bottom<=Math.min(innerHeight,t.bottom);
+                }''', original.timeline):
+                    selected=candidate;break
+            if selected is None:
+                raise ExperimentError('probe_no_fully_visible_card')
+            report['preflight_selection']='first_fully_visible_card_once_no_fallback'
+            report['preflight_signals'] = [signals()]
+            adapter.contract = replace(original, timeout_ms=min(copy_ms, remaining()))
+            adapter.preflight(selected_node=selected)
+            adapter.contract = original
+        finally:
+            for candidate in candidates:
+                candidate.dispose()
         report['preflight_signals'].append(signals())
         previous = window()
         seen = set(previous)
@@ -180,12 +194,11 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
             report['transitions'].append(transition)
             transition['signals'].append(signals())
             remaining()
-            # Reach only the nearby loaded-DOM edge (the E1 scroll mechanism).
-            # Never seek a distant edge or repeat to consume history.
+            # One jump to the current container top, never search again after loading.
             transition['motion'] = adapter._timeline().evaluate('''(n, target) => {
                 const before=n.scrollTop;
                 const height=n.clientHeight, distance=Math.abs(before-target);
-                if (before<0 || height<=0 || distance>height)
+                if (before<0 || height<=0)
                     return {allowed:false,moved:false,before,target,height,distance};
                 n.scrollTop=target;
                 return {allowed:true,moved:n.scrollTop!==before,before,target,height,distance,
@@ -193,7 +206,7 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
             }''', 0 if direction < 0 else origin)
             motion = transition['motion']
             if not motion['allowed'] or (direction < 0 and not motion['moved']):
-                reason = ('edge_outside_local_budget' if direction < 0 else 'return_outside_local_budget')
+                reason = 'unsupported_scroll_geometry'
                 if motion['allowed']:
                     reason = 'already_at_container_top_no_movement'
                 transition['conclusion'] = 'not_checked'
@@ -204,11 +217,25 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
                 return report
             if direction < 0:
                 report['loading_check'] = {'result': 'not_checked', 'reason': 'edge_attempt_incomplete'}
-            until = min(deadline, clock() + wait_ms / 1000)
-            while clock() < until:
+            observation_start = clock()
+            until = min(deadline, observation_start + wait_ms / 1000)
+            grace_until = min(deadline, until + active_grace_ms / 1000)
+            transition['active_grace_used'] = False
+            while True:
+                if clock() >= until:
+                    pending = _loading_check(transition['signals'])['reason'] == 'candidate_still_active'
+                    if (direction < 0 and pending and not transition['active_grace_used']
+                            and active_grace_ms and grace_until > until):
+                        until = grace_until
+                        transition['active_grace_used'] = True
+                    else:
+                        break
                 remaining()
                 transition['signals'].append(signals())
+                if transition['active_grace_used'] and _loading_check(transition['signals'])['reason'] != 'candidate_still_active':
+                    break
                 adapter.page.wait_for_timeout(min(100, max(1, (until-clock())*1000)))
+            transition['observation_ms'] = max(0, int((clock()-observation_start)*1000))
             if direction < 0:
                 report['loading_check'] = _loading_check(transition['signals'])
                 transition['loading_check'] = report['loading_check']
@@ -226,7 +253,7 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
         report['stage'] = 'finished'
     except BaseException as error:
         # Do not copy exception messages/call logs: they can contain private URLs/DOM.
-        codes = {'probe_deadline', 'probe_duplicate_anchor', 'probe_first_card_outside_window', 'probe_no_visible_anchor', 'probe_card_limit', 'message_target_lost',
+        codes = {'probe_deadline', 'probe_duplicate_anchor', 'probe_no_fully_visible_card', 'probe_no_visible_anchor', 'probe_card_limit', 'message_target_lost',
                  'message_target_not_unique', 'copy_menu_open_result_uncertain',
                  'link_identity_mismatch', 'selected_chat_title_mismatch',
                  'no_fresh_link', 'menu_rerender_limit'}
@@ -238,6 +265,39 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000,
         report['elapsed_ms'] = max(0, int((clock() - started) * 1000))
         save(report)
     return report
+
+
+def load_probe_config(root):
+    """Read only the explicit private files in this independent workspace."""
+    check_private(root / 'config.json')
+    config = json.loads((root / 'config.json').read_text(encoding='utf-8'))
+    required = {'chat_url', 'chat_id', 'chat_title', 'dom_contract', 'ui_offset'}
+    if not isinstance(config, dict) or not required <= config.keys() or config.keys() - required - {'loading', 'end'}:
+        raise ExperimentError('invalid_probe_config')
+    if any(not isinstance(config[k], str) or not config[k].strip() for k in required):
+        raise ExperimentError('invalid_probe_config')
+    if any(config.get(k) is not None and (not isinstance(config[k], str) or not config[k].strip())
+           for k in ('loading', 'end')):
+        raise ExperimentError('invalid_probe_config')
+    validate_chat_url(config['chat_url'])
+    if Path(config['dom_contract']).absolute() != root / 'dom-contract.json':
+        raise ExperimentError('workspace_contract_required')
+    check_private(root / 'dom-contract.json')
+    return (config, load_contract(config['dom_contract']),
+            RunScope('max', 'max_link', config['chat_id']), parse_offset(config['ui_offset']))
+
+
+def report_writer(root):
+    directory = root / 'reports' / str(uuid4())
+    private_directory(directory, exclusive=True)
+    def save(report):
+        pending = directory / 'report.pending'
+        with pending.open('w', encoding='utf-8') as stream:
+            stream.write(json.dumps(report, ensure_ascii=True, indent=2))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, directory / 'report.json')
+    return directory, save
 
 
 def main(argv=None):
@@ -255,23 +315,8 @@ def main(argv=None):
         root = workspace_path(args.workspace)
         if os.environ.get('DEBUG') or os.environ.get('PWDEBUG'):
             raise ExperimentError('debug_logging_forbidden')
-        check_private(root / 'config.json')
-        config = json.loads((root / 'config.json').read_text(encoding='utf-8'))
-        required = {'chat_url', 'chat_id', 'chat_title', 'dom_contract', 'ui_offset'}
-        if not isinstance(config, dict) or not required <= config.keys() or config.keys() - required - {'loading', 'end'}:
-            raise ExperimentError('invalid_probe_config')
-        if any(not isinstance(config[k], str) or not config[k].strip() for k in required):
-            raise ExperimentError('invalid_probe_config')
-        if any(config.get(k) is not None and (not isinstance(config[k], str) or not config[k].strip())
-               for k in ('loading', 'end')):
-            raise ExperimentError('invalid_probe_config')
-        url = validate_chat_url(config['chat_url'])
-        if Path(config['dom_contract']).absolute() != root / 'dom-contract.json':
-            raise ExperimentError('workspace_contract_required')
-        check_private(root / 'dom-contract.json')
-        contract = load_contract(config['dom_contract'])
-        scope = RunScope('max', 'max_link', config['chat_id'])
-        offset = parse_offset(config['ui_offset'])
+        config, contract, scope, offset = load_probe_config(root)
+        url = config['chat_url']
         os.environ['PLAYWRIGHT_BROWSERS_PATH'] = str(Path(args.browsers).resolve(strict=True))
         with session_gate(profile_dir=root, mode='maintenance'):
             if args.command == 'login':
@@ -279,16 +324,8 @@ def main(argv=None):
                 with browser_session(root / 'browser-profile', url):
                     input('Войдите вручную. После завершения нажмите Enter: ')
             else:
-                report_dir = root / 'reports' / str(uuid4())
-                private_directory(report_dir, exclusive=True)
+                report_dir, save = report_writer(root)
                 deadline = time.monotonic() + 60
-                def save(report):
-                    pending = report_dir / 'report.pending'
-                    with pending.open('w', encoding='utf-8') as stream:
-                        stream.write(json.dumps(report, ensure_ascii=True, indent=2))
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    os.replace(pending, report_dir / 'report.json')
                 # A failed navigation also leaves a fixed, non-sensitive stage indication.
                 save({'format': 1, 'stop': 'browser_open_not_completed', 'stage': 'navigation'})
                 result = None
