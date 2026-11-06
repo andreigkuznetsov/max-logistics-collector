@@ -1,5 +1,10 @@
 # Архитектура
 
+Эксперимент E1: `experiment` → `max_browser`/Playwright → MessageObservation →
+публичный Store под managed_open/gate. [Схема и фактический статус](e1-runtime.md).
+Два реальных прохода на 8690ee6 подтверждены для 14 ключей, coverage unknown;
+[приёмка](e1-acceptance.md) не означает полноту или регулярный сбор. SQL-схема v1 не меняется.
+
 Актуальный согласованный проект эксплуатации: [backup и повторный сбор](backup-restore.md).
 Модули backup/catalog/restore/activation реализованы как библиотечные B1–B4;
 B5 координирует backup и план повторного периода, run_recovery разрешает running.

@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "timeline": "#timeline",
+  "chat_title": "#chat-title",
+  "message": ".message",
+  "day": ".day",
+  "text": ".text",
+  "clock": "time",
+  "author": "b",
+  "link_pattern": "https://web\\.max\\.ru/test/(?P<chat>[^/]+)/(?P<message>[^/?#]+)",
+  "empty_text": ".confirmed-empty",
+  "partial_text": ".truncated",
+  "menu_button": null,
+  "calendar_year": null,
+  "max_scrolls": 50,
+  "timeout_ms": 5000
+}

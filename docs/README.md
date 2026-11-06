@@ -2,7 +2,11 @@
 
 Актуальная сводка: [статус реализации, доказательства и ограничения](implementation-status.md).
 B1–B5 и явное управление running (#7) реализованы как библиотечные API.
-MAX, регулярный сбор и B6 не приняты; E1 остаётся отдельным draft PR #22.
+Регулярный MAX-сбор и B6 не приняты. Разовый E1 по PR #22 прошёл два реальных
+прохода на runtime 8690ee6: 14 общих сообщений, coverage unknown.
+[Итоговая матрица приёмки E1](e1-acceptance.md);
+[запуск, DOM-контракт и ограничения E1](e1-runtime.md),
+[задание двухпроходного опыта](playwright-sqlite-experiment.md).
 
 P1/P2: [gate](session-gate.md) и [managed opening](managed-opening.md) реализованы.
 Безопасный capture и production epoch не реализованы; исследования
@@ -23,7 +27,8 @@ P1/P2: [gate](session-gate.md) и [managed opening](managed-opening.md) реал
 Жизненный цикл запусков и первое наблюдение нового сообщения с retry реализованы;
 объединение последующих наблюдений и история версий реализованы,
 публичное чтение сообщений, версий и наблюдений реализовано,
-браузерный адаптер отсутствует. Проверки схемы выполняются на искусственных данных;
+регулярный браузерный адаптер отсутствует; E1 подтвердил конкретный DOM и два
+прохода только для проверенного набора. Проверки схемы выполняются на искусственных данных;
 это не проверка MAX; объединение дополнительно проверяется синтетическими API-тестами.
 Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 (10.0.20348) — целевые, фактически не проверенные платформы.
@@ -37,9 +42,9 @@ Windows Server 2019 Standard x64 (1809, 17763) и Server 2022 Standard x64
 Обязательные правила: [AGENTS.md](../AGENTS.md), [ревью и аудит](review-process.md),
 [журнал аудитов](audit-log.md), [переносимый шаблон нового проекта](project-start-template.md).
 Отчёт первого общего аудита на c1feb5b3b67f9a9335ac083ba389e70f5186ce49
-представлен в draft [PR #36](https://github.com/andreigkuznetsov/max-logistics-collector/pull/36)
-и ожидает независимого ревью/приёмки; [#32](https://github.com/andreigkuznetsov/max-logistics-collector/issues/32) открыта.
-Это не аудит всей новой main; исправление #34 перепроверено и слито, #35 ожидает приёмки.
+принят и слит в [PR #36](https://github.com/andreigkuznetsov/max-logistics-collector/pull/36),
+[#32 закрыта после приёмки](https://github.com/andreigkuznetsov/max-logistics-collector/issues/32#issuecomment-6665768975).
+Исправления #34/#35 перепроверены и слиты. Это не аудит всей новой main и не проверка E1.
 
 ## Оглавление
 

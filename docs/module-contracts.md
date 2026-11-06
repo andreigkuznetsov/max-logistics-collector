@@ -10,6 +10,11 @@ B4: descriptor_control строго читает format 1/2; restore_activation 
 
 # Контракты модулей
 
+`experiment` — отдельный E1 entrypoint/двухпроходный оркестратор, только публичные
+методы Store и P1/P2. `max_browser` — лениво подключаемый Chromium DOM-адаптер,
+свежая ссылка/даты/неизвестные поля; [API потока и ограничения](e1-runtime.md).
+Это не интеграция существующего информационного CLI и не регулярный сборщик.
+
 Модуль backup реализует B1: только _ManagedStore.backup_to под уже удерживаемым gate,
 [проверка новой standalone-копии и immutable VerifiedBackup](managed-backup.md).
 Низкоуровневый Store, схема v1 и CLI не меняются. Ротация/recovery/активация не входят.
