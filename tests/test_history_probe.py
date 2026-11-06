@@ -708,6 +708,20 @@ def test_hover_inspection_cannot_repeat_or_hover_wrong_chat(page,tmp_path):
     assert page.evaluate('calls')==[]
 
 
+@pytest.mark.parametrize('invalid',['budget','url'])
+def test_hover_inspection_checks_budget_and_url_before_input(page,tmp_path,invalid):
+    from max_logistics_collector.history_probe_session import manual_session
+    root=tmp_path/'browser';_session_config(root)
+    directory=tmp_path/'report';directory.mkdir()
+    if invalid=='url':page.goto('https://example.invalid/synthetic')
+    page.evaluate("window.hovers=0;document.addEventListener('mouseenter',()=>window.hovers++,true)")
+    commands=iter(['ready','hover-inspect'])
+    with pytest.raises(ExperimentError,match='collection_deadline' if invalid=='budget' else 'unsupported_chat_url'):
+        manual_session(page,root,directory,lambda report:None,'PRIVATE-TITLE',
+            startup_s=301 if invalid=='budget' else 0,command=lambda:next(commands),emit=lambda value:None)
+    assert page.evaluate('hovers')==0
+
+
 def test_private_failure_reports_survive_outer_exception_logging(tmp_path):
     from max_logistics_collector.private_files import private_directory
     from max_logistics_collector.private_diagnostics import PrivateDiagnostics
@@ -756,7 +770,8 @@ def test_outer_attempt_boundary_hard_stops_scope_and_reopen_storage(page,tmp_pat
         'PRIVATE-CHAT','PRIVATE-TITLE','+03:00')
     @contextmanager
     def fake_browser(*args,**kwargs):yield page
-    def session(page,browser,directory,save,title,*,operation):
+    def session(page,browser,directory,save,title,*,operation,startup_s=0):
+        (directory/'session.json').write_text(json.dumps({'setup_action_ms':0,'probe_attempts':1}),encoding='utf-8')
         if case=='title_before_operation':raise ExperimentError('session_title_config_mismatch')
         if case=='scope_group':raise ExceptionGroup('synthetic',[ExperimentError('trial_scope_mismatch')])
         config={'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'}

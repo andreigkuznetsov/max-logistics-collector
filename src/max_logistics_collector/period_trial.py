@@ -264,7 +264,8 @@ def main(argv=None):
                         _json(directory/'active-config.json',config)
                         _json(directory/'active-dom-contract.json',{'format':1,**asdict(contract)})
                         return execute(root,info,directory,plan,page,config,contract,scope,offset,sample_check=not args.skip_sample)
-                    manual_session(page,browser,directory,save,info['chat_title'],operation=operation)
+                    manual_session(page,browser,directory,save,info['chat_title'],
+                                   startup_s=plan['startup_ms']/1000,operation=operation)
             except BaseException as error:
                 PrivateDiagnostics(directory).failure('session_or_cleanup',error)
                 if plan['status']=='passes_finished' or _hard_stop_error(error):plan['hard_stop']=True

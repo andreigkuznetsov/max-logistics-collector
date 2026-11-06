@@ -102,13 +102,20 @@ def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
                     began=clock()
                     candidates=[]
                     try:
+                        deadline=began+max(0,300-max(0,startup_s)-state.get('setup_action_ms',0)/1000)
+                        def hover_budget():
+                            left=int((deadline-clock())*1000)
+                            if left<=0:raise ExperimentError('collection_deadline')
+                            return min(1500,contract.timeout_ms,left)
+                        if deadline<=clock():raise ExperimentError('collection_deadline')
+                        validate_chat_url(page.url)
                         config,contract,scope,offset=load_probe_config(root)
                         if config['chat_title']!=expected_title:
                             raise ExperimentError('session_title_config_mismatch')
                         title=page.locator(contract.chat_title) if contract.chat_title else None
                         if title is None or title.count()!=1 or title.inner_text()!=expected_title:
                             raise ExperimentError('selected_chat_title_mismatch')
-                        page.set_default_timeout(min(1500,contract.timeout_ms))
+                        page.set_default_timeout(hover_budget())
                         candidates=page.locator(contract.timeline).locator(contract.message).element_handles()
                         if len(candidates)>100:raise ExperimentError('probe_card_limit')
                         selected=next((n for n in candidates if n.evaluate('''(n, selector)=>{
@@ -116,7 +123,7 @@ def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
                             return n.isConnected && r.width>0 && r.height>0 && r.top>=Math.max(0,t.top) && r.bottom<=Math.min(innerHeight,t.bottom);
                         }''',contract.timeline)),None)
                         if selected is None:raise ExperimentError('probe_no_fully_visible_card')
-                        selected.hover(timeout=min(1500,contract.timeout_ms))
+                        selected.hover(timeout=hover_budget())
                     finally:
                         for candidate in candidates:candidate.dispose()
                         state['setup_action_ms']=state.get('setup_action_ms',0)+max(1,int((clock()-began)*1000));status()
