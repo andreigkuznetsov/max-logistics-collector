@@ -480,3 +480,153 @@ def test_manual_entrypoint_runs_one_synthetic_probe_without_sqlite(page,tmp_path
     report=json.loads(next((root/'reports').glob('*/report.json')).read_text(encoding='utf-8'))
     assert report['loading_check']['result']=='not_checked'
     assert report['command_outcome']=='browser_closed'
+
+
+def test_private_call_log_identifies_pointer_interception_not_generic_timeout(page,tmp_path):
+    from max_logistics_collector.private_files import private_directory
+    from max_logistics_collector.private_diagnostics import PrivateDiagnostics
+    directory=tmp_path/'private-log';private_directory(directory,exclusive=True)
+    a=adapter(page);a.diagnostics=PrivateDiagnostics(directory)
+    page.evaluate("document.body.insertAdjacentHTML('beforeend','<div style=\"position:fixed;inset:0;z-index:100\"></div>')")
+    node=page.locator('.message').first.element_handle()
+    try:
+        with pytest.raises(Exception):a._copy_key(node)
+    finally:node.dispose()
+    log=(directory/'failure-1.txt').read_text(encoding='utf-8')
+    assert 'stage=context_click' in log and 'intercepts pointer events' in log
+    context=json.loads((directory/'failure-1.json').read_text(encoding='utf-8'))
+    assert context['target']['connected'] is True
+
+
+def test_global_adapter_scroll_and_time_limits_prevent_more_input(page):
+    import time
+    a=adapter(page);a.scroll_limit=1
+    timeline=a._timeline();a._scroll(timeline)
+    with pytest.raises(ExperimentError,match='collection_scroll_limit'):a._scroll(timeline)
+    assert a.scrolls==1
+    a.deadline=time.monotonic()-1
+    node=page.locator('.message').first.element_handle()
+    try:
+        with pytest.raises(ExperimentError,match='collection_deadline'):a._copy_key(node)
+    finally:node.dispose()
+    assert page.evaluate('calls')==[]
+
+
+def test_real_adapter_delayed_history_replacement_two_passes_and_public_reopen(page,tmp_path):
+    from max_logistics_collector import period_trial as trial
+    from max_logistics_collector.max_browser import DomContract
+    from max_logistics_collector.storage import RequestedPeriod
+    browser=tmp_path/'browser';_session_config(browser)
+    root=tmp_path/'trial'
+    trial.prepare(root,browser,RequestedPeriod('2030-01-02T00:00+00:00','2030-01-03T00:00+00:00'),
+                  'PRIVATE-CHAT','PRIVATE-TITLE','+00:00')
+    root,info,_=trial._load(root)
+    directory,plan=trial.reserve_attempt(root,source_sha='a'*40)
+    page.set_content('''<meta charset="utf-8"><h1>PRIVATE-TITLE</h1>
+<style>#timeline{height:180px;overflow:auto}.card{height:60px}</style><div id="timeline"></div>
+<script>(()=>{
+const root=document.querySelector('#timeline');window.loads=0;
+function card(id,author) {return `<div class="card" data-id="${id}"><span class="text">PRIVATE-TEXT-${id}</span><time>09:05</time>${author?'<b>PRIVATE-AUTHOR</b>':''}</div>`;}
+root.innerHTML='<div style="height:400px"></div><div class="day">2030-01-02</div>'+card('A',true)+card('B',false);
+root.scrollTop=root.scrollHeight;
+root.addEventListener('scroll',()=>{if(root.scrollTop===0 && !window.loads){window.loads++;
+setTimeout(()=>{root.innerHTML='<div class="day">2030-01-01</div>'+card('C',true)+'<div class="day">2030-01-02</div>'+card('A',true)+card('B',false)},100)}});
+root.addEventListener('contextmenu',e=>{const n=e.target.closest('.card');if(!n)return;e.preventDefault();
+const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+b.onclick=async()=>{await navigator.clipboard.writeText('https://web.max.ru/test/PRIVATE-CHAT/'+n.dataset.id);b.remove()};document.body.append(b)});
+})();
+</script>''')
+    contract=DomContract(timeline='#timeline',message='.card',day='.day',text='.text',clock='time',author='b',
+        chat_title='h1',link_pattern=r'https://web\.max\.ru/test/(?P<chat>[^/]+)/(?P<message>[^/]+)',
+        timeout_ms=600,max_scrolls=5)
+    result=trial.execute(root,info,directory,plan,page,
+        {'chat_title':'PRIVATE-TITLE','ui_offset':'+00:00'},contract,
+        RunScope('max','max_link','PRIVATE-CHAT'),parse_offset('+00:00'),sample_check=False)
+    assert result['stop']=='two_passes_reopened' and page.evaluate('loads')==1
+    assert plan['public_reopen_verified'] is True and plan['unique_messages_all_attempts']==2
+    assert plan['observations_all_attempts']==4 and plan['versions_all_attempts']==2
+    assert plan['results_by_run'][str(plan['run_ids'][1])]=={'no_change':2}
+    table=json.loads((directory/'comparison.json').read_text(encoding='utf-8'))
+    assert len(table['rows'])==2 and table['manual_review']=='pending'
+    assert any('автор неизвестен' in ' '.join(row['issues']) for row in table['rows'])
+
+
+def test_public_merge_changes_missing_second_pass_and_escaped_manual_table(tmp_path):
+    from datetime import UTC,datetime
+    from max_logistics_collector.experiment import collect_two_passes
+    from max_logistics_collector.period_trial import snapshot,export_table
+    from max_logistics_collector.storage import MessageKey,MessageObservation,TextReading,RequestedPeriod,open_store
+    scope=RunScope('max','max_link','SYNTHETIC')
+    period=RequestedPeriod('2030-01-01T00:00+00:00','2030-01-02T00:00+00:00')
+    def observation(key,text):
+        return MessageObservation(MessageKey('max','max_link','SYNTHETIC',key),datetime.now(UTC),TextReading('complete',text))
+    class Source:
+        def read_pass(self,number):
+            if number==1:yield from (observation('A','<script>private</script>'),observation('B','same'))
+            else:yield from (observation('A','changed'),observation('C','new'))
+    runs=[];database=tmp_path/'messages.sqlite3'
+    with open_store(database,create=True) as store:
+        result=collect_two_passes(store,Source(),scope,period,allow_empty=True,require_common=False,run_started=runs.append)
+        before=snapshot(store,runs)
+    with open_store(database) as store:
+        after=snapshot(store,runs)
+        assert before==after
+        assert len(store.list_versions(MessageKey('max','max_link','SYNTHETIC','A')))==2
+        assert store.get_run(runs[1]).coverage_status=='unknown'
+    rows=export_table(after,runs,tmp_path)
+    assert result.first_count==2 and result.second_count==2 and result.second_results=={'updated':1,'inserted':1}
+    assert len(rows)==3
+    assert any('удаление не подтверждено' in ' '.join(row['issues']) for row in rows)
+    rendered=(tmp_path/'comparison.html').read_text(encoding='utf-8')
+    assert '<script>private</script>' not in rendered and '&lt;script&gt;' in rendered
+    assert json.loads((tmp_path/'comparison.json').read_text(encoding='utf-8'))['manual_review']=='pending'
+
+
+def test_three_trial_attempts_require_analysis_and_preserve_files(tmp_path):
+    from max_logistics_collector.period_trial import reserve_attempt
+    from max_logistics_collector.private_files import private_directory
+    root=tmp_path/'trial';private_directory(root,exclusive=True);private_directory(root/'attempts',exclusive=True)
+    first,_=reserve_attempt(root,source_sha='a'*40)
+    with pytest.raises(ExperimentError,match='retry_requires_analysis'):
+        reserve_attempt(root,source_sha='b'*40)
+    second,_=reserve_attempt(root,source_sha='b'*40,change_reason='synthetic established fix')
+    third,_=reserve_attempt(root,source_sha='c'*40,change_reason='synthetic second fix')
+    with pytest.raises(ExperimentError,match='trial_attempt_limit'):
+        reserve_attempt(root,source_sha='d'*40,change_reason='not allowed')
+    assert all((path/'attempt.json').exists() for path in (first,second,third))
+
+
+def test_private_failure_reports_survive_outer_exception_logging(tmp_path):
+    from max_logistics_collector.private_files import private_directory
+    from max_logistics_collector.private_diagnostics import PrivateDiagnostics
+    root=tmp_path/'private';private_directory(root,exclusive=True)
+    PrivateDiagnostics(root).failure('inner_copy',RuntimeError('synthetic inner'))
+    original=(root/'failure-1.txt').read_bytes()
+    PrivateDiagnostics(root).failure('outer_session',RuntimeError('synthetic outer'))
+    assert (root/'failure-1.txt').read_bytes()==original
+    assert 'outer_session' in (root/'failure-2.txt').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('empty',[False,True])
+def test_two_independent_passes_do_not_require_old_counts_or_common_keys(tmp_path,empty):
+    from datetime import UTC,datetime
+    from max_logistics_collector.experiment import collect_two_passes
+    from max_logistics_collector.storage import MessageKey,MessageObservation,TextReading,RequestedPeriod,open_store
+    scope=RunScope('max','max_link','SYNTHETIC')
+    class Source:
+        def read_pass(self,number):
+            if not empty:
+                yield MessageObservation(MessageKey('max','max_link','SYNTHETIC',str(number)),
+                    datetime.now(UTC),TextReading('complete','synthetic'))
+    with open_store(tmp_path/'data.sqlite3',create=True) as store:
+        result=collect_two_passes(store,Source(),scope,
+            RequestedPeriod('2030-01-01T00:00+00:00','2030-01-02T00:00+00:00'),allow_empty=True,require_common=False)
+        assert result.common_count==0 and result.first_count==(0 if empty else 1)
+        assert store.get_run(result.run_ids[1]).coverage_status=='unknown'
+
+
+def test_selector_validation_reports_only_counts(page):
+    from max_logistics_collector.history_probe_session import selector_counts
+    result=selector_counts(page,adapter(page).contract)
+    assert result['timeline_count']==1 and len(result['cards'])==3
+    assert 'PRIVATE' not in json.dumps(result)

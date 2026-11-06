@@ -60,7 +60,7 @@ def _loading_check(samples):
             'meaning': 'ui_candidates_only_not_causal_history_request_or_exhaustion'}
 
 
-def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000, active_grace_ms=3000,
+def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000, active_grace_ms=3000, sample_only=False,
           copy_ms=1500, clock=time.monotonic, deadline=None, save=lambda report: None):
     """One container-top attempt and one coordinate return; no repeated edge search.
 
@@ -183,6 +183,10 @@ def probe(adapter, *, loading=None, end=None, budget_s=60, wait_ms=2000, active_
                 candidate.dispose()
         report['preflight_signals'].append(signals())
         previous = window()
+        if sample_only:
+            report['stop']='initial_sample_verified'
+            report['stage']='finished'
+            return report
         seen = set(previous)
         remaining()
         origin = adapter._timeline().evaluate('n => n.scrollTop')

@@ -37,8 +37,22 @@ def structure(page, expected_title):
     return result
 
 
+def selector_counts(page,contract):
+    """Validate configured structure without reading message fields or identities."""
+    roots=page.locator(contract.timeline)
+    if roots.count()!=1:return {'timeline_count':roots.count()}
+    return roots.evaluate('''(root,c)=>({timeline_count:1,
+        day_nodes:root.querySelectorAll(c.day).length,
+        cards:[...root.querySelectorAll(c.message)].slice(0,100).map((n,index)=>({index,
+            clock:n.querySelectorAll(c.clock).length,text:n.querySelectorAll(c.text).length,
+            author:c.author===null?null:n.querySelectorAll(c.author).length,
+            menu:c.menu===null?null:n.querySelectorAll(c.menu).length}))})''',
+        {'day':contract.day,'message':contract.message,'clock':contract.clock,
+         'text':contract.text,'author':contract.author,'menu':contract.menu_button})
+
+
 def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
-                   command=input, emit=print, clock=time.monotonic):
+                   command=input, emit=print, clock=time.monotonic, operation=None):
     """Input commands contain no credentials. All failures terminate; run is consumed once."""
     ready = False
     inspections = 0
@@ -51,12 +65,21 @@ def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
     emit(json.dumps({'code': 'manual_login_wait', 'directory': str(directory)}))
     while True:
         action = command().strip()
-        if action == 'cancel':
+        if action == 'status':
+            # Presence comparison only; no credentials or snapshots while logged out.
+            try:
+                config, contract, scope, offset=load_probe_config(root)
+                title=page.locator(contract.chat_title)
+                matched=title.count()==1 and title.is_visible() and title.inner_text()==expected_title
+                emit(json.dumps({'code':'target_ready' if matched else 'manual_action_needed'}))
+            except BaseException:
+                emit('{"code":"manual_action_needed"}')
+        elif action == 'cancel':
             state['stage']='cancelled_before_probe'; status(); return None
         if action == 'ready':
             ready=True; state['stage']='manual_setup'; status()
             emit('{"code":"manual_ready"}')
-        elif action == 'inspect' and ready:
+        elif action in ('inspect','validate') and ready:
             if inspections >= 5:
                 state['stage']='setup_inspection_limit';status()
                 raise ExperimentError('setup_inspection_limit')
@@ -64,6 +87,9 @@ def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
             state['setup_inspections']=inspections;status()
             try:
                 snapshot=structure(page, expected_title)
+                if action=='validate':
+                    config,contract,scope,offset=load_probe_config(root)
+                    snapshot['configured_selector_counts']=selector_counts(page,contract)
             except BaseException:
                 state['stage']='setup_inspection_failed';status();raise
             (directory/f'setup-{inspections}.json').write_text(json.dumps(snapshot,indent=2),encoding='utf-8')
@@ -77,6 +103,9 @@ def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
                     raise ExperimentError('session_title_config_mismatch')
                 state['stage']='probe'; status()
                 save({'format':1,'stage':'preflight','stop':'probe_not_completed'})
+                if operation is not None:
+                    result=operation(page,config,contract,scope,offset)
+                    state['stage']='operation_finished';status();return result
                 deadline = clock() + max(0,60-startup_s)
                 result=probe(BrowserAdapter(page,contract,scope,None,offset,expected_title=expected_title),
                     loading=config.get('loading'),end=config.get('end'),deadline=deadline,save=save,clock=clock)

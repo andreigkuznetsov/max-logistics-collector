@@ -170,12 +170,38 @@ def browser_session(profile, chat_url, *, deadline=None):
 
 
 class BrowserAdapter:
-    def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None):
+    def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
+                 deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False):
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
         self.offset = offset
         self.clock = clock or (lambda: datetime.now(UTC))
         self.keys = set()
         self.expected_title = expected_title
+        self.deadline, self.scroll_limit, self.diagnostics = deadline, scroll_limit, diagnostics
+        self.scrolls = 0
+        self.pass_stops = {}
+        self.require_period_guide = require_period_guide
+
+    def _budget(self):
+        value = self.contract.timeout_ms
+        if self.deadline is not None:
+            value = min(value, (self.deadline-time.monotonic())*1000)
+        if value <= 0:
+            raise ExperimentError('collection_deadline')
+        self.page.set_default_timeout(value)
+        return value
+
+    def _event(self, stage, **details):
+        if self.diagnostics is not None:
+            self.diagnostics.event(stage, **details)
+
+    def _scroll(self, timeline, *, newest=False):
+        self._budget()
+        if self.scroll_limit is not None and self.scrolls >= self.scroll_limit:
+            raise ExperimentError('collection_scroll_limit')
+        self.scrolls += 1
+        self._event('history_scroll', number=self.scrolls, newest=newest)
+        timeline.evaluate('(node, newest) => { node.scrollTop = newest ? node.scrollHeight : 0; }', newest)
 
     def preflight(self, *, selected_node=None):
         timeline = self._timeline()
@@ -246,7 +272,13 @@ class BrowserAdapter:
         # The local marker survives controls rerenders, but a lost card is unsafe
         # to recover without a source identity and must fail closed.
         token = str(uuid4())
-        deadline = time.monotonic() + self.contract.timeout_ms / 1000
+        deadline = time.monotonic() + self._budget() / 1000
+        stage = 'target_binding'
+        def action(name, callback):
+            nonlocal stage
+            stage = name
+            self._event(name)
+            return callback()
         timeline = self._timeline()
         marked = node.evaluate('''(node, token) => {
             if (!node.isConnected || node.hasAttribute('data-e1-copy-target')) return false;
@@ -273,6 +305,7 @@ class BrowserAdapter:
         interaction = None
 
         def copy():
+            nonlocal stage
             check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
             # Never reuse an action left by a prior, uncertain menu opening.
@@ -281,7 +314,7 @@ class BrowserAdapter:
             for attempt in range(3):
                 check_target()
                 if not self.contract.menu_button:
-                    target.click(button='right', timeout=remaining())
+                    action('context_click', lambda: target.click(button='right', timeout=remaining()))
                     break
                 buttons = target.locator(self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
@@ -293,9 +326,9 @@ class BrowserAdapter:
 
                 hover_completed = False
                 try:
-                    target.hover(timeout=attempt_remaining())
+                    action('hover', lambda: target.hover(timeout=attempt_remaining()))
                     hover_completed = True
-                    buttons.first.wait_for(state='visible', timeout=attempt_remaining())
+                    action('controls_visible', lambda: buttons.first.wait_for(state='visible', timeout=attempt_remaining()))
                     check_target()
                     count = buttons.count()
                     if count > 1:
@@ -303,7 +336,7 @@ class BrowserAdapter:
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
-                    buttons.click(timeout=attempt_remaining())
+                    action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
                     break
                 except BrowserError as error:
                     check_target()
@@ -326,10 +359,11 @@ class BrowserAdapter:
             else:
                 raise ExperimentError('menu_rerender_limit')
             check_target()
-            item.wait_for(state='visible', timeout=remaining())
+            action('copy_action_visible', lambda: item.wait_for(state='visible', timeout=remaining()))
             if item.count() != 1:
                 raise ExperimentError('copy_action_not_unique')
-            item.click(timeout=remaining())
+            action('copy_action_click', lambda: item.click(timeout=remaining()))
+            stage = 'clipboard_freshness'
             check_target()
 
         try:
@@ -355,6 +389,10 @@ class BrowserAdapter:
             check_target()
             remaining()
             return key
+        except BaseException as error:
+            if self.diagnostics is not None:
+                self.diagnostics.failure(stage, error, self.page, timeline, node)
+            raise
         finally:
             if interaction is not None:
                 try:
@@ -389,11 +427,11 @@ class BrowserAdapter:
         from playwright.sync_api import TimeoutError as BrowserTimeout
         for _ in range(self.contract.max_scrolls):
             before = timeline.inner_text()
-            timeline.evaluate('(node) => { node.scrollTop = node.scrollHeight; }')
+            self._scroll(timeline, newest=True)
             try:
                 self.page.wait_for_function(
                     '([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[self.contract.timeline, before], timeout=self.contract.timeout_ms)
+                    arg=[self.contract.timeline, before], timeout=self._budget())
             except BrowserTimeout:
                 break  # Quiet DOM is not proof of reaching the true newest message.
 
@@ -406,6 +444,8 @@ class BrowserAdapter:
         self._seek_newest(timeline)
         seen = {}
         for step in range(c.max_scrolls):
+            self._budget()
+            self._event('read_window', pass_number=number, window=step)
             batch_text = timeline.inner_text()
             day = None  # Never inherit a day across recycled DOM batches.
             oldest = None
@@ -418,6 +458,7 @@ class BrowserAdapter:
                 raise ExperimentError('empty_timeline_or_dom_changed')
             try:
                 for node in nodes:
+                    self._budget()
                     if node.evaluate('(node, selector) => node.matches(selector)', c.day):
                         day = parse_day(node.inner_text(), self.clock().astimezone(self.offset), c.calendar_year)
                         oldest = day if oldest is None else min(oldest, day)
@@ -449,6 +490,8 @@ class BrowserAdapter:
                 for node in nodes:
                     node.dispose()
             if oldest is not None and oldest < self.period.requested_from.astimezone(self.offset).date():
+                self.pass_stops[number] = 'older_day_guide_reached'
+                self._event('pass_stop', pass_number=number, reason=self.pass_stops[number])
                 break
             if timeline.inner_text() != batch_text:
                 # Copy/menu auto-scroll may already have loaded another batch.
@@ -456,11 +499,18 @@ class BrowserAdapter:
                 continue
             # Bounded scroll/loading wait; a timeout is not proof of history end.
             before = timeline.inner_text()
-            timeline.evaluate('(node) => { node.scrollTop = 0; }')
+            self._scroll(timeline)
             try:
                 self.page.wait_for_function(
                     '([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[c.timeline, before], timeout=c.timeout_ms)
+                    arg=[c.timeline, before], timeout=self._budget())
             except BrowserTimeout:
+                self.pass_stops[number] = 'quiet_dom_not_history_end'
+                self._event('pass_stop', pass_number=number, reason=self.pass_stops[number])
                 break
+        else:
+            self.pass_stops[number] = 'window_limit_not_history_end'
+            self._event('pass_stop', pass_number=number, reason=self.pass_stops[number])
         # No amount of scrolling here is evidence of complete coverage.
+        if self.require_period_guide and self.pass_stops.get(number)!='older_day_guide_reached':
+            raise ExperimentError('period_lower_guide_not_reached')
