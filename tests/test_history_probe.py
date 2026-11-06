@@ -1458,3 +1458,88 @@ def test_explicit_author_structure_distinguishes_own_header_from_quote(page,tmp_
     assert cards[1]['configured_headers']==[]  # QUOTE-OTHER is never an own-header match.
     assert all(len(card['avatar_triggers'])==1 for card in cards)
     assert cards[0]['configured_headers'][0]['chain'][-1]['tag']=='DIV'
+
+
+def media_author_page(page):
+    a=author_page(page)
+    page.evaluate('''()=>{
+        window.controlInputs=[];window.contextInputs=[];
+        document.addEventListener('contextmenu',e=>{const n=e.target.closest('.message');
+            if(n)contextInputs.push({id:n.dataset.id,trusted:e.isTrusted});},true);
+        const old=render;window.render=()=>{old();
+            const media=document.querySelector('[data-id=A]');
+            media.insertAdjacentHTML('beforeend','<img class="image" style="width:180px;height:120px">');
+            media.style.height='700px';
+            document.querySelectorAll('.message').forEach(n=>{
+                const b=document.createElement('button');b.className='menu-trigger';b.textContent='Menu';
+                b.onclick=()=>{controlInputs.push(n.dataset.id);
+                    if(n.querySelector('img.image'))return;
+                    n.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));};n.append(b);});
+        };render();}''')
+    a.contract=replace(a.contract,menu_button='.menu-trigger',context_target=':scope > .text')
+    return a
+
+
+def test_media_controls_symptom_old_path_stops_without_retry(page,tmp_path):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    a=media_author_page(page);directory=tmp_path/'old-media';private_directory(directory,exclusive=True)
+    a.diagnostics=PrivateDiagnostics(directory)
+    with pytest.raises(BrowserTimeout,match='visible'):a.preflight()
+    assert page.evaluate('controlInputs')==['A'] and page.evaluate('contextInputs')==[]
+
+
+def test_native_media_context_full_author_passes_and_public_reopen(page,tmp_path):
+    from max_logistics_collector import period_trial as trial
+    from max_logistics_collector.storage import MessageObservation,TextReading,MessageTimeReading,MessageKey
+    from datetime import datetime,UTC
+    a=media_author_page(page);a.contract=replace(a.contract,context_media='img.image')
+    a.author_contract=replace(a.author_contract,verify_headers=True)
+    browser=tmp_path/'browser';_session_config(browser);root=tmp_path/'trial'
+    trial.prepare(root,browser,a.period,'PRIVATE-CHAT','PRIVATE-TITLE','+03:00');root,info,_=trial._load(root)
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        prior=store.start_run(a.scope,'browser',a.period)
+        for key in ('A','B'):
+            store.observe(prior,key,MessageObservation(MessageKey('max','max_link','PRIVATE-CHAT',key),datetime.now(UTC),
+                TextReading('complete','BODY-'+key),None,MessageTimeReading('09:05','2030-01-02T09:05','minute',None)))
+        store.finish_run(prior,'succeeded',coverage_status='unknown')
+    info['run_ids'].append(prior);trial._json(root/'trial.json',info)
+    directory,plan=trial.reserve_attempt(root,source_sha='a'*40)
+    trial.execute(root,info,directory,plan,page,{'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'},a.contract,a.scope,a.offset,
+                  sample_check=False,author_contract=a.author_contract)
+    assert plan['results_by_run'][str(plan['run_ids'][0])]=={'updated':2}
+    assert plan['results_by_run'][str(plan['run_ids'][1])]=={'no_change':2}
+    assert page.evaluate("controlInputs.every(id=>id==='B')")
+    assert page.evaluate("contextInputs.some(e=>e.id==='A') && contextInputs.filter(e=>e.id==='A').every(e=>e.trusted)")
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        for key in ('A','B'):
+            versions=store.list_versions(MessageKey('max','max_link','PRIVATE-CHAT',key))
+            assert len(versions)==2 and versions[-1].author_name=='AUTHOR-'+key
+            assert versions[-1].last_content_change_detected_at is None
+        assert all(store.get_run(r).status=='succeeded' for r in plan['run_ids'])
+    assert page.evaluate('opens')==['A','B','A','B']  # Own headers are independently checked against own profiles too.
+
+
+def test_media_selector_is_native_scoped_and_cleaned_on_failure(page):
+    from playwright.sync_api import Error as BrowserError
+    a=media_author_page(page);a.contract=replace(a.contract,context_media='xpath=..')
+    with pytest.raises(BrowserError):a.preflight()
+    assert page.evaluate('controlInputs')==[] and page.evaluate('contextInputs')==[]
+    assert page.locator('[data-e1-copy-target]').count()==0
+
+
+def test_own_header_profile_conflict_never_accepts_quote_or_guessed_name(page):
+    a=author_page(page);a.author_contract=replace(a.author_contract,verify_headers=True)
+    page.evaluate('''()=>{const old=openPerson;window.openPerson=id=>{old(id);if(id==='A')document.querySelector('#profile .name').textContent='OTHER-PROFILE';};}''')
+    with pytest.raises(ExperimentError,match='author_profile_header_conflict'):list(a.read_pass(1))
+    assert page.evaluate('opens')==['A'] and page.evaluate('profileCloses')==1
+    assert not a.author_outcomes
+
+
+def test_profile_verification_rejects_misconfigured_quote_author_selector(page):
+    a=author_page(page);a.contract=replace(a.contract,author='blockquote .name')
+    a.author_contract=replace(a.author_contract,verify_headers=True)
+    stream=a.read_pass(1);first=next(stream)
+    assert first.key.source_message_id=='A' and json.loads(first.payload())['author']['name']=='AUTHOR-A'
+    with pytest.raises(ExperimentError,match='author_profile_header_conflict'):next(stream)
+    assert not any(key.source_message_id=='B' for _,key in a.author_outcomes)
+    assert page.evaluate('opens')==['A','B'] and page.evaluate('profileCloses')==2

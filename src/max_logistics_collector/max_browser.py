@@ -46,12 +46,13 @@ class DomContract:
     timeout_ms: int = 5000
     chat_title: str | None = None
     context_target: str | None = None
+    context_media: str | None = None
 
     def __post_init__(self):
         for name in ('timeline', 'message', 'day', 'text', 'clock', 'link_pattern'):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ExperimentError('invalid_dom_contract')
-        for name in ('author', 'empty_text', 'partial_text', 'menu_button', 'chat_title', 'context_target'):
+        for name in ('author', 'empty_text', 'partial_text', 'menu_button', 'chat_title', 'context_target', 'context_media'):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ExperimentError('invalid_dom_contract')
@@ -388,6 +389,8 @@ class BrowserAdapter:
                 raise ExperimentError('message_target_not_unique')
 
         interaction = None
+        media_context = False
+        use_controls = bool(self.contract.menu_button)
 
         def copy():
             nonlocal stage
@@ -398,9 +401,9 @@ class BrowserAdapter:
                 raise ExperimentError('copy_menu_already_open')
             for attempt in range(3):
                 check_target()
-                if not self.contract.menu_button:
+                if not use_controls:
                     hit = target
-                    if self.contract.context_target:
+                    if self.contract.context_target and not media_context:
                         # Native CSS query returns descendants only, unlike a
                         # Playwright selector engine (e.g. xpath=..). Keep this
                         # exact handle through input; never resolve a new card.
@@ -418,6 +421,8 @@ class BrowserAdapter:
                             region.dispose()
                     else:
                         action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                    if self.diagnostics is not None:
+                        self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 buttons = target.locator(self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
@@ -473,7 +478,12 @@ class BrowserAdapter:
 
         try:
             check_target()
-            if self.contract.menu_button:
+            if self.contract.context_media:
+                # Native descendant evidence selects an input path, never identity.
+                media_context=node.evaluate('(n,s)=>n.querySelector(s)!==null',self.contract.context_media)
+                if media_context:use_controls=False
+            self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
+            if use_controls:
                 interaction = node.evaluate_handle('''(node, selector) => {
                     const state = {inputStarted: false};
                     const input = event => {
@@ -587,7 +597,7 @@ class BrowserAdapter:
                                 raise ExperimentError('author_changed_inside_pass')
                             continue
                         author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
-                        if resolver is not None and author is None:
+                        if resolver is not None and (author is None or self.author_contract.verify_headers):
                             # Dispose ALL old-window handles before any profile
                             # input, including the current one. Only plain key /
                             # field/date values cross that UI boundary.

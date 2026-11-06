@@ -229,3 +229,50 @@ header к sender или quote. Сходство CSS не является док
 Сначала факты о header/menu, затем обоснованное исправление и review перед
 второй попыткой с Store. Остальные бюджеты не увеличиваются. Диагностика входит
 в лимит3; прежние2попытки и все данные сохраняются. Author-review pending.
+
+## Факты первой новой диагностики и выбор существующего context пути
+
+На96c5 первая новая попытка уложилась в nav60s/4goto и diagnostic30s/100cards,
+подтвердила auto-chat/fullID, открыла/закрыла профиль и снова остановилась в
+copy_action_visible полного refind. Новые after-controls и failure snapshots:
+controls connected, click завершён; видимого exact copy item нет, в copy-texts
+только toast прошлых успешных копирований. Full page screenshot не показывает
+меню и за пределами timeline. Portal-гипотеза не подтвердилась для этого запуска;
+внутренняя причина неоткрытия меню остаётся неизвестной. Store snapshot сохранён
+и не изменён, run_ids=[]; использовано1/3новых попыток. Старые2не удалены.
+
+Фактический проблемный target — большая медиа-карточка, center-hit IMG с классом
+image внутри того же connected node. Для неё вводится opt-in context_media CSS:
+нативный querySelector **внутри привязанной карточки** выбирает способ ввода до
+первого click. Если media-признак найден, используется существующий обычный
+right-click по самой pinned карточке; иначе остаётся прежний hover/controls.
+Это не fallback после неизвестного ввода и не выбор другого сообщения. Text-only
+context_target не применяется к media-card. Затем прежний exact copy-action,
+nonce/fresh clipboard/full chat+message key, общий1500ms и stop rules неизменны.
+По умолчанию context_media=None, прежние контракты не переключаются.
+
+Synthetic reproducer моделирует подтверждённый симптом: primary media-controls
+не показывает copy menu. Старый путь останавливается без повтора; opt-in native
+right-click той же карточки открывает message menu и проходит весь preflight,
+profile open/close/full refind, два Store-прохода, repeat no_change и public reopen.
+Native input проверяется по isTrusted; цитата другого автора не присваивается.
+Невалидный media CSS не может выйти из карточки и не оставляет marker. Это
+обоснованная проверка альтернативного существующего ввода, а не утверждение
+внутренней причины MAX или уже подтверждённой реальной работоспособности.
+
+Private header metadata показывает прямую цепочку own-header/button/bubbleContent,
+без quote ancestor в записанной цепочке; подозрение на ошибочный CSS не объявляется
+доказанной ошибкой. Доступные message attrs — role и виртуальный data-index у
+родителя; source identity из них не установлена, positional ID не используется.
+Свежие ссылки после profile остаются обязательными. Group-контейнеры в данном
+окне имели по одному message node: наследование по этим данным не включается.
+
+Для реальной приёмки дополнительно включается opt-in verify_headers: даже
+непустой own-header сверяется с профилем аватара этой карточки и fresh-key refind.
+До/после-profile header не должен противоречить profile-name; конфликт останавливает
+операцию до принятия имени, а не исправляется предположением. Совпавший собственный
+header сохраняет origin message_header с отдельным profile-verified событием;
+при отсутствии собственного имени используется origin profile. Второй проход
+заново открывает профили, без переноса author cache. По умолчанию флаг выключен,
+предыдущие контракты не меняются. Это закрывает фактическую проверку header/profile
+без вывода о quote по одному сходству CSS и не переписывает конфликтующие Store имена.

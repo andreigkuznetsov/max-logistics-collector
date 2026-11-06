@@ -15,8 +15,10 @@ class AuthorContract:
     group:str|None=None
     group_first:str|None=None
     group_last:str|None=None
+    verify_headers:bool=False
 
     def __post_init__(self):
+        if type(self.verify_headers) is not bool:raise ExperimentError('invalid_author_contract')
         for name in ('avatar','profile','profile_name','profile_close'):
             if not isinstance(getattr(self,name),str) or not getattr(self,name).strip():
                 raise ExperimentError('invalid_author_contract')
@@ -167,7 +169,7 @@ class AuthorResolver:
         a=self.a;node,fields=self.find(key,fingerprint)
         avatar=None;profile=None;name=None;reason=None
         try:
-            if fields[1] and fields[1].strip():
+            if fields[1] and fields[1].strip() and not self.c.verify_headers:
                 self.record(key,'message_header');return AuthorReading(fields[1],'message_header')
             avatar=one(node,self.c.avatar,optional=True,reason='author_avatar_not_unique')
             if avatar is None or not avatar.is_visible():
@@ -227,11 +229,14 @@ class AuthorResolver:
                 raise ExperimentError('author_chat_not_restored')
         restored,after=self.find(key,fingerprint,complete=True)
         try:
-            if name and after[1] and after[1].strip() and after[1].strip()!=name.strip():
+            if name and any(header and header.strip() and header.strip()!=name.strip() for header in (fields[1],after[1])):
                 raise ExperimentError('author_profile_header_conflict')
         finally:restored.dispose()
         if reason:self.record(key,reason=reason);return None
-        self.record(key,'profile');return AuthorReading(name,'profile')
+        origin='message_header' if fields[1] and fields[1].strip() and after[1] and after[1].strip() else 'profile'
+        self.record(key,origin)
+        if origin=='message_header':a._event('author_header_profile_verified',source_message_id=key.source_message_id,pass_number=self.pass_number)
+        return AuthorReading(after[1] if origin=='message_header' else name,origin)
 
 
 def profile_structure(adapter,directory,known_name=None,*,avatar_selector=None):
