@@ -1310,3 +1310,21 @@ def test_profile_calibration_unknown_header_preserves_full_structural_chains(pag
               profile_close=':scope > .profile-toolbar button.close')
     assert finish_profile_setup(a,directory,c,context)['return_identity_confirmed']
     assert page.evaluate('opens')==['A'] and page.evaluate('profileCloses')==1
+
+
+def test_profile_return_stops_if_unrelated_card_has_no_copy_action(page,tmp_path):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    a=author_page(page);directory=tmp_path/'return-stop';private_directory(directory,exclusive=True)
+    a.diagnostics=PrivateDiagnostics(directory)
+    # Model only the observed symptom: after close an unrelated card's input
+    # does not expose the copy action. This does not assert why MAX did so.
+    page.evaluate('''()=>document.addEventListener('contextmenu',e=>{
+        if(profileCloses && e.target.closest('.message')?.dataset.id==='A')e.stopImmediatePropagation();
+    },true)''')
+    stream=a.read_pass(1)
+    assert next(stream).key.source_message_id=='A'
+    with pytest.raises(BrowserTimeout,match='visible'):next(stream)
+    assert page.evaluate('opens')==['B'] and page.evaluate('profileCloses')==1
+    assert not any(key.source_message_id=='B' for _,key in a.author_outcomes)
+    failures=list(directory.glob('failure-*.json'))
+    assert any(json.loads(p.read_text(encoding='utf-8'))['stage']=='copy_action_visible' for p in failures)
