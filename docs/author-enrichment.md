@@ -283,3 +283,35 @@ Private author_profile_evidence сохраняется до close: исходн�
 внешней private диагностике, не содержимое публичного отчёта. Полный новый
 workflow проверяется с verify_headers; одно совпадение названия/текста не заменяет
 fresh full key. Старый source-UI internal menu cause по-прежнему не установлен.
+
+## Исправление области ввода и локальная группа перед последней попыткой
+
+Вторая новая попытка на43adff: профиль открыт/имя прочитано/close выполнен,
+refind остановился в copy_action_visible после media_context. Run5 завершён
+failed/unknown с0observations; второй проход не начат, прежние14/30/14 сохранены.
+Defect media input: код игнорировал уже откалиброванный context_target и нажимал
+всю wrapper. Сохранённый center-hit — сам DIV.messageWrapper, не message content;
+это геометрический снимок, не запись pointer-событий. Теперь правый click идёт
+только по единственному native-CSS context_target **в этой же pinned карточке**.
+Отсутствующий/неоднозначный caption вызывает stop до ввода, без fallback на wrapper.
+На прежнем43adff новый end-to-end caption-target regression воспроизводит timeout;
+это подтверждает дефект области в коде, не внутреннюю причину первого controls.
+
+В сохранённом DOM29карточек,3безheader/avatar имеют --last без --first в отдельных
+виртуальных item; общего multi-card block нет. Добавлен отдельный opt-in sequence
+контракт: root/item/card и first/last markers. Native proof требует законченные
+first..last границы, прямые соседние item одного root, по1полной карточке на item,
+непрерывные data-index, отсутствие separator/loading/unknown item внутри и одну
+дату owner/target. data-index используется только для отказа при разрыве, **не**
+как message identity. Group owner и target подтверждаются разными свежими полными
+source keys; оба connected, поля/дата неизменны, весь structural/name proof повторён
+после owner-copy. Изменение/перестановка/двойнойkey останавливают операцию.
+
+Имя берётся только из plain evidence владельца, подтверждённого собственным
+профилем в **этом** read_pass; требуются тот же owner key и fingerprint. Sequence
+режим требует verify_headers=True. Цитаты не участвуют, transitive group-owner
+cache не принимается. При отсутствии owner evidence возвращается конкретный
+unknown, не имя соседней карточки. Cache содержит AuthorReading/поля, не handles,
+создаётся заново на каждом проходе. После всех profile open/close сохраняется
+прежний fresh full-key refind. Реальную работу sequence-ветви ещё предстоит
+подтвердить в последней разрешённой попытке; synthetic тесты этого не заменяют.

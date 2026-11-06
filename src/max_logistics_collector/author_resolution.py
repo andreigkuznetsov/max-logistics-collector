@@ -16,6 +16,9 @@ class AuthorContract:
     group_first:str|None=None
     group_last:str|None=None
     verify_headers:bool=False
+    group_sequence:str|None=None
+    group_item:str|None=None
+    group_card:str|None=None
 
     def __post_init__(self):
         if type(self.verify_headers) is not bool:raise ExperimentError('invalid_author_contract')
@@ -24,9 +27,17 @@ class AuthorContract:
                 raise ExperimentError('invalid_author_contract')
         if self.unavailable is not None and (not isinstance(self.unavailable,str) or not self.unavailable.strip()):
             raise ExperimentError('invalid_author_contract')
-        group=[self.group,self.group_first,self.group_last]
-        if any(x is not None for x in group) and not all(isinstance(x,str) and x.strip() for x in group):
-            raise ExperimentError('incomplete_author_group_contract')
+        if self.group_sequence is not None:
+            if self.group is not None:raise ExperimentError('conflicting_author_group_modes')
+            if not all(isinstance(x,str) and x.strip() for x in
+                (self.group_sequence,self.group_item,self.group_card,self.group_first,self.group_last)):
+                raise ExperimentError('incomplete_author_group_contract')
+            if not self.verify_headers:raise ExperimentError('sequence_group_requires_profile_verification')
+        else:
+            if self.group_item is not None or self.group_card is not None:raise ExperimentError('incomplete_author_group_contract')
+            group=[self.group,self.group_first,self.group_last]
+            if any(x is not None for x in group) and not all(isinstance(x,str) and x.strip() for x in group):
+                raise ExperimentError('incomplete_author_group_contract')
 
 
 def one(root,selector,*,optional=False,reason='author_element_not_unique'):
@@ -46,9 +57,43 @@ def one(root,selector,*,optional=False,reason='author_element_not_unique'):
     return node
 
 
+_SEQUENCE_OWNER_JS='''(target,c)=>{
+    const root=target.closest(c.root),item=target.closest(c.item);
+    if(!target.isConnected || !root || !item || item.parentElement!==root)return null;
+    const cardOf=p=>{
+        if(!p || p.parentElement!==root || !p.matches(c.item) || p.querySelector(c.day))return null;
+        const cards=[...p.querySelectorAll(c.card)];
+        return cards.length===1 && cards[0].closest(c.item)===p && cards[0].matches(c.message)?cards[0]:null;
+    };
+    let start=item,owner=null;
+    for(let count=0;count<100;count++){
+        const card=cardOf(start);if(!card)return null;
+        if(card.matches(c.first)){owner=card;break;}
+        const previous=start.previousElementSibling,previousCard=cardOf(previous);
+        if(!previousCard || previousCard.matches(c.last))return null;
+        start=previous;
+    }
+    if(!owner || owner===target || (c.owner && owner!==c.owner))return null;
+    const members=[];let previousIndex=null,ended=false;
+    for(let p=start,count=0;p && count<100;p=p.nextElementSibling,count++){
+        const card=cardOf(p),raw=p.getAttribute('data-index');
+        if(!card || (members.length && card.matches(c.first)) || !/^[0-9]+$/.test(raw||''))return null;
+        const index=Number(raw);
+        if(!Number.isSafeInteger(index) || (previousIndex!==null && index!==previousIndex+1))return null;
+        const headers=c.author?[...card.querySelectorAll(c.author)]:[];
+        if(headers.length>1 || (c.name && headers.some(h=>h.innerText.trim() && h.innerText.trim()!==c.name.trim())))return null;
+        previousIndex=index;members.push(card);
+        if(card.matches(c.last)){ended=true;break;}
+    }
+    return ended && members.length>1 && members.includes(target)?owner:null;
+}'''
+
+
 class AuthorResolver:
-    def __init__(self,adapter,contract,pass_number):
+    def __init__(self,adapter,contract,pass_number,*,known_authors=None):
         self.a=adapter;self.c=contract;self.pass_number=pass_number
+        self.known_authors=known_authors if known_authors is not None else {}
+        self.group_unknown_reason=None
 
     def record(self,key,origin=None,reason=None):
         self.a.author_outcomes[(self.pass_number,key)]={'origin':origin,'unknown_reason':reason}
@@ -101,6 +146,7 @@ class AuthorResolver:
 
     def _group_name(self,node,key,fingerprint):
         a=self.a;c=self.c
+        if c.group_sequence is not None:return self._sequence_group_name(node,key,fingerprint)
         if c.group is None:return None
         group=node.evaluate_handle('(n,s)=>n.closest(s)',c.group)
         element=group.as_element()
@@ -158,6 +204,44 @@ class AuthorResolver:
             if owner is not None:owner.dispose()
             group.dispose()
 
+    def _sequence_group_name(self,node,key,fingerprint):
+        """Explicit UI bounds + complete adjacent slots; identities come from links."""
+        a=self.a;c=self.c;a._budget();self.group_unknown_reason='group_sequence_not_confirmed'
+        options={'root':c.group_sequence,'item':c.group_item,'card':c.group_card,
+            'message':a.contract.message,'day':a.contract.day,'first':c.group_first,
+            'last':c.group_last,'author':a.contract.author,'owner':None,'name':None}
+        proof=node.evaluate_handle(_SEQUENCE_OWNER_JS,options);owner=proof.as_element()
+        if owner is None:proof.dispose();return None
+        try:
+            owner_day=a._day_for(owner)
+            if owner_day!=a._day_for(node):
+                self.group_unknown_reason='group_day_context_not_confirmed';return None
+            owner_fields=a._fields(owner,day=owner_day)
+            owner_fingerprint=(owner_fields[0],owner_fields[2],owner_day)
+            owner_key=a._copy_key(owner)
+            if owner_key==key:raise ExperimentError('author_group_target_ambiguous')
+            evidence=self.known_authors.get(owner_key)
+            if evidence is None or evidence[0].origin not in ('profile','message_header'):
+                self.group_unknown_reason='group_owner_author_not_confirmed_in_pass';return None
+            if evidence[1]!=owner_fingerprint:raise ExperimentError('author_group_owner_changed')
+            name=evidence[0].name
+            if (not owner.evaluate('n=>n.isConnected') or not node.evaluate('n=>n.isConnected')
+                    or a._fields(owner)!=owner_fields or a._day_for(owner)!=owner_day):
+                raise ExperimentError('author_group_changed')
+            current=a._fields(node)
+            if (current[0],current[2],a._day_for(node))!=fingerprint:raise ExperimentError('author_group_changed')
+            options.update(owner=owner,name=name)
+            after=node.evaluate_handle(_SEQUENCE_OWNER_JS,options)
+            try:
+                if after.as_element() is None:raise ExperimentError('author_group_changed')
+            finally:after.dispose()
+            a._event('author_sequence_group_evidence',pass_number=self.pass_number,
+                source_message_id=key.source_message_id,owner_source_message_id=owner_key.source_message_id,
+                owner_origin=evidence[0].origin)
+            self.group_unknown_reason=None
+            return name
+        finally:proof.dispose()
+
     def _profile_root(self):
         self.a._budget()
         self.a.page.locator(self.c.profile).wait_for(state='visible',timeout=self.a._budget())
@@ -176,7 +260,7 @@ class AuthorResolver:
                 inherited=self._group_name(node,key,fingerprint)
                 if inherited:
                     self.record(key,'group_continuation');return AuthorReading(inherited,'group_continuation')
-                self.record(key,reason='no_visible_own_avatar_and_group_unconfirmed');return None
+                self.record(key,reason=self.group_unknown_reason or 'no_visible_own_avatar_and_group_unconfirmed');return None
             body=a.page.locator('body').element_handle()
             try:old=one(body,self.c.profile,optional=True,reason='author_profile_not_unique')
             finally:body.dispose()

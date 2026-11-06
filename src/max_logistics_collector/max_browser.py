@@ -403,7 +403,7 @@ class BrowserAdapter:
                 check_target()
                 if not use_controls:
                     hit = target
-                    if self.contract.context_target and not media_context:
+                    if self.contract.context_target:
                         # Native CSS query returns descendants only, unlike a
                         # Playwright selector engine (e.g. xpath=..). Keep this
                         # exact handle through input; never resolve a new card.
@@ -557,8 +557,8 @@ class BrowserAdapter:
         self.page.set_default_timeout(c.timeout_ms)
         timeline = self._timeline()
         self._seek_newest(timeline)
-        seen = {}; seen_fields = {}
-        resolver=AuthorResolver(self,self.author_contract,number) if self.author_contract else None
+        seen = {}; seen_fields = {}; author_evidence = {}
+        resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
             rescan=True
             while rescan:
@@ -613,6 +613,7 @@ class BrowserAdapter:
                             continue
                         seen[key]=observation.payload();seen_fields[key]=fingerprint
                         self.keys.add(key)
+                        if author is not None:author_evidence[key]=(author,fingerprint)
                         yield observation
                         if rescan:break
                 finally:

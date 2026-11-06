@@ -164,7 +164,10 @@ def export_table(saved,run_ids,directory,attempt=None,*,baseline=None,author_det
             detail=(author_details or {}).get((number,MessageKey(*key)),{})
             if payload is not None and payload.get('author') is None and detail.get('unknown_reason'):
                 reasons={'profile_unavailable_confirmed':'MAX подтвердил недоступность профиля',
-                    'no_visible_own_avatar_and_group_unconfirmed':'нет видимого аватара этой карточки; продолжение группы не подтверждено'}
+                    'no_visible_own_avatar_and_group_unconfirmed':'нет видимого аватара этой карточки; продолжение группы не подтверждено',
+                    'group_sequence_not_confirmed':'границы и целостность видимой группы не подтверждены',
+                    'group_day_context_not_confirmed':'одинаковый контекст даты группы не подтверждён',
+                    'group_owner_author_not_confirmed_in_pass':'автор начала группы не подтверждён профилем в этом проходе'}
                 issues.append(f"проход {number}: {reasons.get(detail['unknown_reason'],detail['unknown_reason'])}")
             origins.append(payload['author']['origin'] if payload and payload.get('author') else 'unknown')
         rows.append({'datetime':timestamp,'author':author,'text':text,'link':link,

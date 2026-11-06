@@ -1465,7 +1465,8 @@ def media_author_page(page):
     page.evaluate('''()=>{
         window.controlInputs=[];window.contextInputs=[];
         document.addEventListener('contextmenu',e=>{const n=e.target.closest('.message');
-            if(n)contextInputs.push({id:n.dataset.id,trusted:e.isTrusted});},true);
+            if(n)contextInputs.push({id:n.dataset.id,trusted:e.isTrusted,caption:!!e.target.closest('.text')});
+            if(n?.querySelector('img.image') && !e.target.closest('.text')){e.preventDefault();e.stopImmediatePropagation();}},true);
         const old=render;window.render=()=>{old();
             const media=document.querySelector('[data-id=A]');
             media.insertAdjacentHTML('beforeend','<img class="image" style="width:180px;height:120px">');
@@ -1488,11 +1489,13 @@ def test_media_controls_symptom_old_path_stops_without_retry(page,tmp_path):
     assert page.evaluate('controlInputs')==['A'] and page.evaluate('contextInputs')==[]
 
 
-def test_native_media_context_full_author_passes_and_public_reopen(page,tmp_path):
+@pytest.mark.parametrize('mode',['media','sequence'])
+def test_native_media_context_full_author_passes_and_public_reopen(page,tmp_path,mode):
     from max_logistics_collector import period_trial as trial
     from max_logistics_collector.storage import MessageObservation,TextReading,MessageTimeReading,MessageKey
     from datetime import datetime,UTC
-    a=media_author_page(page);a.contract=replace(a.contract,context_media='img.image')
+    a=media_author_page(page) if mode=='media' else sequence_author_page(page)
+    if mode=='media':a.contract=replace(a.contract,context_media='img.image')
     a.author_contract=replace(a.author_contract,verify_headers=True)
     browser=tmp_path/'browser';_session_config(browser);root=tmp_path/'trial'
     trial.prepare(root,browser,a.period,'PRIVATE-CHAT','PRIVATE-TITLE','+03:00');root,info,_=trial._load(root)
@@ -1508,15 +1511,16 @@ def test_native_media_context_full_author_passes_and_public_reopen(page,tmp_path
                   sample_check=False,author_contract=a.author_contract)
     assert plan['results_by_run'][str(plan['run_ids'][0])]=={'updated':2}
     assert plan['results_by_run'][str(plan['run_ids'][1])]=={'no_change':2}
-    assert page.evaluate("controlInputs.every(id=>id==='B')")
-    assert page.evaluate("contextInputs.some(e=>e.id==='A') && contextInputs.filter(e=>e.id==='A').every(e=>e.trusted)")
+    if mode=='media':
+        assert page.evaluate("controlInputs.every(id=>id==='B')")
+        assert page.evaluate("contextInputs.some(e=>e.id==='A') && contextInputs.filter(e=>e.id==='A').every(e=>e.trusted&&e.caption)")
     with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
         for key in ('A','B'):
             versions=store.list_versions(MessageKey('max','max_link','PRIVATE-CHAT',key))
-            assert len(versions)==2 and versions[-1].author_name=='AUTHOR-'+key
+            assert len(versions)==2 and versions[-1].author_name==('AUTHOR-'+key if mode=='media' else 'AUTHOR-A')
             assert versions[-1].last_content_change_detected_at is None
         assert all(store.get_run(r).status=='succeeded' for r in plan['run_ids'])
-    assert page.evaluate('opens')==['A','B','A','B']  # Own headers are independently checked against own profiles too.
+    assert page.evaluate('opens')==(['A','B','A','B'] if mode=='media' else ['A','A'])  # Own headers are independently checked against own profiles too.
 
 
 def test_media_selector_is_native_scoped_and_cleaned_on_failure(page):
@@ -1547,3 +1551,100 @@ def test_profile_verification_rejects_misconfigured_quote_author_selector(page):
     with pytest.raises(ExperimentError,match='author_profile_header_conflict'):next(stream)
     assert not any(key.source_message_id=='B' for _,key in a.author_outcomes)
     assert page.evaluate('opens')==['A','B'] and page.evaluate('profileCloses')==2
+
+
+def sequence_author_page(page,*,owner_header=False):
+    a=author_page(page,'group')
+    page.evaluate('''keep=>{const old=render;window.render=()=>{old();
+        const group=document.querySelector('.group'),stream=document.createElement('div');stream.className='stream';
+        [...group.children].forEach((card,index)=>{const item=document.createElement('div');item.className='slot';item.dataset.index=String(index);item.append(card);stream.append(item);});
+        group.replaceWith(stream);if(!keep)document.querySelector('[data-id=A] > .header')?.remove();};render();}''',owner_header)
+    a.author_contract=replace(a.author_contract,group=None,verify_headers=True,
+        group_sequence='.stream',group_item='.slot',group_card='.message')
+    return a
+
+
+@pytest.mark.parametrize('owner_header',[False,True])
+def test_sequence_group_uses_only_current_pass_profile_verified_owner(page,owner_header):
+    a=sequence_author_page(page,owner_header=owner_header)
+    first=list(a.read_pass(1));second=list(a.read_pass(2))
+    for items in (first,second):
+        assert [json.loads(o.payload())['author']['name'] for o in items]==['AUTHOR-A','AUTHOR-A']
+        assert json.loads(items[1].payload())['author']['origin']=='group_continuation'
+    assert page.evaluate('opens')==['A','A']
+
+
+@pytest.mark.parametrize('mutation',['owner_moved','boundary','gap','header','day','reorder','ambiguous_key'])
+def test_sequence_group_change_after_owner_copy_stops(page,monkeypatch,mutation):
+    from max_logistics_collector.author_resolution import AuthorResolver
+    from max_logistics_collector.storage import MessageKey
+    a=sequence_author_page(page);active=[False];original_group=AuthorResolver._sequence_group_name;original_copy=a._copy_key
+    def group(self,*args):
+        active[0]=True
+        try:return original_group(self,*args)
+        finally:active[0]=False
+    def copy(node):
+        key=original_copy(node)
+        if active[0] and key.source_message_id=='A':
+            if mutation=='owner_moved':node.evaluate('''n=>{const other=document.createElement('div');other.className='stream';document.querySelector('#timeline').append(other);other.append(n.closest('.slot'));}''')
+            elif mutation=='boundary':node.evaluate("n=>n.classList.remove('first')")
+            elif mutation=='gap':page.locator('[data-id=B]').evaluate("n=>n.closest('.slot').dataset.index='3'")
+            elif mutation=='header':page.locator('[data-id=B]').evaluate('''n=>n.insertAdjacentHTML('afterbegin','<div class="header"><b class="name">OTHER</b></div>')''')
+            elif mutation=='day':page.locator('[data-id=B]').evaluate('''n=>n.closest('.slot').insertAdjacentHTML('beforebegin','<div class="day">2030-01-03</div>')''')
+            elif mutation=='reorder':page.locator('.stream').evaluate('n=>n.prepend(n.lastElementChild)')
+            else:return MessageKey('max','max_link','PRIVATE-CHAT','B')
+        return key
+    monkeypatch.setattr(AuthorResolver,'_sequence_group_name',group);monkeypatch.setattr(a,'_copy_key',copy)
+    stream=a.read_pass(1);assert next(stream).key.source_message_id=='A'
+    with pytest.raises(ExperimentError,match='author_group_(changed|target_ambiguous)'):next(stream)
+    assert not any(key.source_message_id=='B' for _,key in a.author_outcomes)
+
+
+def test_sequence_owner_evidence_is_not_carried_to_next_pass(page):
+    a=sequence_author_page(page)
+    page.evaluate('''()=>{window.suffix='';const old=openPerson;window.openPerson=id=>{old(id);document.querySelector('#profile .name').textContent+=suffix;};}''')
+    first=list(a.read_pass(1));page.evaluate("window.suffix='-NEW'");second=list(a.read_pass(2))
+    assert [json.loads(o.payload())['author']['name'] for o in first]==['AUTHOR-A','AUTHOR-A']
+    assert [json.loads(o.payload())['author']['name'] for o in second]==['AUTHOR-A-NEW','AUTHOR-A-NEW']
+    assert page.evaluate('opens')==['A','A']
+
+
+def test_sequence_group_without_confirmed_owner_stays_unknown(page):
+    from max_logistics_collector.author_resolution import AuthorResolver
+    from max_logistics_collector.storage import MessageKey
+    a=sequence_author_page(page,owner_header=True);node=page.locator('[data-id=B]').element_handle()
+    try:fields=a._fields(node);fingerprint=(fields[0],fields[2],a._day_for(node))
+    finally:node.dispose()
+    key=MessageKey('max','max_link','PRIVATE-CHAT','B')
+    assert AuthorResolver(a,a.author_contract,1).resolve(key,fingerprint) is None
+    assert a.author_outcomes[(1,key)]['unknown_reason']=='group_owner_author_not_confirmed_in_pass'
+    assert page.evaluate('opens')==[]
+
+
+def test_media_missing_caption_stops_before_any_input(page):
+    a=media_author_page(page);a.contract=replace(a.contract,context_media='img.image')
+    page.locator('[data-id=A] > .text').evaluate('n=>n.remove()')
+    with pytest.raises(ExperimentError,match='context_target_not_unique'):a.preflight()
+    assert page.evaluate('controlInputs')==[] and page.evaluate('contextInputs')==[]
+
+
+@pytest.mark.parametrize('missing',['first','last','index'])
+def test_sequence_unconfirmed_bounds_never_guess_neighbor_author(page,missing):
+    a=sequence_author_page(page)
+    page.evaluate('''which=>{const old=render;window.render=()=>{old();
+        if(which==='first')document.querySelector('[data-id=A]').classList.remove('first');
+        else if(which==='last')document.querySelector('[data-id=B]').classList.remove('last');
+        else document.querySelector('[data-id=B]').closest('.slot').dataset.index='3';};render();}''',missing)
+    observations=list(a.read_pass(1));target=observations[1]
+    assert target.key.source_message_id=='B' and json.loads(target.payload())['author'] is None
+    assert a.author_outcomes[(1,target.key)]['unknown_reason']=='group_sequence_not_confirmed'
+    assert page.evaluate('opens')==['A']
+
+
+def test_sequence_identical_body_time_still_uses_distinct_fresh_keys(page):
+    a=sequence_author_page(page);page.evaluate('window.sameBody=true;render()')
+    observations=list(a.read_pass(1))
+    assert {o.key.source_message_id for o in observations}=={'A','B'}
+    assert all(json.loads(o.payload())['author']['name']=='AUTHOR-A' for o in observations)
+    assert set(page.evaluate('copies'))=={'A','B'}
+    assert page.evaluate('opens')==['A']
