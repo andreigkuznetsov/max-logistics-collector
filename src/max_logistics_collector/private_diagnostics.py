@@ -58,6 +58,36 @@ class PrivateDiagnostics:
             json.dump(value,stream,ensure_ascii=True,indent=2);stream.flush();os.fsync(stream.fileno())
         os.replace(pending,path)
 
+    def copy_state(self, stage, page, node, *, token=None, menu_button=None):
+        """Bounded post-login UI evidence, private only; never masks a source error."""
+        try:
+            state=node.evaluate('''(n,c)=>{
+                const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+                    return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
+                if([...document.querySelectorAll('input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')].some(visible))return {auth_blocked:true};
+                const describe=e=>({tag:e.tagName,classes:[...e.classList],role:e.getAttribute('role'),
+                    raw:e.textContent.slice(0,256),rect:(()=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})(),
+                    icons:[...e.querySelectorAll('use')].slice(0,8).map(x=>x.getAttribute('href')).filter(x=>/^#[a-z0-9_-]+$/i.test(x||''))});
+                const leaves=[...document.querySelectorAll('*')].slice(0,10000).filter(e=>!e.children.length && visible(e) && /копир|ссылк/iu.test(e.textContent)).slice(0,24);
+                const exact=leaves.filter(e=>e.textContent==='Скопировать ссылку на сообщение');
+                return {target_connected:n.isConnected,controls:c.menu_button?[...n.querySelectorAll(c.menu_button)].map(describe):[],
+                    copy_texts:leaves.map(e=>({element:describe(e),parent:e.parentElement?describe(e.parentElement):null})),
+                    exact_visible_leaves:exact.length,
+                    visible_actions:[...document.querySelectorAll('button,[role="menuitem"],[role="menu"]')].filter(visible).slice(0,120).map(describe)};
+            }''',{'menu_button':menu_button})
+            if state.get('auth_blocked'):
+                self.event('copy_diagnostic_skipped_auth',diagnostic_stage=stage);return
+            state.update({'stage':stage,'token':token,'monotonic':time.monotonic()})
+            for candidate in state['copy_texts']:
+                raw=candidate['element']['raw'];candidate['raw_ascii']=ascii(raw)
+                candidate['unicode_code_points']=[f'U+{ord(x):04X}' for x in raw]
+            name='copy-state-'+(token or str(self.failures))+'-'+stage+'.json'
+            with (self.directory/name).open('x',encoding='utf-8') as stream:
+                json.dump(state,stream,ensure_ascii=True,indent=2)
+        except BaseException as error:
+            try:self.event('copy_diagnostic_unavailable',diagnostic_stage=stage,error_type=type(error).__name__)
+            except BaseException:pass
+
     def failure(self, stage, error, page=None, timeline=None, node=None):
         """Call only after manual authentication. Full exception may contain chat data."""
         self.failures+=1
@@ -67,6 +97,7 @@ class PrivateDiagnostics:
         self.event('failure',failed_stage=stage,error_type=type(error).__name__)
         context={'stage':stage,'error_type':type(error).__name__}
         # Auxiliary reads must not replace the original exception.
+        if page is not None and node is not None:self.copy_state('failure_'+stage,page,node)
         try:
             if timeline is not None:
                 context['timeline']=timeline.evaluate('n=>({top:n.scrollTop,height:n.clientHeight,extent:n.scrollHeight})')
@@ -80,4 +111,15 @@ class PrivateDiagnostics:
                 timeline.screenshot(path=str(prefix.with_suffix('.png')),timeout=1000)
         except BaseException as diagnostic_error:
             context['auxiliary_error_type']=type(diagnostic_error).__name__
+        if page is not None:
+            try:
+                auth=page.locator('input[type="password"],input[autocomplete="one-time-code"],iframe[src*="captcha"],iframe[title*="captcha" i]')
+                import re
+                login=page.get_by_role('button',name=re.compile(r'^(Войти|Войти по номеру телефона)$'))
+                if any(auth.nth(i).is_visible() for i in range(auth.count())) or any(login.nth(i).is_visible() for i in range(login.count())):
+                    context['page_screenshot']='skipped_auth'
+                else:
+                    page.screenshot(path=str(prefix.with_name(prefix.name+'-page').with_suffix('.png')),timeout=1000)
+                    context['page_screenshot']='captured'
+            except BaseException as diagnostic_error:context['page_screenshot_error_type']=type(diagnostic_error).__name__
         prefix.with_suffix('.json').write_text(json.dumps(context,indent=2),encoding='utf-8')

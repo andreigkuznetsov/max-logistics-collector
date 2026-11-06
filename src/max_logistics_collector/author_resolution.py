@@ -173,6 +173,12 @@ class AuthorResolver:
             if a.author_profile_opens>=50:raise ExperimentError('author_profile_limit')
             a.author_profile_opens+=1
             a._event('author_profile_open',source_message_id=key.source_message_id,pass_number=self.pass_number)
+            # The fixed trigger must still belong to this freshly link-proven card.
+            if not node.evaluate('(n,v)=>n.isConnected && n.contains(v)',avatar):
+                raise ExperimentError('author_avatar_target_changed')
+            current=a._fields(node)
+            if (current[0],current[2],a._day_for(node))!=fingerprint:
+                raise ExperimentError('author_avatar_target_changed')
             # Exactly one input, never retry an uncertain open.
             avatar.click(timeout=a._budget())
         finally:

@@ -440,6 +440,8 @@ class BrowserAdapter:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
                     action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
+                    if self.diagnostics is not None:
+                        self.diagnostics.copy_state('after_controls_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 except BrowserError as error:
                     check_target()

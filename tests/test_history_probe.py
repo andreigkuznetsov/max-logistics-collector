@@ -1328,3 +1328,90 @@ def test_profile_return_stops_if_unrelated_card_has_no_copy_action(page,tmp_path
     assert not any(key.source_message_id=='B' for _,key in a.author_outcomes)
     failures=list(directory.glob('failure-*.json'))
     assert any(json.loads(p.read_text(encoding='utf-8'))['stage']=='copy_action_visible' for p in failures)
+
+
+def test_copy_diagnostic_captures_portal_action_and_page_before_close(page,tmp_path):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    a=author_page(page);directory=tmp_path/'portal-diag';private_directory(directory,exclusive=True)
+    a.diagnostics=PrivateDiagnostics(directory);a.contract=replace(a.contract,menu_button='.menu-trigger')
+    page.evaluate('''()=>{window.triggerInputs=0;
+        const card=document.querySelector('.message');const b=document.createElement('button');
+        b.className='menu-trigger';b.textContent='Menu';b.onclick=()=>{triggerInputs++;
+            const menu=document.createElement('div');menu.setAttribute('role','menu');
+            menu.style='position:fixed;right:0;top:0;background:white';
+            const item=document.createElement('button');item.textContent='Скопировать ссылку';menu.append(item);document.body.append(menu);};card.append(b);}''')
+    node=page.locator('.message').first.element_handle()
+    try:
+        with pytest.raises(BrowserTimeout,match='visible'):a._copy_key(node)
+    finally:node.dispose()
+    states=[json.loads(p.read_text(encoding='utf-8')) for p in directory.glob('copy-state-*.json')]
+    assert {s['stage'] for s in states}=={'after_controls_click','failure_copy_action_visible'}
+    assert all(any(x['element']['raw']=='Скопировать ссылку' for x in s['copy_texts']) for s in states)
+    assert all(s['exact_visible_leaves']==0 for s in states)
+    assert (directory/'failure-1-page.png').exists() and (directory/'failure-1.png').exists()
+    assert page.evaluate('triggerInputs')==1
+
+
+def test_failure_page_screenshot_skips_visible_auth(page,tmp_path):
+    directory=tmp_path/'auth-guard';private_directory(directory,exclusive=True)
+    page.set_content('<input type=password value="SYNTHETIC-SECRET"><button>Войти</button>')
+    d=PrivateDiagnostics(directory)
+    node=page.locator('body').element_handle()
+    try:d.copy_state('auth',page,node)
+    finally:node.dispose()
+    d.failure('guard',ExperimentError('safe_code'),page)
+    assert not list(directory.glob('copy-state-*.json'))
+    data=json.loads((directory/'failure-1.json').read_text(encoding='utf-8'))
+    assert data['page_screenshot']=='skipped_auth'
+    assert not list(directory.glob('*.png'))
+    assert 'SYNTHETIC-SECRET' not in ''.join(p.read_text(encoding='utf-8') for p in directory.iterdir())
+
+
+def test_avatar_trigger_rechecks_own_card_before_input(page,monkeypatch):
+    from max_logistics_collector import author_resolution as mod
+    a=author_page(page);original=mod.one
+    def one(root,selector,**kwargs):
+        result=original(root,selector,**kwargs)
+        if selector==a.author_contract.avatar and root.evaluate("n=>n.dataset.id==='B'"):
+            root.query_selector('.text').evaluate("n=>n.textContent='CHANGED'")
+        return result
+    monkeypatch.setattr(mod,'one',one)
+    with pytest.raises(ExperimentError,match='author_avatar_target_changed'):list(a.read_pass(1))
+    assert page.evaluate('opens')==[]
+
+
+def test_confirmed_authors_survive_later_card_failure_without_rollback(page,tmp_path,monkeypatch):
+    from max_logistics_collector import period_trial as trial
+    from max_logistics_collector.author_resolution import AuthorResolver
+    from max_logistics_collector.storage import MessageObservation,TextReading,MessageTimeReading,MessageKey
+    from datetime import datetime,UTC
+    a=author_page(page)
+    page.evaluate('''()=>{const old=render;window.render=()=>{old();document.querySelector('.group').insertAdjacentHTML('beforeend',card('C',false,false));};render();}''')
+    original=AuthorResolver.resolve
+    def resolve(self,key,fingerprint):
+        if key.source_message_id=='C':raise ExperimentError('synthetic_later_card_failure')
+        return original(self,key,fingerprint)
+    monkeypatch.setattr(AuthorResolver,'resolve',resolve)
+    browser=tmp_path/'browser';_session_config(browser);root=tmp_path/'trial'
+    trial.prepare(root,browser,a.period,'PRIVATE-CHAT','PRIVATE-TITLE','+03:00');root,info,_=trial._load(root)
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        old=store.start_run(a.scope,'browser',a.period)
+        for key in ('A','B','C'):
+            store.observe(old,key,MessageObservation(MessageKey('max','max_link','PRIVATE-CHAT',key),datetime.now(UTC),
+                TextReading('complete','BODY-'+key),None,MessageTimeReading('09:05','2030-01-02T09:05','minute',None)))
+        store.finish_run(old,'succeeded',coverage_status='unknown')
+    info['run_ids'].append(old);trial._json(root/'trial.json',info)
+    directory,plan=trial.reserve_attempt(root,source_sha='a'*40)
+    with pytest.raises(ExperimentError,match='synthetic_later_card_failure'):
+        trial.execute(root,info,directory,plan,page,{'chat_title':'PRIVATE-TITLE','ui_offset':'+03:00'},a.contract,a.scope,a.offset,
+                      sample_check=False,author_contract=a.author_contract)
+    assert len(plan['run_ids'])==1
+    with trial.managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        assert store.get_run(plan['run_ids'][0]).status=='failed'
+        assert len(store.list_run_observations(plan['run_ids'][0]))==2
+        for key in ('A','B'):
+            message=MessageKey('max','max_link','PRIVATE-CHAT',key)
+            assert store.get_message(message).current_version.author_name=='AUTHOR-'+key
+            assert len(store.list_versions(message))==2
+            assert store.get_message(message).current_version.last_content_change_detected_at is None
+        assert store.get_message(MessageKey('max','max_link','PRIVATE-CHAT','C')).current_version.author_name is None
