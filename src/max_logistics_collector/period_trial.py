@@ -259,6 +259,8 @@ def main(argv=None):
                 with browser_session(browser/'browser-profile','https://web.max.ru') as page:
                     plan['startup_ms']=int((time.monotonic()-started)*1000)
                     def operation(page,config,contract,scope,offset):
+                        session=json.loads((directory/'session.json').read_text(encoding='utf-8'))
+                        plan['startup_ms']+=session.get('setup_action_ms',0)
                         _json(directory/'active-config.json',config)
                         _json(directory/'active-dom-contract.json',{'format':1,**asdict(contract)})
                         return execute(root,info,directory,plan,page,config,contract,scope,offset,sample_check=not args.skip_sample)

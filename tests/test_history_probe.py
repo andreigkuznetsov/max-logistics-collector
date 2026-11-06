@@ -677,6 +677,37 @@ def test_incomplete_run_history_does_not_exempt_manual_session(tmp_path,run_ids)
         reserve_attempt(root,source_sha='b'*40,change_reason='not allowed')
 
 
+def test_bounded_hover_inspection_records_controls_without_clicking(page,tmp_path):
+    from max_logistics_collector.history_probe_session import manual_session
+    root=tmp_path/'browser';_session_config(root)
+    directory=tmp_path/'report';directory.mkdir()
+    page.evaluate('''() => {window.hovers=0;document.querySelector('.message').addEventListener('mouseenter',e=>{
+        window.hovers++;e.target.insertAdjacentHTML('beforeend','<div class="messageControls"><button class="menuIcon"><svg></svg></button></div>');
+    });}''')
+    commands=iter(['ready','hover-inspect','cancel'])
+    manual_session(page,root,directory,lambda report:None,'PRIVATE-TITLE',command=lambda:next(commands),emit=lambda value:None)
+    state=json.loads((directory/'session.json').read_text(encoding='utf-8'))
+    setup=json.loads((directory/'setup-1.json').read_text(encoding='utf-8'))
+    assert state['probe_attempts']==1 and state['hover_inspections']==1 and state['setup_action_ms']>0
+    assert page.evaluate('hovers')==1 and page.evaluate('calls')==[]
+    assert setup['controls'][0]['children'][0]['classes']==['menuIcon']
+
+
+def test_hover_inspection_cannot_repeat_or_hover_wrong_chat(page,tmp_path):
+    from max_logistics_collector.history_probe_session import manual_session
+    root=tmp_path/'browser';_session_config(root)
+    directory=tmp_path/'report';directory.mkdir()
+    commands=iter(['ready','hover-inspect','hover-inspect'])
+    with pytest.raises(ExperimentError,match='setup_hover_limit'):
+        manual_session(page,root,directory,lambda report:None,'PRIVATE-TITLE',command=lambda:next(commands),emit=lambda value:None)
+    page.locator('h1').inner_text()  # Keep the independent second scope case explicit.
+    page.locator('h1').evaluate("n=>n.textContent='OTHER'")
+    other=tmp_path/'other';other.mkdir();commands=iter(['ready','hover-inspect'])
+    with pytest.raises(ExperimentError,match='selected_chat_title_mismatch'):
+        manual_session(page,root,other,lambda report:None,'PRIVATE-TITLE',command=lambda:next(commands),emit=lambda value:None)
+    assert page.evaluate('calls')==[]
+
+
 def test_private_failure_reports_survive_outer_exception_logging(tmp_path):
     from max_logistics_collector.private_files import private_directory
     from max_logistics_collector.private_diagnostics import PrivateDiagnostics

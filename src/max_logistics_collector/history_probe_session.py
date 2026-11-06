@@ -21,7 +21,11 @@ def structure(page, expected_title):
         const scrollers=nodes.filter(n => n.clientHeight>40 && n.clientWidth>40 &&
             n.scrollHeight>n.clientHeight+1 && n.getClientRects().length &&
             /auto|scroll/.test(getComputedStyle(n).overflowY)).slice(0,8);
-        return {scroll_containers:scrollers.map(n=>({node:descriptor(n),
+        return {controls:[...document.querySelectorAll('.messageControls')].slice(0,100).map(n=>({
+            node:descriptor(n),in_message_wrapper:!!n.closest('.messageWrapper'),
+            children:[...n.querySelectorAll('*')].slice(0,30).map(x=>({...descriptor(x),
+                icon:x.tagName.toLowerCase()==='use' && /^#[a-zA-Z0-9_-]+$/.test(x.getAttribute('href')||'')?x.getAttribute('href'):null}))})),
+            scroll_containers:scrollers.map(n=>({node:descriptor(n),
             height:n.clientHeight,scroll_height:n.scrollHeight,top:n.scrollTop,
             descendants:[...new Set([...n.querySelectorAll('*')]
                 .filter(x=>!['INPUT','TEXTAREA','IFRAME'].includes(x.tagName))
@@ -81,13 +85,41 @@ def manual_session(page, root, directory, save, expected_title, *, startup_s=0,
         if action == 'ready':
             ready=True; state['stage']='manual_setup'; status()
             emit('{"code":"manual_ready"}')
-        elif action in ('inspect','validate') and ready:
+        elif action in ('inspect','validate','hover-inspect') and ready:
             if inspections >= 5:
                 state['stage']='setup_inspection_limit';status()
                 raise ExperimentError('setup_inspection_limit')
             inspections += 1
             state['setup_inspections']=inspections;status()
             try:
+                if action=='hover-inspect':
+                    if state.get('hover_inspections',0):
+                        raise ExperimentError('setup_hover_limit')
+                    state['hover_inspections']=1
+                    # This is diagnostic input, so the session consumes a real
+                    # attempt even if Run is never reached. Charge its time too.
+                    state['probe_attempts']=1;status()
+                    began=clock()
+                    candidates=[]
+                    try:
+                        config,contract,scope,offset=load_probe_config(root)
+                        if config['chat_title']!=expected_title:
+                            raise ExperimentError('session_title_config_mismatch')
+                        title=page.locator(contract.chat_title) if contract.chat_title else None
+                        if title is None or title.count()!=1 or title.inner_text()!=expected_title:
+                            raise ExperimentError('selected_chat_title_mismatch')
+                        page.set_default_timeout(min(1500,contract.timeout_ms))
+                        candidates=page.locator(contract.timeline).locator(contract.message).element_handles()
+                        if len(candidates)>100:raise ExperimentError('probe_card_limit')
+                        selected=next((n for n in candidates if n.evaluate('''(n, selector)=>{
+                            const r=n.getBoundingClientRect(),t=n.closest(selector).getBoundingClientRect();
+                            return n.isConnected && r.width>0 && r.height>0 && r.top>=Math.max(0,t.top) && r.bottom<=Math.min(innerHeight,t.bottom);
+                        }''',contract.timeline)),None)
+                        if selected is None:raise ExperimentError('probe_no_fully_visible_card')
+                        selected.hover(timeout=min(1500,contract.timeout_ms))
+                    finally:
+                        for candidate in candidates:candidate.dispose()
+                        state['setup_action_ms']=state.get('setup_action_ms',0)+max(1,int((clock()-began)*1000));status()
                 snapshot=structure(page, expected_title)
                 if action=='validate':
                     config,contract,scope,offset=load_probe_config(root)
