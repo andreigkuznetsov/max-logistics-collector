@@ -514,3 +514,147 @@ def test_menu_button_unavailable_cannot_use_other_message(hover_menu_page, state
         node.dispose()
     assert page.evaluate('window.menuClicks') == []
     assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+
+
+@pytest.fixture
+def rerender_before_click(hover_menu_page, monkeypatch):
+    """Inject the render exactly after lookup and before the real Playwright click."""
+    from playwright.sync_api import ElementHandle, Locator
+    page = hover_menu_page
+    state = {'mode': None, 'calls': 0}
+    for cls in (ElementHandle, Locator):
+        original = cls.click
+        def click(value, *args, _original=original, **kwargs):
+            if state['mode'] and value.evaluate("n => n.matches('.menu-trigger')"):
+                state['calls'] += 1
+                mode = state['mode']
+                if mode != 'churn':
+                    state['mode'] = None
+                value.evaluate('''(button, mode) => {
+                    const card = button.closest('.message');
+                    const replacement = button.cloneNode(true);
+                    replacement.onclick = button.onclick;
+                    if (mode === 'lost') { card.remove(); return; }
+                    if (mode === 'duplicate-target') {
+                        card.after(card.cloneNode(true)); return;
+                    }
+                    if (mode === 'duplicate-button') {
+                        button.after(replacement); return;
+                    }
+                    if (mode === 'reorder') {
+                        card.before(document.querySelector('[data-id=B]'));
+                    }
+                    button.replaceWith(replacement);
+                }''', mode)
+                if mode == 'churn':
+                    from playwright.sync_api import Error
+                    raise Error('Element is not attached to the DOM')
+            return _original(value, *args, **kwargs)
+        monkeypatch.setattr(cls, 'click', click)
+    return page, state
+
+
+@pytest.mark.parametrize('mode', ['replace', 'reorder'])
+def test_rerendered_controls_keep_selected_message(rerender_before_click, mode):
+    page, state = rerender_before_click
+    state['mode'] = mode
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        key = adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert state['calls'] == 1
+    assert key.source_message_id == 'A'
+    assert page.evaluate('window.menuClicks') == ['A']
+    if mode == 'reorder':
+        assert page.locator('.message').first.get_attribute('data-id') == 'B'
+    assert page.locator('[data-e1-copy-target]').count() == 0
+
+
+@pytest.mark.parametrize('mode,code', [
+    ('duplicate-button', 'menu_trigger_not_unique'),
+    ('duplicate-target', 'message_target_not_unique'),
+    ('lost', 'message_target_lost'),
+])
+def test_rerender_ambiguous_or_lost_target_never_uses_neighbor(rerender_before_click, mode, code):
+    page, state = rerender_before_click
+    state['mode'] = mode
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(ExperimentError, match=f'^{code}$'):
+            adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+
+
+def test_controls_rerender_retry_count_is_bounded(rerender_before_click):
+    page, state = rerender_before_click
+    state['mode'] = 'churn'
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(ExperimentError, match='^menu_rerender_limit$'):
+            adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert state['calls'] == 3
+    assert page.evaluate('window.menuClicks') == []
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+
+
+def test_copy_deadline_includes_opening_menu(monkeypatch):
+    from max_logistics_collector import max_browser as module
+    now = [0.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: now[0])
+    page = ClipboardPage()
+    def slow_copy():
+        now[0] += 0.11
+        page.value = 'fresh-but-too-late'
+    with pytest.raises(ExperimentError, match='^no_fresh_link$'):
+        fresh_link(page, slow_copy, lambda value: value, 100)
+    assert page.reads == []
+
+
+def test_uncertain_trigger_result_is_not_retried(hover_menu_page, monkeypatch):
+    from playwright.sync_api import Error, Locator
+    page = hover_menu_page
+    original = Locator.click
+    def click(value, *args, **kwargs):
+        trigger = value.evaluate("n => n.matches('.menu-trigger')")
+        result = original(value, *args, **kwargs)
+        if trigger:
+            raise Error('Element is not attached to the DOM')
+        return result
+    monkeypatch.setattr(Locator, 'click', click)
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(ExperimentError, match='^copy_menu_open_result_uncertain$'):
+            adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert page.evaluate('window.menuClicks') == ['A']
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+
+
+def test_existing_copy_action_is_not_reused(hover_menu_page):
+    page = hover_menu_page
+    page.locator('[data-id=B]').hover()
+    page.locator('[data-id=B] .menu-trigger').click()
+    node = page.locator('[data-id=A]').element_handle()
+    try:
+        with pytest.raises(ExperimentError, match='^copy_menu_already_open$'):
+            adapter(page, menu_button='.menu-trigger')._copy_key(node)
+    finally:
+        node.dispose()
+    assert page.evaluate('window.menuClicks') == ['B']
+    assert page.evaluate('navigator.clipboard.readText()').startswith('e1-no-link-')
+
+
+@pytest.mark.parametrize('operation,code', [
+    ('readText', 'no_fresh_link'), ('writeText', 'clipboard_deadline_exceeded'),
+])
+def test_unresolved_clipboard_promise_is_bounded(local_page, operation, code):
+    local_page.evaluate("name => navigator.clipboard[name] = () => new Promise(() => {})", operation)
+    with pytest.raises(ExperimentError, match=f'^{code}$'):
+        fresh_link(local_page, lambda: None, lambda value: pytest.fail('unexpected parse'), 150)

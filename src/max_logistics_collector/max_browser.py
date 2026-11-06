@@ -109,17 +109,31 @@ def time_reading(day, raw):
     return MessageTimeReading(raw, value.isoformat(timespec='minutes'), 'minute', None), value
 
 
-def fresh_link(page, click_copy, parse, timeout_ms):
-    """Overwrite with a nonce BEFORE opening Copy. Never read the old clipboard."""
+def fresh_link(page, click_copy, parse, timeout_ms, *, deadline=None):
+    """Nonce before opening Copy; one deadline includes menu and clipboard waits."""
+    deadline = deadline if deadline is not None else time.monotonic() + timeout_ms / 1000
+
+    def budget():
+        return max(1, int((deadline - time.monotonic()) * 1000))
+
     nonce = 'e1-no-link-' + str(uuid4())
-    page.evaluate('(value) => navigator.clipboard.writeText(value)', nonce)
+    written = page.evaluate(f'''value => Promise.race([
+        navigator.clipboard.writeText(value).then(() => true),
+        new Promise(resolve => setTimeout(() => resolve(false), {budget()}))
+    ])''', nonce)
+    if written is False or time.monotonic() >= deadline:
+        raise ExperimentError('clipboard_deadline_exceeded')
     click_copy()
-    deadline = time.monotonic() + timeout_ms / 1000
     while time.monotonic() < deadline:
-        value = page.evaluate('() => navigator.clipboard.readText()')
+        value = page.evaluate(f'''() => Promise.race([
+            navigator.clipboard.readText(),
+            new Promise(resolve => setTimeout(() => resolve(null), {budget()}))
+        ])''')
+        if value is None or time.monotonic() >= deadline:
+            break
         if value != nonce:
             return parse(value)  # Invalid or wrong-chat values fail; never logged.
-        page.wait_for_timeout(25)
+        page.wait_for_timeout(min(25, budget()))
     raise ExperimentError('no_fresh_link')
 
 
@@ -217,30 +231,95 @@ class BrowserAdapter:
         return reading, author, text(c.clock)
 
     def _copy_key(self, node):
+        from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+
+        # Bind to this exact card, not its current ordinal or a text fingerprint.
+        # The local marker survives controls rerenders, but a lost card is unsafe
+        # to recover without a source identity and must fail closed.
+        token = str(uuid4())
+        deadline = time.monotonic() + self.contract.timeout_ms / 1000
+        timeline = self._timeline()
+        marked = node.evaluate('''(node, token) => {
+            if (!node.isConnected || node.hasAttribute('data-e1-copy-target')) return false;
+            node.setAttribute('data-e1-copy-target', token);
+            return true;
+        }''', token)
+        if not marked:
+            raise ExperimentError('message_target_lost')
+        target = timeline.locator(self.contract.message).and_(
+            self.page.locator(f'[data-e1-copy-target="{token}"]'))
+
+        def remaining():
+            value = (deadline - time.monotonic()) * 1000
+            if value <= 0:
+                raise ExperimentError('copy_deadline_exceeded')
+            return value
+
+        def check_target():
+            if not node.evaluate('(node) => node.isConnected'):
+                raise ExperimentError('message_target_lost')
+            if target.count() != 1:
+                raise ExperimentError('message_target_not_unique')
+
         def copy():
-            if self.contract.menu_button:
-                node.hover(timeout=self.contract.timeout_ms)
-                visible = node.wait_for_selector(self.contract.menu_button, state='visible',
-                                                 timeout=self.contract.timeout_ms)
-                visible.dispose()
-                buttons = node.query_selector_all(self.contract.menu_button)
-                if len(buttons) != 1:
-                    raise ExperimentError('menu_trigger_not_unique')
-                try:
-                    buttons[0].click(timeout=self.contract.timeout_ms)
-                finally:
-                    for button in buttons:
-                        button.dispose()
-            else:
-                node.click(button='right')
+            check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
-            item.wait_for(state='visible', timeout=self.contract.timeout_ms)
+            # Never reuse an action left by a prior, uncertain menu opening.
+            if any(item.nth(i).is_visible() for i in range(item.count())):
+                raise ExperimentError('copy_menu_already_open')
+            for attempt in range(3):
+                check_target()
+                if not self.contract.menu_button:
+                    target.click(button='right', timeout=remaining())
+                    break
+                buttons = target.locator(self.contract.menu_button)
+                try:
+                    target.hover(timeout=remaining())
+                    buttons.first.wait_for(state='visible', timeout=remaining())
+                    check_target()
+                    count = buttons.count()
+                    if count > 1:
+                        raise ExperimentError('menu_trigger_not_unique')
+                    if not count:
+                        continue  # Controls disappeared after the visibility wait.
+                    # Locator resolves a replacement button inside the SAME card.
+                    buttons.click(timeout=remaining())
+                    break
+                except BrowserError as error:
+                    check_target()
+                    if buttons.count() > 1:
+                        raise ExperimentError('menu_trigger_not_unique') from None
+                    if any(item.nth(i).is_visible() for i in range(item.count())):
+                        raise ExperimentError('copy_menu_open_result_uncertain') from None
+                    if isinstance(error, BrowserTimeout):
+                        raise  # A timeout is not a detached-node error.
+                    if 'not attached' not in str(error) and 'detached' not in str(error):
+                        raise
+            else:
+                raise ExperimentError('menu_rerender_limit')
+            check_target()
+            item.wait_for(state='visible', timeout=remaining())
             if item.count() != 1:
                 raise ExperimentError('copy_action_not_unique')
-            item.click()
-        return fresh_link(self.page, copy,
-                          lambda link: message_key(link, self.contract.link_pattern, self.scope),
-                          self.contract.timeout_ms)
+            item.click(timeout=remaining())
+            check_target()
+
+        try:
+            check_target()
+            key = fresh_link(self.page, copy,
+                             lambda link: message_key(link, self.contract.link_pattern, self.scope),
+                             self.contract.timeout_ms, deadline=deadline)
+            check_target()
+            remaining()
+            return key
+        finally:
+            # Remove only our own local marker, including from a detached card.
+            node.evaluate('''(node, token) => {
+                if (node.getAttribute('data-e1-copy-target') === token)
+                    node.removeAttribute('data-e1-copy-target');
+            }''', token)
+            self.page.locator(f'[data-e1-copy-target="{token}"]').evaluate_all(
+                "nodes => nodes.forEach(node => node.removeAttribute('data-e1-copy-target'))")
 
     def _day_for(self, node):
         raw = node.evaluate('''(node, c) => {
