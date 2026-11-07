@@ -242,3 +242,66 @@ def test_catalog_cli_does_not_echo_private_invalid_arguments(capsys):
     captured=capsys.readouterr()
     assert 'PRIVATE_MARKER' not in captured.out+captured.err
     assert 'catalog_import_failed' in captured.out
+
+
+@pytest.mark.parametrize('column,value',[
+    ('plan_sha256','z'*64),('row_count',2.5)])
+def test_history_health_rejects_noncanonical_import_metadata(ready,tmp_path,column,value):
+    db,control,sid,_,_=ready
+    with managed_open(sid,profile_dir=control) as store:
+        p=plan(store);store.apply_terminal_import(p,confirmation=p.digest)
+        # Synthetic corruption, not an application import shortcut.
+        store._connection.execute(f'UPDATE terminal_imports SET {column}=?',(value,))
+        with pytest.raises(StorageError):store.backup_to(tmp_path/'corrupt-copy.sqlite3')
+    with pytest.raises(StorageError):
+        with managed_open(sid,profile_dir=control):pass
+
+
+def test_hierarchy_codes_have_no_unagreed_terminal_style_regex(ready):
+    _,control,sid,_,_=ready
+    with managed_open(sid,profile_dir=control) as store:
+        row=replace(A,division_code='D-1',region_code='01')
+        p=plan(store,(row,));assert not p.errors
+        store.apply_terminal_import(p,confirmation=p.digest)
+    with managed_open(sid,profile_dir=control) as store:
+        assert store.list_terminals()==(row,)
+
+
+def test_enable_cli_rejects_git_destination_before_opening_store(tmp_path,monkeypatch,capsys):
+    from max_logistics_collector import catalog_import as cli
+    root=tmp_path/'synthetic-repository';private_directory(root,exclusive=True)
+    (root/'.git').mkdir()
+    def forbidden(*args,**kwargs):raise AssertionError('Store must not be opened')
+    monkeypatch.setattr(cli,'managed_open',forbidden)
+    dest=root/'backup.sqlite3'
+    assert cli.main(['enable','--storage-id','unused','--control',str(tmp_path/'control'),'--backup',str(dest)])==1
+    assert not dest.exists() and 'failed' in capsys.readouterr().out
+
+
+def test_enable_cli_checks_private_acl_before_opening_store(tmp_path,monkeypatch,capsys):
+    from max_logistics_collector import catalog_import as cli
+    from max_logistics_collector.private_files import PrivateDirectoryError
+    checked=[];opened=[]
+    def deny(path):checked.append(path);raise PrivateDirectoryError('synthetic public ACL')
+    def forbidden(*args,**kwargs):opened.append(True);raise AssertionError('must not open')
+    monkeypatch.setattr(cli,'check_private',deny);monkeypatch.setattr(cli,'managed_open',forbidden)
+    dest=tmp_path/'backup.sqlite3'
+    assert cli.main(['enable','--storage-id','unused','--control',str(tmp_path/'control'),'--backup',str(dest)])==1
+    assert checked==[dest.parent] and not opened and not dest.exists()
+
+
+def test_enable_cli_valid_private_backup_is_readable_and_preserves_source(ready,tmp_path,capsys):
+    from max_logistics_collector.catalog_import import main
+    from max_logistics_collector.private_files import check_private
+    db,control,sid,_,_=ready
+    # Copy v2 already produced by the native migration backup fixture.
+    cp=tmp_path/'v2-control';source=tmp_path/'v2.sqlite3'
+    copied_id=bootstrap_store(source,profile_dir=cp).storage_id
+    private=tmp_path/'private-backup';private_directory(private,exclusive=True)
+    dest=private/'before-v3.sqlite3'
+    assert main(['enable','--storage-id',copied_id,'--control',str(cp),'--backup',str(dest)])==0
+    check_private(dest)
+    with open_store(dest) as store:
+        assert store.list_terminals()==() and store.get_message(KEY).current_version.text=='=Original\ntext'
+    with managed_open(copied_id,profile_dir=cp) as store:
+        assert store.list_terminals()==() and store.get_message(KEY).current_version.text=='=Original\ntext'

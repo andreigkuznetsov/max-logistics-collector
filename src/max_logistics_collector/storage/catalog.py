@@ -1,4 +1,5 @@
 """Catalog SQL is confined to the guarded Store API and its transaction."""
+import re
 from ..terminal_catalog import Terminal, CatalogError, make_plan, fingerprint, hierarchy_errors
 from .schema import CATALOG_SCHEMA_VERSION
 from .errors import RunStateError
@@ -74,12 +75,18 @@ def validate(store):
     previous={}; records=history(store); import_rows=imports(store)
     if records and not import_rows:raise CatalogError('catalog_history_without_import')
     for item in import_rows:
+        if any(type(item[k]) is not int for k in ('id','row_count','added','changed')):
+            raise CatalogError('invalid_import_integer_metadata')
+        if not isinstance(item['plan_sha256'],str) or re.fullmatch('[0-9a-f]{64}',item['plan_sha256']) is None:
+            raise CatalogError('invalid_import_plan_sha256')
         if _utc_text(_utc(item['recorded_at']))!=item['recorded_at']:raise CatalogError('invalid_import_time')
         from ..terminal_catalog import CatalogSource
         # Source validation is shared with preview; use a valid nonempty batch below.
         batch=[r for r in records if r['import_id']==item['id']]
         added=changed=0;source_rows=set()
         for r in batch:
+            if any(type(r[k]) is not int for k in ('revision','import_id','source_row')):
+                raise CatalogError('invalid_catalog_integer_metadata')
             row=Terminal(r['code'],r['name'],r['division_code'],r['division'],r['region_code'],r['region'])
             prior=previous.get(row.code)
             if r['revision'] != (prior[0]+1 if prior else 1):raise CatalogError('invalid_catalog_revision')

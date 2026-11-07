@@ -8,7 +8,6 @@ import re
 HEADERS = ('Код филиала / терминала', 'Филиал / терминал', 'Код дивизиона', 'Дивизион', 'Код региона', 'Регион')
 SHEET = 'Справочник'
 CODE = re.compile(r'(?:[A-Z]{3}|[A-Z][0-9]{2})', re.ASCII)
-IDENTIFIER = re.compile(r'[A-Z][A-Z0-9_]*', re.ASCII)
 
 class CatalogError(ValueError):
     pass
@@ -62,8 +61,6 @@ def validate_terminal(row):
         raise CatalogError('invalid_terminal_code')
     if (row.division_code is None) != (row.division is None):
         raise CatalogError('incomplete_division')
-    if not IDENTIFIER.fullmatch(row.region_code) or (row.division_code is not None and not IDENTIFIER.fullmatch(row.division_code)):
-        raise CatalogError('invalid_hierarchy_code')
 
 
 def hierarchy_errors(rows):

@@ -45,9 +45,12 @@ def main(argv=None):
     parser.add_argument('--backup',type=Path)
     try:
         args=parser.parse_args(argv)
+        if args.action=='enable':
+            if args.backup is None:raise CatalogError('backup_required')
+            args.backup=_outside(args.backup)
+            check_private(args.backup.parent)
         with managed_open(args.storage_id,profile_dir=args.control) as store:
             if args.action=='enable':
-                if args.backup is None:raise CatalogError('backup_required')
                 store.enable_terminal_catalog(args.backup)
                 result={'status':'enabled'}
             elif args.action=='preview':
