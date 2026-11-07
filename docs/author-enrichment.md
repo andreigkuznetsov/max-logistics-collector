@@ -232,7 +232,7 @@ header к sender или quote. Сходство CSS не является док
 
 ## Факты первой новой диагностики и выбор существующего context пути
 
-На96c5 первая новая попытка уложилась в nav60s/4goto и diagnostic30s/100cards,
+На96c5 первая новая попытка выполнялась с пределами nav60s/4goto и diagnostic30s/100cards,
 подтвердила auto-chat/fullID, открыла/закрыла профиль и снова остановилась в
 copy_action_visible полного refind. Новые after-controls и failure snapshots:
 controls connected, click завершён; видимого exact copy item нет, в copy-texts
@@ -348,7 +348,7 @@ rerender, hover loss, задержкой либо коротким timeout. Ис
 После закрытия браузера два отдельных public managed_open/snapshot дают равные
 снимки. get_message/list_versions/get_run/list_run_observations подтверждают:
 14уникальных сохранённых message keys/IDs,30observations,14versions; прежние
-message records/версии побайтно по public canonical snapshot неизменны,
+значения message records/версий в public canonical snapshot неизменны,
 старые run1–4/observations сохранены. Добавлены только finished failed run5/6,
 оба без observations. Браузер закрыт. Завершённый E1attempt-01, профиль и старая
 диагностика не очищались/не переносились. В MAX сообщения не изменялись.
@@ -374,7 +374,7 @@ Coverage unknown; регулярный сбор не принят. Авторы 
 
 На исходниках runtime c550:47author/media/group/publicStore cases passed162.41s;
 ещё4добавленных test-only safety cases вошли в146затронутых regressions
-passed152.83s на зафиксированномc550. Изменений src после фиксации нет.
+passed152.83s на тех же исходникахc550. Изменений src после фиксации нет.
 Независимый /root/author_recovery_review (отдельный контекст, без участия в коде)
 выполнил24browser/Store cases и13goal+16retrychecks, confirmed blockers не нашёл:
 [полный публичный обезличенный отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/pull/45#pullrequestreview-5810294824).
