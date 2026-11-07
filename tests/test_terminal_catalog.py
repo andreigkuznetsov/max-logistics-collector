@@ -271,11 +271,14 @@ def test_enable_cli_rejects_git_destination_before_opening_store(tmp_path,monkey
     from max_logistics_collector import catalog_import as cli
     root=tmp_path/'synthetic-repository';private_directory(root,exclusive=True)
     (root/'.git').mkdir()
-    def forbidden(*args,**kwargs):raise AssertionError('Store must not be opened')
+    opened=[]
+    def forbidden(*args,**kwargs):
+        opened.append(True)
+        raise AssertionError('Store must not be opened')
     monkeypatch.setattr(cli,'managed_open',forbidden)
     dest=root/'backup.sqlite3'
     assert cli.main(['enable','--storage-id','unused','--control',str(tmp_path/'control'),'--backup',str(dest)])==1
-    assert not dest.exists() and 'failed' in capsys.readouterr().out
+    assert not opened and not dest.exists() and 'failed' in capsys.readouterr().out
 
 
 def test_enable_cli_checks_private_acl_before_opening_store(tmp_path,monkeypatch,capsys):
