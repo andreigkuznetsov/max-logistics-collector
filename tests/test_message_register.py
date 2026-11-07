@@ -270,7 +270,10 @@ def test_accepted_business_columns_do_not_change_derived_data(tmp_path):
     catalog=(Terminal('AAA','Terminal A','D_A','Division A','R_A','Region A'),
              Terminal('B01','Terminal B',None,None,'R_A','Region A'))
     business=business_register(diagnostic,catalog)
-    assert business['Сообщения'][1]==tuple(diagnostic['Сообщения'][1][i] for i in (0,1,2,4,6,7,8,9,10))
+    expected=list(diagnostic['Сообщения'][1][i] for i in (0,1,2,4,6,7,8,9,10))
+    expected[6]=expected[6].replace('; синтаксис и коды проверены','')
+    assert business['Сообщения'][1]==tuple(expected)
+    assert 'коды проверены' not in str(business['Сообщения'])
     assert 'Пояс UI' not in business['Сообщения'][0]
     assert 'Кандидат №' not in business['Рейсы'][0]
     assert 'Проверка справочника' not in business['Рейсы'][0]
