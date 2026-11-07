@@ -190,7 +190,7 @@ def main(argv=None):
         directory,plan=execute(args.root,args.browser_root,source_sha=args.source_sha)
         print(json.dumps({'directory':str(directory),'status':plan['status'],'known':plan['known_authors'],'unknown':plan['unknown_authors']}))
         return 0
-    except (Exception,KeyboardInterrupt):
+    except (Exception,KeyboardInterrupt,BaseExceptionGroup):
         # Full call logs belong only to the private attempt directory.
         print(json.dumps({'status':'stopped','code':'reply_author_session_failed'}))
         return 1

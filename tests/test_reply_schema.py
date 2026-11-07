@@ -109,11 +109,17 @@ except AccessBusyError:print('busy')
         monkeypatch.setattr(managed,'_final_close',final)
         for owner in managed.pending_managed_closes():owner.retry_close()
 
-@pytest.mark.parametrize('kind',['error','argument','DEBUG','PWDEBUG'])
+@pytest.mark.parametrize('kind',['error','argument','DEBUG','PWDEBUG','mixed_group','nested_group'])
 def test_reply_cli_does_not_leak_private_errors_or_debug(kind,monkeypatch,capsys):
     from max_logistics_collector import reply_author_session as session
     called=[]
-    def execute(*args,**kwargs):called.append(True);raise RuntimeError('SYNTHETIC_PRIVATE_PAYLOAD')
+    def execute(*args,**kwargs):
+        called.append(True)
+        if kind in ('mixed_group','nested_group'):
+            error=BaseExceptionGroup('SYNTHETIC_PRIVATE_PAYLOAD',[KeyboardInterrupt('SYNTHETIC_PRIVATE_PAYLOAD'),RuntimeError('SYNTHETIC_PRIVATE_PAYLOAD')])
+            if kind=='nested_group':error=BaseExceptionGroup('SYNTHETIC_PRIVATE_PAYLOAD',[error])
+            raise error
+        raise RuntimeError('SYNTHETIC_PRIVATE_PAYLOAD')
     monkeypatch.setattr(session,'execute',execute)
     monkeypatch.delenv('DEBUG',raising=False);monkeypatch.delenv('PWDEBUG',raising=False)
     args=['--root','SYNTHETIC','--browser-root','SYNTHETIC','--source-sha','0'*40]
@@ -123,4 +129,10 @@ def test_reply_cli_does_not_leak_private_errors_or_debug(kind,monkeypatch,capsys
     output=capsys.readouterr()
     assert 'SYNTHETIC_PRIVATE_PAYLOAD' not in output.out+output.err
     assert 'Traceback' not in output.out+output.err
-    if kind!='error':assert not called
+    if kind in ('argument','DEBUG','PWDEBUG'):assert not called
+
+def test_reply_cli_help_preserves_successful_system_exit(monkeypatch,capsys):
+    from max_logistics_collector import reply_author_session as session
+    monkeypatch.setattr(session,'execute',lambda *a,**k:pytest.fail('help must not execute'))
+    with pytest.raises(SystemExit) as result:session.main(['--help'])
+    assert result.value.code==0
