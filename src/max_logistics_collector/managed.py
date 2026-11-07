@@ -58,6 +58,13 @@ class _ManagedStore(Store):
         Backup retains the old schema and full history. No automatic migration
         on open, registration, restore or normal observation.
         """
+        return self._verified_migration(backup_path, self._enable_reply_authors, timeout=timeout)
+
+    def enable_terminal_catalog(self, backup_path, *, timeout=30.0):
+        """Explicit v2→v3 extension; never automatic on open/import/report."""
+        return self._verified_migration(backup_path, self._enable_terminal_catalog, timeout=timeout)
+
+    def _verified_migration(self, backup_path, migrate, *, timeout):
         self._check_active()
         from .backup import _Deadline, _owned_connection
         deadline = _Deadline(timeout)
@@ -76,7 +83,7 @@ class _ManagedStore(Store):
                 if copied.list_run_observations(run_id) != self.list_run_observations(run_id):
                     raise StorageError('Backup public observation verification failed')
         deadline.check()
-        self._enable_reply_authors()
+        migrate()
         return verified
 
     def publish_backup(self, backup_id, *, trigger='initial', run_id=None, timeout=30.0):

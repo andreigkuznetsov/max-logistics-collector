@@ -27,7 +27,7 @@ def test_requested_forms_preserve_raw_and_suffix(raw,normalized):
     c,=parse_candidates(raw,date(2026,11,3))
     assert c.raw==raw and c.normalized==normalized
     if raw.startswith('031126'):assert c.flight_date==date(2026,11,3)
-    else:assert c.flight_date is None and c.proposed_date==date(2026,11,3)
+    else:assert c.flight_date==date(2026,11,3) and c.proposed_date is None
     assert 'catalog_missing' in c.reasons
 
 
@@ -43,10 +43,10 @@ def test_missing_suffix_has_only_partial_proposal():
  ('2902ROVMOI1',date(2025,3,1),None),
  ('0311ROVMOI1',date(2026,5,1),None),
  ('0311ROVMOI1',None,None)])
-def test_no_year_never_becomes_a_confirmed_flight_date(raw,context,expected):
+def test_no_year_requires_unique_date_within_ten_days(raw,context,expected):
     c,=parse_candidates(raw,context)
-    assert c.flight_date is None and c.proposed_date==expected
-    assert 'year_unconfirmed' in c.reasons
+    assert c.flight_date==expected and c.proposed_date is None
+    assert ('year_unconfirmed' in c.reasons)==(expected is None)
 
 @pytest.mark.parametrize('raw,context,reason',[
  ('310226ROVMOI1',date(2026,2,28),'invalid_date'),
@@ -227,3 +227,36 @@ def test_conflicting_ui_zone_context_is_not_mislabeled(tmp_path,zone,offset):
     _,_,saved,_,_,_=saved_store(tmp_path)
     with pytest.raises(RegisterError,match='ui_zone_offset_not_supported'):
         build(saved,zone_name=zone,offset=offset)
+
+
+def test_business_export_hierarchy_separate_diagnostics_and_unchanged_messages(tmp_path):
+    from max_logistics_collector.terminal_catalog import Terminal,CatalogSource
+    root,db,saved,private,run,sid=saved_store(tmp_path,['0311AAAB011','No linked flight','0411AAAB01'])
+    with managed_open(sid,profile_dir=root/'control') as store:
+        store.enable_reply_authors(private/'before-v2.sqlite3')
+        store.enable_terminal_catalog(private/'before-v3.sqlite3')
+        p=store.preview_terminal_import(CatalogSource('synthetic.xlsx','a'*64),(
+            (2,Terminal('AAA','Terminal A','D_A','Division A','R_A','Region A')),
+            (3,Terminal('B01','Terminal B',None,None,'R_A','Region A'))))
+        store.apply_terminal_import(p,confirmation=p.digest)
+    before=db.read_bytes()
+    path,stats,business=export_trial(root,private/'business.xlsx',ui_zone='Europe/Moscow',expected_count=3)
+    assert stats['review_entries']==2 and stats['reasons']=={'incomplete_number':1,'no_flight_unlinked':1}
+    assert len(business['Сообщения'])==4
+    headers=business['Рейсы'][0];row=dict(zip(headers,business['Рейсы'][1]))
+    assert row['Дата рейса']==date(2026,11,3)
+    assert row['Терминал отправления']=='Terminal A' and row['Дивизион получения']=='Без дивизиона'
+    assert row['Регион получения']=='Region A'
+    assert all(h not in business['Сообщения'][0] for h in ('Источник имени','Время MAX (raw)','Точность времени'))
+    assert 'Основание даты' not in headers and 'Код причины' not in business['Требуют проверки'][0]
+    assert all('SHA' not in str(r[0]) and 'run ID' not in str(r[0]) for r in business['О выгрузке'])
+    diagnostics=load_workbook(private/'business_diagnostics.xlsx')
+    assert diagnostics['Рейсы']['M2'].value=='message_date_unique_within_10_calendar_days'
+    assert diagnostics['Сообщения']['F2'].value=='message_header'
+    diagnostics.close()
+    verify_workbook(path,business)
+    _,stats2,again=export_trial(root,private/'again.xlsx',ui_zone='Europe/Moscow',expected_count=3)
+    assert stats2==stats
+    assert {k:v for k,v in business.items() if k!='О выгрузке'}=={k:v for k,v in again.items() if k!='О выгрузке'}
+    with managed_open(sid,profile_dir=root/'control') as store:assert snapshot(store,[run])==saved
+    assert db.read_bytes()==before

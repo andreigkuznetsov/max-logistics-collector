@@ -80,7 +80,7 @@ def validate_history(connection):
             revision, last_seen, last_present = 0, None, None
             for record in records:
                 observation = _payload(record, key)
-                _require(schema_version == 2 or observation.author is None or observation.author.origin != 'reply_panel')
+                _require(schema_version >= 2 or observation.author is None or observation.author.origin != 'reply_panel')
                 _nonempty(record.observation_key)
                 if revision == 0:
                     _require(observation.availability.state == 'present')
@@ -117,5 +117,8 @@ def validate_history(connection):
                 if version.author_name is not None:
                     AuthorReading(version.author_name, version.author_name_origin)
         _require(not observations)
+        if schema_version == 3:
+            from .catalog import validate
+            validate(store)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         raise StorageError('Invalid stored application representation') from exc

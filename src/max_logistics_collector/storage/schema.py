@@ -138,3 +138,35 @@ DDL = (
 
 # Explicit opt-in extension; old databases and backups remain readable unchanged.
 AUTHOR_DDL = tuple(sql.replace("'message_header','profile','group_continuation'", "'message_header','profile','group_continuation','reply_panel'") for sql in DDL)
+
+
+CATALOG_SCHEMA_VERSION = 3
+CATALOG_TABLES = ('terminal_imports', 'terminal_versions')
+CATALOG_DDL = (
+    """CREATE TABLE terminal_imports (
+        id INTEGER PRIMARY KEY,
+        recorded_at TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+        worksheet TEXT NOT NULL CHECK(worksheet='Справочник'),
+        plan_sha256 TEXT NOT NULL CHECK(length(plan_sha256)=64),
+        row_count INTEGER NOT NULL CHECK(row_count>0),
+        added INTEGER NOT NULL CHECK(added>=0),
+        changed INTEGER NOT NULL CHECK(changed>=0),
+        CHECK(added+changed>0 AND added+changed<=row_count)
+    )""",
+    """CREATE TABLE terminal_versions (
+        code TEXT NOT NULL COLLATE BINARY,
+        revision INTEGER NOT NULL CHECK(revision>0),
+        name TEXT NOT NULL,
+        division_code TEXT,
+        division TEXT,
+        region_code TEXT NOT NULL,
+        region TEXT NOT NULL,
+        import_id INTEGER NOT NULL REFERENCES terminal_imports(id),
+        source_row INTEGER NOT NULL CHECK(source_row>=2),
+        PRIMARY KEY(code, revision),
+        UNIQUE(code,import_id),
+        CHECK((division_code IS NULL) = (division IS NULL))
+    )""",
+)
