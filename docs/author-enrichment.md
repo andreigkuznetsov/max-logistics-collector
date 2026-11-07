@@ -315,3 +315,79 @@ unknown, не имя соседней карточки. Cache содержит A
 создаётся заново на каждом проходе. После всех profile open/close сохраняется
 прежний fresh full-key refind. Реальную работу sequence-ветви ещё предстоит
 подтвердить в последней разрешённой попытке; synthetic тесты этого не заменяют.
+
+## Фактический итог новой фазы: авторская приёмка не пройдена
+
+Все3разрешённые новые попытки использованы; четвёртая не запускалась и не разрешена.
+Последний реально выполненный SHA — c550ca2417716ab70ae507f4516517710a7c42c1.
+
+| Попытка | SHA | Режим и результат | Store |
+| --- | --- | --- | --- |
+| 1 | 96c5a12 | pre-Store диагностика; profile open/read/close, отказ copy_action_visible полного refind | run не создавался |
+| 2 | 43adff2 | первый проход остановлен после profile-close на media-context; обнаружено игнорирование configured caption в input path | run5 failed/unknown,0observations; второй не начат |
+| 3 | c550ca2 | native click по configured caption завершился; видимый exact copy item не подтверждён в full refind | run6 failed/unknown,0observations; второй не начат |
+
+В попытке3 execute elapsed10156ms из600s,1явный history-scroll из40,
+1profile-open из50,6copy-операций из1200. Отказ — Locator.wait_for visible для
+точного пункта ссылки, оставшиеся1296.47ms внутри общего1500ms на copy.
+Это не исчерпание общего600s и не зафиксированный click actionability timeout.
+Profile visible/name-read/evidence/close и refind-after-profile события есть;
+author_result и accepted sequence-group событий нет. Поэтому ни текущая
+header/profile верификация, ни group-ветвь в реальном MAX не приняты.
+
+Достоверная локализация: возврат из профиля завершён до refind; ошибка возникает
+в menu-action visibility после UI input на другой исторической карточке окна.
+Проблемная карточка connected. Copy-text snapshot содержит только старые toast,
+а не видимый action; full page screenshot не показывает видимого веб-меню.
+Это не доказывает отсутствие скрытого DOM или нативного меню самого браузера.
+Pointer event target/defaultPrevented, event propagation и lifecycle меню не
+записаны; исходная внутренняя причина остаётся неизвестной. Не объявлять её
+rerender, hover loss, задержкой либо коротким timeout. Исправленный caption-scope
+был реальным дефектом кода, но его исправление **не устранило** реальный отказ.
+
+После закрытия браузера два отдельных public managed_open/snapshot дают равные
+снимки. get_message/list_versions/get_run/list_run_observations подтверждают:
+14уникальных сохранённых message keys/IDs,30observations,14versions; прежние
+message records/версии побайтно по public canonical snapshot неизменны,
+старые run1–4/observations сохранены. Добавлены только finished failed run5/6,
+оба без observations. Браузер закрыт. Завершённый E1attempt-01, профиль и старая
+диагностика не очищались/не переносились. В MAX сообщения не изменялись.
+
+Имена остаются у2сообщений из прежних message_header наблюдений;12unknown.
+Новых подтверждённых/применённых имён0. Для выбранной карточки профиль прочитан,
+но подтверждение identity после возврата не завершено, имя не принято. Остальные
+unknown не проверены: первый проход остановился до первого сохранённого наблюдения.
+Это не доказательство отсутствия имени/аватара или недоступности всех12профилей.
+Проверка нового авторского повторного прохода/no-extra-versions **не выполнена
+в реальном MAX**. Положительные enrichment→repeat→reopen и partial persistence
+проверены только синтетически. Исторические run3/4 не выдаются за новую проверку.
+
+Новая локальная таблица всех14сохранённых записей содержит date/time/body/link,
+прежний author/origin, индивидуальную причину незавершённой новой проверки,
+failed run5/6 и явный not-started второго прохода. Прочитанное, но не принятое
+профильное имя не подставлено в колонку автора. Ручная сверка наличия прежнего
+конкретного набора14keys остаётся подтверждённой; **author manual review pending**.
+Coverage unknown; регулярный сбор не принят. Авторы после этой фазы не считаются
+успешно обогащёнными, PR к реальной авторской приёмке не готов.
+
+### Проверки источников и ограничения
+
+На исходниках runtime c550:47author/media/group/publicStore cases passed162.41s;
+ещё4добавленных test-only safety cases вошли в146затронутых regressions
+passed152.83s на зафиксированномc550. Изменений src после фиксации нет.
+Независимый /root/author_recovery_review (отдельный контекст, без участия в коде)
+выполнил24browser/Store cases и13goal+16retrychecks, confirmed blockers не нашёл:
+[полный публичный обезличенный отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/pull/45#pullrequestreview-5810294824).
+Review проверяет код, не удостоверяет неуспешную реальную приёмку. Реальный MAX,
+private DB и failure artifacts reviewer не открывал. Результаты предыдущих
+96c5/43adff и прошлых фаз сохраняются выше и не объявляются проверками нового SHA.
+
+Для дальнейшей реальной диагностики требуется **новое разрешение**, не повтор
+старого launcher. Минимальный следующий факт — actual native input receipt и
+жизненный цикл action/menu: pointerdown/up/click/contextmenu target, coords,
+isTrusted/defaultPrevented после propagation, появление/скрытие/удаление menu,
+animation и page-error метаданные. Сравнить успешную предыдущую UI copy операцию
+с первой отказавшей в одном bounded диагностическом сценарии, без Store/нового
+полного сбора. При первом неизвестном результате ввода — stop без повторного
+click. Не добавлять sleeps/большие timeouts ради успеха. Этот следующий сценарий
+только описан: MAX больше не запускался, passive trace ещё не реализован.
