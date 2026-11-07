@@ -260,3 +260,30 @@ def test_business_export_hierarchy_separate_diagnostics_and_unchanged_messages(t
     assert {k:v for k,v in business.items() if k!='О выгрузке'}=={k:v for k,v in again.items() if k!='О выгрузке'}
     with managed_open(sid,profile_dir=root/'control') as store:assert snapshot(store,[run])==saved
     assert db.read_bytes()==before
+
+
+def test_accepted_business_columns_do_not_change_derived_data(tmp_path):
+    from max_logistics_collector.business_register import business_register
+    from max_logistics_collector.terminal_catalog import Terminal
+    _,_,saved,private,_,_=saved_store(tmp_path,['0311AAAB011'])
+    diagnostic,_=build(saved,terminal_codes={'AAA','B01'})
+    catalog=(Terminal('AAA','Terminal A','D_A','Division A','R_A','Region A'),
+             Terminal('B01','Terminal B',None,None,'R_A','Region A'))
+    business=business_register(diagnostic,catalog)
+    assert business['Сообщения'][1]==tuple(diagnostic['Сообщения'][1][i] for i in (0,1,2,4,6,7,8,9,10))
+    assert 'Пояс UI' not in business['Сообщения'][0]
+    assert 'Кандидат №' not in business['Рейсы'][0]
+    assert 'Проверка справочника' not in business['Рейсы'][0]
+    assert 'Номер рейса' in business['Рейсы'][0] and 'Нормализованный номер' not in business['Рейсы'][0]
+    assert business['Рейсы'][1][3:5]==(diagnostic['Рейсы'][1][4],diagnostic['Рейсы'][1][6])
+    assert business['Рейсы'][1][5:13]==('AAA','Terminal A','Division A','Region A','B01','Terminal B','Без дивизиона','Region A')
+    metadata=dict(business['О выгрузке'][1:])
+    assert metadata['Часовой пояс']=='Europe/Moscow (UTC+03:00)'
+    assert metadata['Полнота периода']=='Автоматическая полнота периода не подтверждена'
+    assert 'Coverage' not in metadata and 'Автоматическая полнота' not in metadata
+    assert not any(v=='unknown' for row in business['О выгрузке'] for v in row)
+    assert 'Ожидается' in metadata['Ручная приёмка этой книги']
+    assert diagnostic['Рейсы'][0][1]=='Кандидат №' and 'Проверка справочника' in diagnostic['Рейсы'][0]
+    assert dict(diagnostic['О выгрузке'][1:])['Coverage']=='unknown'
+    path=write_register(business,private/'accepted-business.xlsx',generated_at=NOW)
+    verify_workbook(path,business)

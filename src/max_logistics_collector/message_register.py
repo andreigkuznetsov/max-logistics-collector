@@ -169,9 +169,9 @@ def workbook_for(sheets, generated_at):
     widths={'Сообщения':[7,16,16,33,25,24,72,54,36,66,28,22,18],
             'Рейсы':[15,14,54,28,28,28,18,29,18,18,18,46,75,65],
             'Требуют проверки':[15,54,28,28,85,28],'О выгрузке':[45,115]}
-    if len(sheets['Сообщения'][0]) == 10:
-        widths.update({'Сообщения':[7,16,16,33,25,72,54,36,66,28],
-            'Рейсы':[15,14,54,28,28,18,18,30,30,30,18,30,30,30,18,46,65],
+    if len(sheets['Сообщения'][0]) == 9:
+        widths.update({'Сообщения':[7,16,16,25,72,54,36,66,28],
+            'Рейсы':[15,54,28,28,18,18,30,30,30,18,30,30,30,18,65],
             'Требуют проверки':[15,54,28,85]})
     for table_name,(name,rows) in zip(('MessagesTable','FlightCandidatesTable','ReviewQueueTable','ExportMetadata'),sheets.items()):
         ws=wb.create_sheet(name);ws.sheet_view.showGridLines=False;ws.freeze_panes='C2' if name=='Сообщения' else 'A2'
