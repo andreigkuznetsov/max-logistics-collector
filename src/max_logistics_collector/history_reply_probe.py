@@ -1,0 +1,153 @@
+"""One bounded, no-Store-write calibration of native history quote navigation.
+
+Only a confirmed saved reply card's own quotation button is clicked. No author
+profile or composer Reply action. Source identity is not inferred from text/index.
+"""
+from dataclasses import replace,asdict
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+from .access import session_gate
+from .history_probe import _outside,load_probe_config
+from .private_files import private_directory,check_private
+from .private_diagnostics import _AUTH_UI_JS
+from .reply_diagnostics import ReplyDiagnostics
+from .reply_ui import EDITOR_JS,DEFAULT_SETTINGS,assert_empty
+from .reply_author import ReplyAuthorResolver
+from .reply_author_session import NoTextNavigation
+from .author_enrichment import ReplyBrowserAdapter
+from .max_browser import browser_session,message_key
+from .storage import RequestedPeriod
+from .history_reply import inspect_quote,QUOTE_SELECTOR
+from .experiment import ExperimentError
+
+WINDOW_JS=r"""s=>{const t=document.querySelector(s);return {
+ url:location.href,focused:document.activeElement?.outerHTML.slice(0,2000),
+ cards:t?[...t.querySelectorAll('.messageWrapper')].map(n=>({
+ attrs:Object.fromEntries([...n.attributes].filter(a=>a.name!=='style').map(a=>[a.name,a.value])),
+ parent_attrs:Object.fromEntries([...n.parentElement.attributes].filter(a=>a.name!=='style').map(a=>[a.name,a.value])),
+ animations:n.getAnimations({subtree:true}).map(a=>({name:a.animationName,target:a.effect?.target?.tagName,classes:a.effect?.target?.className})),
+ own_text:n.querySelector('.bubble > .bubbleContent > .text')?.innerText,
+ own_html:n.outerHTML.slice(0,14000)})):[],
+ mutations:window.__historyQuoteMutations||[]};}"""
+
+OBSERVER_JS=r"""s=>{const t=document.querySelector(s);window.__historyQuoteMutations=[];
+ window.__historyQuoteObserver=new MutationObserver(ms=>{for(const m of ms){
+ if(window.__historyQuoteMutations.length>=500)break;
+ const n=m.target.nodeType===1?m.target:m.target.parentElement;
+ window.__historyQuoteMutations.push({at:performance.now(),type:m.type,attribute:m.attributeName,
+ old:m.oldValue,tag:n?.tagName,classes:n?.className,
+ value:m.attributeName?n?.getAttribute(m.attributeName):null,
+ html:n?.outerHTML?.slice(0,6000)});}});
+ window.__historyQuoteObserver.observe(t,{subtree:true,childList:true,attributes:true,
+ attributeOldValue:true,attributeFilter:['class','style','aria-selected','aria-current','id']});}"""
+
+
+def execute(workspace,browser_root,*,source_sha,budget_s=180):
+    if not 30<=budget_s<=180:raise ExperimentError('quote_probe_budget_invalid')
+    workspace=_outside(workspace);browser_root=_outside(browser_root)
+    check_private(workspace);check_private(browser_root/'browser-profile')
+    checkout=Path(__file__).resolve().parents[2]
+    actual=subprocess.check_output(['git','rev-parse','HEAD'],cwd=checkout,text=True).strip()
+    if actual!=source_sha:raise ExperimentError('quote_probe_source_sha_changed')
+    plan=json.loads((workspace/'plan.json').read_text(encoding='utf-8'))
+    if plan['max_real_launches']!=3:raise ExperimentError('quote_probe_authorization_scope')
+    config,contract,scope,offset=load_probe_config(browser_root)
+    if scope.chat_id!=plan['chat_id'] or config['chat_title']!=plan['chat_title']:raise ExperimentError('quote_probe_scope_changed')
+    fields=('message','day','text','clock','author','menu_button','chat_title','context_target','context_media')
+    contract=replace(contract,**{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f)) for f in fields if getattr(contract,f) is not None},timeline='.history .scrollListScrollable')
+    key=message_key(plan['reply_url'],contract.link_pattern,scope)
+    with session_gate(profile_dir=browser_root,mode='maintenance',timeout=0):
+        attempts=workspace/'attempts';check_private(attempts)
+        number=len(list(attempts.glob('[0-9][0-9][0-9]')))+1
+        if number>3:raise ExperimentError('quote_probe_real_launch_budget_exhausted')
+        directory=attempts/f'{number:03d}';private_directory(directory,exclusive=True)
+        def save(name,value):
+            (directory/name).write_text(json.dumps(value,ensure_ascii=False,indent=2,default=str),encoding='utf-8')
+        diag=ReplyDiagnostics(directory)
+        report={'source_sha':source_sha,'number':number,'stage':'opening','status':'running','budget_s':budget_s,
+                'scroll_limit':4,'quote_click_limit':1,'store_writes':False,'pairs_confirmed':0,'browser_closed':False}
+        save('report.json',report);start=time.monotonic();deadline=start+budget_s
+        try:
+          with browser_session(browser_root/'browser-profile','https://web.max.ru',deadline=deadline) as page:
+            try:
+                if page.evaluate(_AUTH_UI_JS):
+                    report['stage']='manual_auth_wait';save('report.json',report)
+                    print(json.dumps({'manual_auth_required':True,'directory':str(directory)}),flush=True)
+                    waited=time.monotonic();signal=directory/'auth-ready.json'
+                    while not signal.exists():
+                        if time.monotonic()-waited>1800:raise ExperimentError('manual_auth_wait_limit')
+                        time.sleep(.2)
+                    if json.loads(signal.read_text(encoding='utf-8'))!={'user_confirmed':True} or page.evaluate(_AUTH_UI_JS):raise ExperimentError('manual_auth_unconfirmed')
+                    excluded=time.monotonic()-waited;deadline+=excluded;report['manual_auth_wait_excluded_s']=excluded
+                assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS),configured=bool(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)['global_editor_count']))
+                adapter=ReplyBrowserAdapter(page,contract,scope,RequestedPeriod(plan['requested_from'],plan['requested_to']),offset,
+                    expected_title=plan['chat_title'],deadline=deadline,scroll_limit=4,diagnostics=diag)
+                report['stage']='navigation';save('report.json',report)
+                nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+60),save=lambda v:save('navigation.json',v),initial_transitions=1)
+                nav.open(plan['reply_url']);adapter.deadline=deadline
+                resolver=ReplyAuthorResolver(adapter,save=save)
+                report['stage']='confirm_reply';save('report.json',report)
+                node=resolver.find(key,plan['reply_text'])
+                try:
+                    if adapter._copy_key(node)!=key:raise ExperimentError('quote_reply_identity_changed')
+                    resolver.safe();evidence=inspect_quote(node);save('quote-before.json',evidence)
+                    if evidence['state']!='quote_present':raise ExperimentError('quote_not_unique_or_absent')
+                    buttons=node.query_selector_all(QUOTE_SELECTOR)
+                    try:
+                        if len(buttons)!=1:raise ExperimentError('quote_button_not_unique')
+                        save('window-before.json',page.evaluate(WINDOW_JS,contract.timeline))
+                        page.evaluate(OBSERVER_JS,contract.timeline)
+                        report['stage']='native_quote_click';save('report.json',report)
+                        # One native input, no repeat after an unknown click outcome.
+                        if not node.evaluate('n=>n.isConnected') or resolver.text(node)!=plan['reply_text']:
+                            raise ExperimentError('quote_reply_target_changed_before_input')
+                        resolver.safe()
+                        buttons[0].click(timeout=adapter._budget())
+                    finally:
+                        for button in buttons:button.dispose()
+                finally:node.dispose()
+                report['stage']='observe_navigation';save('report.json',report)
+                for index,delay in enumerate((0,100,400,800),1):
+                    adapter._budget()
+                    if delay:page.wait_for_timeout(min(delay,adapter._budget()))
+                    resolver.safe()
+                    save(f'window-after-{index}.json',page.evaluate(WINDOW_JS,contract.timeline))
+                    if index in (1,4):
+                        (directory/f'page-after-{index}.html').write_text(page.content(),encoding='utf-8')
+                        page.screenshot(path=str(directory/f'page-after-{index}.png'),timeout=adapter._budget())
+                page.evaluate('()=>window.__historyQuoteObserver?.disconnect()')
+                report.update(status='observed_only',stage='finished',reply_id=key.source_message_id,
+                    limitation='source_identity_not_confirmed_by_this_calibration')
+            except BaseException as error:
+                diag.failure(report['stage'],error,page=page);raise
+          report['browser_closed']=True
+        except BaseException as error:
+            try:report['browser_closed']=page.is_closed()
+            except (NameError,AttributeError):pass
+            report.update(status='stopped',error_type=type(error).__name__,error=str(error))
+            diag.failure(report['stage'],error)
+            raise
+        finally:
+            report['elapsed_s']=time.monotonic()-start;save('report.json',report)
+    return directory,report
+
+
+def main(argv=None):
+    from .experiment import _Parser
+    parser=_Parser(allow_abbrev=False)
+    parser.add_argument('--workspace',type=Path,required=True);parser.add_argument('--browser-root',type=Path,required=True)
+    parser.add_argument('--source-sha',required=True)
+    try:
+        args=parser.parse_args(argv)
+        if __import__('os').environ.get('DEBUG') or __import__('os').environ.get('PWDEBUG'):raise ExperimentError('debug_logging_forbidden')
+        directory,report=execute(args.workspace,args.browser_root,source_sha=args.source_sha)
+        print(json.dumps({'status':report['status'],'attempt':report['number']}));return 0
+    except (Exception,KeyboardInterrupt,BaseExceptionGroup):
+        print(json.dumps({'status':'stopped','code':'history_quote_probe_stopped'}));return 1
+
+
+if __name__=='__main__':raise SystemExit(main())
