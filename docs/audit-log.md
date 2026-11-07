@@ -322,3 +322,25 @@ merge authorization and not a reset of merged-history accounting. Main remains
 c1feb5b3b67f9a9335ac083ba389e70f5186ce49 is retained. Reconcile the interval and
 exact head again before any future merge/release; final documentation is also
 subject to independent review.
+
+
+## PR #45: manual acceptance and merge-readiness check — 2026-11-07
+
+The user confirmed all 14 authors manually, with no discrepancies. Acceptance
+is restricted to that saved set; coverage remains unknown. No new MAX run or
+private-data change was performed. See [the acceptance matrix](pr45-acceptance.md)
+for all #41 criteria, retained limits and the five historical deadline failures.
+A separate actual reviewer `/root/pr45_deadline_readiness` checked shared-copy
+readiness on693775 (35+6 own synthetic passes) and found no confirmed blocker;
+unknown reliability remains tracked as P2#47, not declared fixed. The final
+documentation-only head receives its own independent delta check and published
+report. Previous UI/system reports still cover unchanged runtime source.
+
+After fetch main remains87e906f95dbadeaa64541e6417d77cfea7f44050; merged history
+and its actual diff classifications are unchanged: #37 and#22 count2;
+#38/#36/#40/#43/#44 are documentation-only. PR45 is not merged and has not
+incremented the count. The early schema-v2 system examination and exact-head
+continuations above remain recorded; this manual acceptance is not a new
+system audit or interval reset. Before eventual merge recheck main, gates,
+Development/autoclose implications and exact-head review. No merge/Issue
+closure performed; #41 has unfulfilled coverage requirements.

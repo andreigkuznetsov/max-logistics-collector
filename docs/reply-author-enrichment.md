@@ -174,7 +174,7 @@ final snapshot, previous runs/observations and version prefixes. A separate
 public reread confirmed the aggregate task counts, sources and repeat outcomes.
 The browser closed normally. The private 14-row HTML/JSON comparison includes
 message links, before/after names, source, both outcomes and unknown reason;
-manual author review remains pending. No private names, links, DOM or traces
+manual author review was pending at runtime-report creation (subsequently accepted below). No private names, links, DOM or traces
 are part of repository/public evidence.
 
 Own checks on 4af507d: 30 targeted tests passed in 43.87 s; before the fix two
@@ -193,3 +193,15 @@ deadline failures and the earlier isolated system-test CatalogError remain
 unexplained, not repaired by this success. Author development stops after this
 step; the next separately scoped task is the first report. No merge or Issue
 closure is authorized by these results.
+
+
+## Subsequent manual acceptance — 2026-11-07
+
+The user manually compared all 14 saved authors with the chat and confirmed
+all names correct, with no discrepancies. Manual author review for this exact
+set is now accepted. Earlier pending markers describe the state at run/report
+creation and are retained as history; no observation payload is rewritten.
+Coverage stays unknown. No additional MAX launch was used for this acceptance.
+The author step is complete and stops here. Overall PR readiness, the historical
+five deadline failures and unfulfilled #41 criteria are assessed in
+[the acceptance record](pr45-acceptance.md).
