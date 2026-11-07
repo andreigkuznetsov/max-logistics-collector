@@ -1,7 +1,7 @@
 """Bounded author enrichment of already identified messages; never opens profiles."""
 from dataclasses import dataclass
 from .experiment import ExperimentError
-from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_no_user_input, read_reply
+from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply
 from .storage import AuthorReading
 from .private_diagnostics import _AUTH_UI_JS
 
@@ -17,10 +17,32 @@ class ReplyAuthorResolver:
         self.a=adapter; self.page=adapter.page; self.save=save
         self.settings=dict(DEFAULT_SETTINGS); self.inputs=0
 
+    def chat(self):
+        self.a._timeline()
+        if not self.a.expected_title or not self.a.contract.chat_title:
+            raise ExperimentError('reply_chat_contract_required')
+        # Reply's own title may share the header's structural class names.
+        # A composer title is never the open chat header.
+        title=self.page.locator(self.a.contract.chat_title).and_(
+            self.page.locator(':not([data-testid="composer"] *)'))
+        if title.count()!=1 or not title.is_visible() or title.inner_text()!=self.a.expected_title:
+            self.save('chat-guard-failure.json',{'selector':self.a.contract.chat_title,
+                'excluded':'[data-testid="composer"] descendants','count':title.count(),
+                'matches':title.evaluate_all('ns=>ns.slice(0,8).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,3000)}))')})
+            raise ExperimentError('reply_target_chat_changed')
+
     def safe(self):
-        self.a._timeline()  # Includes the expected chat title/origin guard.
+        self.chat()
         state=self.page.evaluate(EDITOR_JS,self.settings)
         assert_empty(state)
+        return state
+
+    def active(self):
+        self.chat()
+        state=self.page.evaluate(EDITOR_JS,self.settings)
+        assert_editor(state)
+        if state['panel']!=1 or not state['activeReply']:
+            raise ExperimentError('reply_panel_state_unconfirmed')
         return state
 
     def evidence(self, stage, root, selector):
@@ -112,6 +134,7 @@ class ReplyAuthorResolver:
             try:
                 if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
                     raise ExperimentError('author_target_changed')
+                self.safe()  # Recheck after hover/evidence/field reads, before input.
                 if self.inputs>=100:raise ExperimentError('author_reply_input_limit')
                 self.inputs+=1
                 # A click exception has an unknown outcome and is never retried.
@@ -124,7 +147,7 @@ class ReplyAuthorResolver:
             root=self.page.locator(self.settings['composer']).element_handle()
             try:self.evidence('reply-panel',root,self.settings['panel'])
             finally:root.dispose()
-            assert_no_user_input(self.page.evaluate(EDITOR_JS,self.settings))
+            self.active()
             try:
                 reading=read_reply(self.page,self.settings,text)
             except RuntimeError as error:
@@ -154,7 +177,7 @@ class ReplyAuthorResolver:
             if node is not None:node.dispose()
 
     def close(self,panel,*,expected_quote,expected_name=None):
-        assert_no_user_input(self.page.evaluate(EDITOR_JS,self.settings))
+        self.active()
         if panel.count()!=1:raise ExperimentError('reply_panel_not_unique')
         quote=panel.locator(':scope > .content')
         if quote.count()!=1 or quote.inner_text().strip()!=expected_quote.strip():
@@ -164,6 +187,7 @@ class ReplyAuthorResolver:
             if current['name']!=expected_name:raise ExperimentError('reply_panel_changed_before_close')
         button=panel.locator(self.settings['close'])
         if button.count()!=1:raise ExperimentError('reply_close_not_unique')
+        self.active()  # Read/identity checks above may have yielded to the UI.
         button.click(timeout=self.a._budget())
         panel.wait_for(state='hidden',timeout=self.a._budget())
         self.safe()

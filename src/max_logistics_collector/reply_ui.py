@@ -76,11 +76,17 @@ def assert_no_user_input(state):
     if state['extra_branches']:
         raise RuntimeError('composer_extra_content_unconfirmed_do_not_touch')
 
+def assert_editor(state):
+    """Recognized editable composer is required even while our reply is open."""
+    assert_no_user_input(state)
+    if state['roots']!=1 or state['selected']!=1 or state['editable_count']!=1:
+        raise RuntimeError('composer_editor_not_unique_or_unconfirmed')
+
+
 def assert_empty(state,*,configured=True):
     assert_no_user_input(state)
     if state['activeReply']:raise RuntimeError('user_reply_draft_present_do_not_touch')
-    if configured and (state['roots']!=1 or state['selected']!=1 or state['editable_count']!=1):
-        raise RuntimeError('composer_editor_not_unique_or_unconfirmed')
+    if configured:assert_editor(state)
 
 def ready(state):
     try:assert_empty(state)

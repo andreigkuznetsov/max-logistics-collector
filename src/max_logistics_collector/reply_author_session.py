@@ -4,6 +4,7 @@ No scheduler, report analytics or profile-based author lookup. All output is
 private. Authentication is signalled through a file, never stdin.
 """
 import argparse
+import os
 from dataclasses import asdict,replace
 import json
 from pathlib import Path
@@ -131,12 +132,19 @@ def execute(root,browser_root,*,source_sha,budget_s=600,scroll_limit=40):
         plan['browser_closed']=True;save('plan.json',plan)
     except BaseException as error:
         failure=error;unsafe_store=_storage_uncertain(error)
+        diagnostics.failure(plan.get('stage','preparation'),error)
         plan.update(status='failed',error_type=type(error).__name__,error=str(error))
         save('plan.json',plan)
     if not unsafe_store and initial is not None:
         with managed_open(info['storage_id'],profile_dir=root/'control') as reopened:
             after=snapshot(reopened,info['run_ids'])
             if final is not None and final!=after:raise ExperimentError('author_reopen_mismatch')
+            for run,record in initial['runs'].items():
+                if after['runs'][run]!=record or after['observations'][run]!=initial['observations'][run]:
+                    raise ExperimentError('previous_history_changed')
+            for key,versions in initial['versions'].items():
+                if after['versions'][key][:len(versions)]!=versions:
+                    raise ExperimentError('previous_versions_changed')
             plan['public_reopen_verified']=True
             plan['before_counts']=counts(initial);plan['after_counts']=counts(after)
             rows=[]
@@ -166,12 +174,25 @@ def counts(saved):
             'versions':sum(map(len,saved['versions'].values()))}
 
 
-def main():
-    parser=argparse.ArgumentParser()
+class _Parser(argparse.ArgumentParser):
+    def error(self,message):
+        raise ExperimentError('invalid_arguments')
+
+
+def main(argv=None):
+    parser=_Parser(allow_abbrev=False)
     parser.add_argument('--root',required=True,type=Path);parser.add_argument('--browser-root',required=True,type=Path)
     parser.add_argument('--source-sha',required=True)
-    args=parser.parse_args()
-    directory,plan=execute(args.root,args.browser_root,source_sha=args.source_sha)
-    print(json.dumps({'directory':str(directory),'status':plan['status'],'known':plan['known_authors'],'unknown':plan['unknown_authors']}))
+    try:
+        args=parser.parse_args(argv)
+        if os.environ.get('DEBUG') or os.environ.get('PWDEBUG'):
+            raise ExperimentError('debug_logging_forbidden')
+        directory,plan=execute(args.root,args.browser_root,source_sha=args.source_sha)
+        print(json.dumps({'directory':str(directory),'status':plan['status'],'known':plan['known_authors'],'unknown':plan['unknown_authors']}))
+        return 0
+    except (Exception,KeyboardInterrupt):
+        # Full call logs belong only to the private attempt directory.
+        print(json.dumps({'status':'stopped','code':'reply_author_session_failed'}))
+        return 1
 
-if __name__=='__main__':main()
+if __name__=='__main__':raise SystemExit(main())

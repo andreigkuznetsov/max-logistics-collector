@@ -124,6 +124,28 @@ def test_failed_close_aborts_and_saves_evidence(live):
     assert resolver.inputs==1 and 'reply-failure-editor.json' in records
     assert records['reply-failure-locators.json']['count']==1
 
+@pytest.mark.parametrize('change',["document.querySelector('[data-lexical-editor]').setAttribute('contenteditable','false')",
+    "document.querySelector('span.title .name .text').textContent='OTHER CHAT'"])
+def test_lost_editor_or_chat_after_reply_does_not_close_or_accept(live,change):
+    page,adapter,resolver,records=live;load(page)
+    page.evaluate('''change=>{window.closeClicks=0;document.addEventListener('click',e=>{
+      if(e.target.closest('button.close'))window.closeClicks++;
+      if(e.target.closest('.messageControls button[aria-label="Ответить"]'))(new Function(change))();});}''',change)
+    with pytest.raises(Exception):resolver.resolve(key('B'),'SAME BODY')
+    assert resolver.inputs==1 and page.evaluate('window.closeClicks')==0
+
+def test_draft_appearing_after_hover_prevents_reply(live,monkeypatch):
+    page,adapter,resolver,records=live;load(page)
+    original=resolver.evidence
+    def evidence(stage,*args):
+        result=original(stage,*args)
+        if stage=='reply-button':page.locator('[data-lexical-editor]').evaluate("n=>n.textContent='NEW USER DRAFT'")
+        return result
+    monkeypatch.setattr(resolver,'evidence',evidence)
+    with pytest.raises(RuntimeError,match='user_editor_content'):resolver.resolve(key('B'),'SAME BODY')
+    assert resolver.inputs==0
+    assert page.locator('[data-lexical-editor]').text_content()=='NEW USER DRAFT'
+
 def test_backup_migration_enrich_repeat_and_public_reopen(live,tmp_path):
     page,adapter,resolver,records=live
     db=tmp_path/'messages.sqlite3';control=tmp_path/'control';backup=tmp_path/'before.sqlite3'

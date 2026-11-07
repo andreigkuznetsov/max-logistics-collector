@@ -73,3 +73,54 @@ def test_v2_backup_catalog_candidate_and_reopen(saved,tmp_path):
         assert store.get_message(KEY)==expected
     with open_store(tmp_path/'before.sqlite3',create=False) as store:
         assert store.get_message(KEY).current_version.author_name is None
+
+def test_public_backup_reader_close_failure_retains_owner_and_gate(saved,tmp_path,monkeypatch):
+    import subprocess,sys
+    from max_logistics_collector import backup,managed
+    db,control,sid=saved;before=db.read_bytes();connections=[]
+    original_connect=backup._connect;primary=backup._primary_close;final=managed._final_close
+    def connect(*args,**kwargs):
+        value=original_connect(*args,**kwargs);connections.append(value);return value
+    def bad(connection):return len(connections)>=3 and connection is connections[2]
+    def primary_close(connection):
+        if bad(connection):raise RuntimeError('synthetic reopen primary close')
+        return primary(connection)
+    def final_close(connection):
+        if bad(connection):raise RuntimeError('synthetic reopen final close')
+        return final(connection)
+    monkeypatch.setattr(backup,'_connect',connect)
+    monkeypatch.setattr(backup,'_primary_close',primary_close)
+    monkeypatch.setattr(managed,'_final_close',final_close)
+    try:
+        with pytest.raises(BaseException):
+            with managed_open(sid,profile_dir=control) as store:
+                store.enable_reply_authors(tmp_path/'before.sqlite3')
+        owners=managed.pending_managed_closes();assert len(owners)==1
+        code='''import sys
+from max_logistics_collector.access import session_gate,AccessBusyError
+try:
+ with session_gate(profile_dir=sys.argv[1],timeout=0):print('acquired')
+except AccessBusyError:print('busy')
+'''
+        probe=subprocess.run([sys.executable,'-c',code,str(control)],capture_output=True,text=True,timeout=15)
+        assert probe.stdout.strip()=='busy' and db.read_bytes()==before
+    finally:
+        monkeypatch.setattr(backup,'_primary_close',primary)
+        monkeypatch.setattr(managed,'_final_close',final)
+        for owner in managed.pending_managed_closes():owner.retry_close()
+
+@pytest.mark.parametrize('kind',['error','argument','DEBUG','PWDEBUG'])
+def test_reply_cli_does_not_leak_private_errors_or_debug(kind,monkeypatch,capsys):
+    from max_logistics_collector import reply_author_session as session
+    called=[]
+    def execute(*args,**kwargs):called.append(True);raise RuntimeError('SYNTHETIC_PRIVATE_PAYLOAD')
+    monkeypatch.setattr(session,'execute',execute)
+    monkeypatch.delenv('DEBUG',raising=False);monkeypatch.delenv('PWDEBUG',raising=False)
+    args=['--root','SYNTHETIC','--browser-root','SYNTHETIC','--source-sha','0'*40]
+    if kind=='argument':args+=['--SYNTHETIC_PRIVATE_PAYLOAD']
+    if kind in ('DEBUG','PWDEBUG'):monkeypatch.setenv(kind,'SYNTHETIC_PRIVATE_PAYLOAD')
+    assert session.main(args)==1
+    output=capsys.readouterr()
+    assert 'SYNTHETIC_PRIVATE_PAYLOAD' not in output.out+output.err
+    assert 'Traceback' not in output.out+output.err
+    if kind!='error':assert not called

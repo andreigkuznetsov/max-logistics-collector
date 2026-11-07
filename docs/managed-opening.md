@@ -1,5 +1,14 @@
 Issue #7: [maintenance-доступ](run-recovery.md) использует тот же безопасный P2 opener с mode=maintenance. Публичный managed_open остаётся mode=session. Никакой автоматической правки runs при открытии нет.
 
+> Актуальное дополнение PR #45: поддерживаются исходная схема v1 и явное
+> расширение v2 с происхождением автора `reply_panel`. Автоматической миграции
+> при открытии нет. Публичный `enable_reply_authors(backup_path)` сначала выполняет
+> штатный проверенный backup и публичное чтение копии под тем же владельцем
+> ресурсов; затем транзакционно расширяет CHECK без изменения старых строк.
+> Backup manifest, READY и B5-активация сохраняют фактическую версию 1/2.
+> Исторические описания проверок v1 ниже не означают запрета этой явной операции.
+> Полный актуальный контракт: [Reply-обогащение](reply-author-enrichment.md).
+
 B4 добавляет [descriptor v2](restore-activation.md): новый managed_open принимает active v1/v2, pending отвергает до preflight/SQLite. Миграции при обычном открытии нет; rebind сохраняет формат.
 
 # P2: descriptor, bootstrap и managed opening
