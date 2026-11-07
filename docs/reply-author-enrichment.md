@@ -84,7 +84,7 @@ flowchart TD
 Синтетические проверки: отсутствие имени, вложенные name/чужая цитата, одинаковый
 текст разных keys, повтор, перерисовка, неоднозначность, отказ close, черновик,
 unknown с безопасным продолжением, backup failure, rollback, B5 v2 и reopen.
-Реальные результаты полного набора добавляются после независимого ревью и запуска.
+Фактический результат двух проходов приведён ниже; он относится только к сохранённому набору.
 
 `python -m max_logistics_collector.reply_author_session` принимает явно заданные
 root/browser-root/reviewed source SHA. До 3 запусков по общим receipts, не по SHA;
@@ -104,7 +104,7 @@ root/browser-root/reviewed source SHA. До 3 запусков по общим r
 На первом SHA fc20da2 независимые проверки выявили три UI-блокера (неизвестный
 editor при активной панели, потеря заголовка чата, черновик между hover и Reply),
 а также неучтённое соединение публичного reopen backup и небезопасный вывод CLI.
-Исправления требуют перепроверки нового SHA; реальные записи до этого не разрешены.
+Исправления независимо перепроверены на df317458 и затем на 4af507d до реальных записей.
 
 Guard единственного редактируемого composer действует и при открытой панели;
 заголовок чата проверяется явно с исключением заголовка самой панели. Непосредственно
@@ -137,3 +137,59 @@ message link, same-card input and empty-editor guards remain mandatory.
 Synthetic multiline tests reproduce the previous refusal, cover safe closing
 with and without a name, and reject a genuinely different raw quote.
 This finding does not resolve the five historical deadline failures.
+
+
+## Production result and acceptance boundaries ? 2026-11-07
+
+Runtime SHA: `4af507d1435a57eea43249b5d074dfab172d61c5`.
+Both independent reviewers approved this exact SHA before the second real launch.
+Two of the authorized three launches were used; the third was not needed.
+The second launch automatically opened the target chat and confirmed its full ID
+with a fresh message link. No manual chat selection, profile author lookup,
+typing or sending was used. Its two independent reads each processed all 14
+saved keys. Each of the 12 reply-panel names was read in both passes and matched
+the saved name; both own-header names remained unchanged. Every accepted reply
+reading passed scoped close and the empty-editor/target-chat checks.
+
+| Metric | Before this task | After both launches |
+| --- | ---: | ---: |
+| Unique messages in the saved set | 14 | 14 |
+| Observations | 30 | 59 |
+| Versions | 14 | 26 |
+| Confirmed authors | 2 | 14 |
+| Unknown authors | 12 | 0 |
+
+Sources: 2 existing `message_header`, 12 confirmed `reply_panel`. There are no
+remaining unknown reasons in this set. Launch 1 retained one committed
+observation in a failed run. Launch 2 completed two succeeded runs with 14
+observations each: first pass 11 updated / 3 no_change, second pass 14 no_change.
+Thus the task added 29 observations and exactly 12 enrichment versions; repeat
+reading created neither duplicate messages nor extra versions. No author
+conflicts were returned. New author knowledge does not mean source editing:
+original texts, message times, known names and content/source-edit metadata
+were explicitly compared and preserved.
+
+Native backups were verified before writes. Public Store reopen checked the
+final snapshot, previous runs/observations and version prefixes. A separate
+public reread confirmed the aggregate task counts, sources and repeat outcomes.
+The browser closed normally. The private 14-row HTML/JSON comparison includes
+message links, before/after names, source, both outcomes and unknown reason;
+manual author review remains pending. No private names, links, DOM or traces
+are part of repository/public evidence.
+
+Own checks on 4af507d: 30 targeted tests passed in 43.87 s; before the fix two
+multiline scenarios failed on the old implementation. Independent UI reviewer:
+30 passed in 59.33 s plus two wrong-quote mutation probes. Independent system
+reviewer: 30 passed in 52.87 s. Earlier broad runs remain attributed to their
+actual earlier SHA; they are not relabelled as final-head tests. Subsequent
+result-documentation changes do not alter runtime code and require exact-head
+independent confirmation.
+
+Coverage remains `unknown`; no period-completeness claim follows from author
+enrichment or matching passes. Prior user confirmation concerns presence of
+this 14-message set only, not manual author acceptance. Virtualized traversal
+outside this bounded successful set remains unproven. The five historical
+deadline failures and the earlier isolated system-test CatalogError remain
+unexplained, not repaired by this success. Author development stops after this
+step; the next separately scoped task is the first report. No merge or Issue
+closure is authorized by these results.

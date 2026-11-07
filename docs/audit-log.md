@@ -290,3 +290,35 @@ c1feb5b3b67f9a9335ac083ba389e70f5186ce49. Проверены фактическ�
 ревью браузерного поведения назначается досрочная независимая системная проверка
 итогового SHA до реальных записей. Это не разрешение на общий рефакторинг.
 До завершённого отчёта аудит не считается выполненным и счётчик не обнуляется.
+
+
+## PR #45: completed early system examination, before merge ? 2026-11-07
+
+The schema-v2 change received an actual separate system examination by
+`/root/reply_schema_system_audit`, independent of implementation. The full
+source/system-contract review on fc20da2 found owner-close and CLI disclosure
+blockers; corrections were independently verified on b620583 and df317458.
+The exact runtime head `4af507d1435a57eea43249b5d074dfab172d61c5` then received
+a complete delta recheck (literal quote handling) and 30 independent targeted
+passes, with no remaining confirmed blocking findings. The separate UI reviewer
+`/root/reply_authors_production_review` also checked that head: 30 passes and two
+additional negative probes. Both reviewer tasks completed; no deletion claimed.
+
+Full earlier system report and finding closures:
+[system audit df317458](https://github.com/andreigkuznetsov/max-logistics-collector/pull/45#pullrequestreview-5812327968).
+Separate browser review lineage:
+[UI review df317458](https://github.com/andreigkuznetsov/max-logistics-collector/pull/45#pullrequestreview-5812327871).
+Exact final-head continuation reports are published in PR #45 with reviewer
+attribution. Reviewers did not open MAX or private data; runtime outcomes are
+reported separately by the implementation agent.
+
+The broad earlier system run remains 639 passed / 1 setup error; isolated
+rechecks passed, but the original CatalogError cause was not established.
+Neither those failures nor the five historical browser deadlines are erased.
+This entry records the early examination of unmerged code, not a release or
+merge authorization and not a reset of merged-history accounting. Main remains
+87e906f95dbadeaa64541e6417d77cfea7f44050; recorded merged working PRs remain
+#37 and #22 (2). PR #45 is still unmerged. Earlier audit history/reference
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 is retained. Reconcile the interval and
+exact head again before any future merge/release; final documentation is also
+subject to independent review.
