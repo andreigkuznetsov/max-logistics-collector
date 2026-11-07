@@ -21,7 +21,7 @@ from .reply_author_session import NoTextNavigation
 from .author_enrichment import ReplyBrowserAdapter
 from .max_browser import browser_session,message_key
 from .storage import RequestedPeriod
-from .history_reply import inspect_quote,QUOTE_SELECTOR
+from .history_reply import inspect_quote,QUOTE_SELECTOR,confirm_relation
 from .experiment import ExperimentError
 
 WINDOW_JS=r"""s=>{const t=document.querySelector(s);return {
@@ -83,7 +83,8 @@ class QuoteProbeAdapter(ReplyBrowserAdapter):
         return super()._copy_key(node)
 
 
-def execute(workspace,browser_root,*,source_sha,budget_s=180):
+def execute(workspace,browser_root,*,source_sha,budget_s=180,mode="calibration"):
+    if mode not in ("calibration","pair"):raise ExperimentError("quote_probe_mode_invalid")
     if not 30<=budget_s<=180:raise ExperimentError('quote_probe_budget_invalid')
     workspace=_outside(workspace);browser_root=_outside(browser_root)
     check_private(workspace);check_private(browser_root/'browser-profile')
@@ -104,7 +105,7 @@ def execute(workspace,browser_root,*,source_sha,budget_s=180):
             (directory/name).write_text(json.dumps(value,ensure_ascii=False,indent=2,default=str),encoding='utf-8')
         diag=ReplyDiagnostics(directory)
         report={'source_sha':source_sha,'number':number,'stage':'opening','status':'running','budget_s':budget_s,
-                'scroll_limit':4,'quote_click_limit':1,'store_writes':False,'pairs_confirmed':0,'browser_closed':False,'diagnostic_capture_s':0}
+                'scroll_limit':4,'quote_click_limit':2 if mode=='pair' else 1,'mode':mode,'store_writes':False,'pairs_confirmed':0,'browser_closed':False,'diagnostic_capture_s':0}
         save('report.json',report);start=time.monotonic();deadline=start+budget_s
         try:
           with browser_session(browser_root/'browser-profile','https://web.max.ru',deadline=deadline) as page:
@@ -124,47 +125,65 @@ def execute(workspace,browser_root,*,source_sha,budget_s=180):
                     nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+60),save=lambda v:save('navigation-after-auth.json',v),initial_transitions=0)
                     nav.open(plan['reply_url'])
                 adapter.deadline=deadline
-                resolver=ReplyAuthorResolver(adapter,save=save)
-                report['stage']='confirm_reply';save('report.json',report)
-                node=resolver.find(key,plan['reply_text'])
-                try:
-                    if adapter._copy_key(node)!=key:raise ExperimentError('quote_reply_identity_changed')
-                    require_authenticated(page);resolver.safe();evidence=inspect_quote(node);save('quote-before.json',evidence)
-                    if evidence['state']!='quote_present':raise ExperimentError('quote_not_unique_or_absent')
-                    buttons=node.query_selector_all(QUOTE_SELECTOR)
+                if mode=='pair':
+                    from .message_register import message_link
+                    readings=[]
+                    for read in (1,2):
+                        report['stage']=f'confirm_pair_{read}';save('report.json',report)
+                        if read>1:
+                            nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+60),
+                                save=lambda v:save(f'navigation-read-{read}.json',v),initial_transitions=0)
+                            nav.open(plan['reply_url']);adapter.deadline=deadline
+                        result=confirm_relation(adapter,key,plan['reply_text'],guard=lambda:require_authenticated(page),
+                            save=lambda name,value:save(f'read-{read}-{name}',value))
+                        if result['state']!='confirmed':raise ExperimentError('reply_relation_not_confirmed')
+                        readings.append({'reply':asdict(key),'source':asdict(result['source']),
+                                         'reply_url':message_link(key),'source_url':message_link(result['source'])})
+                        save('pairs.json',readings)
+                    if readings[0]!=readings[1]:raise ExperimentError('reply_relation_repeat_mismatch')
+                    report.update(status='pair_confirmed_twice',stage='finished',pairs_confirmed=1,reads=2)
+                else:
+                    resolver=ReplyAuthorResolver(adapter,save=save)
+                    report['stage']='confirm_reply';save('report.json',report)
+                    node=resolver.find(key,plan['reply_text'])
                     try:
-                        if len(buttons)!=1:raise ExperimentError('quote_button_not_unique')
-                        require_authenticated(page)
-                        captured=time.monotonic()
-                        save('window-before.json',page.evaluate(WINDOW_JS,contract.timeline))
-                        report['diagnostic_capture_s']+=time.monotonic()-captured
-                        page.evaluate(OBSERVER_JS,contract.timeline)
-                        report['stage']='native_quote_click';save('report.json',report)
-                        # One native input, no repeat after an unknown click outcome.
-                        if not node.evaluate('n=>n.isConnected') or resolver.text(node)!=plan['reply_text']:
-                            raise ExperimentError('quote_reply_target_changed_before_input')
+                        if adapter._copy_key(node)!=key:raise ExperimentError('quote_reply_identity_changed')
+                        require_authenticated(page);resolver.safe();evidence=inspect_quote(node);save('quote-before.json',evidence)
+                        if evidence['state']!='quote_present':raise ExperimentError('quote_not_unique_or_absent')
+                        buttons=node.query_selector_all(QUOTE_SELECTOR)
+                        try:
+                            if len(buttons)!=1:raise ExperimentError('quote_button_not_unique')
+                            require_authenticated(page)
+                            captured=time.monotonic()
+                            save('window-before.json',page.evaluate(WINDOW_JS,contract.timeline))
+                            report['diagnostic_capture_s']+=time.monotonic()-captured
+                            page.evaluate(OBSERVER_JS,contract.timeline)
+                            report['stage']='native_quote_click';save('report.json',report)
+                            # One native input, no repeat after an unknown click outcome.
+                            if not node.evaluate('n=>n.isConnected') or resolver.text(node)!=plan['reply_text']:
+                                raise ExperimentError('quote_reply_target_changed_before_input')
+                            require_authenticated(page);resolver.safe()
+                            buttons[0].click(timeout=adapter._budget())
+                        finally:
+                            for button in buttons:button.dispose()
+                    finally:node.dispose()
+                    report['stage']='observe_navigation';save('report.json',report)
+                    for index,delay in enumerate((0,100,400,800),1):
+                        adapter._budget()
+                        if delay:page.wait_for_timeout(min(delay,adapter._budget()))
                         require_authenticated(page);resolver.safe()
-                        buttons[0].click(timeout=adapter._budget())
-                    finally:
-                        for button in buttons:button.dispose()
-                finally:node.dispose()
-                report['stage']='observe_navigation';save('report.json',report)
-                for index,delay in enumerate((0,100,400,800),1):
-                    adapter._budget()
-                    if delay:page.wait_for_timeout(min(delay,adapter._budget()))
-                    require_authenticated(page);resolver.safe()
-                    captured=time.monotonic()
-                    save(f'window-after-{index}.json',page.evaluate(WINDOW_JS,contract.timeline))
-                    if index in (1,4):
-                        require_authenticated(page)
-                        html=page.locator(contract.timeline).evaluate('n=>n.outerHTML')
-                        (directory/f'page-after-{index}.html').write_text(html,encoding='utf-8')
-                        require_authenticated(page)
-                        page.screenshot(path=str(directory/f'page-after-{index}.png'),timeout=adapter._budget(),mask=[page.locator('input,iframe')])
-                    report['diagnostic_capture_s']+=time.monotonic()-captured
-                page.evaluate('()=>window.__historyQuoteObserver?.disconnect()')
-                report.update(status='observed_only',stage='finished',reply_id=key.source_message_id,
-                    limitation='source_identity_not_confirmed_by_this_calibration')
+                        captured=time.monotonic()
+                        save(f'window-after-{index}.json',page.evaluate(WINDOW_JS,contract.timeline))
+                        if index in (1,4):
+                            require_authenticated(page)
+                            html=page.locator(contract.timeline).evaluate('n=>n.outerHTML')
+                            (directory/f'page-after-{index}.html').write_text(html,encoding='utf-8')
+                            require_authenticated(page)
+                            page.screenshot(path=str(directory/f'page-after-{index}.png'),timeout=adapter._budget(),mask=[page.locator('input,iframe')])
+                        report['diagnostic_capture_s']+=time.monotonic()-captured
+                    page.evaluate('()=>window.__historyQuoteObserver?.disconnect()')
+                    report.update(status='observed_only',stage='finished',reply_id=key.source_message_id,
+                        limitation='source_identity_not_confirmed_by_this_calibration')
             except AuthRequired:
                 # No screenshot/HTML while authentication is displayed. Native
                 # quote outcome is not replayed after the manual interruption.
@@ -195,10 +214,11 @@ def main(argv=None):
     parser=_Parser(allow_abbrev=False)
     parser.add_argument('--workspace',type=Path,required=True);parser.add_argument('--browser-root',type=Path,required=True)
     parser.add_argument('--source-sha',required=True)
+    parser.add_argument('--mode',choices=('calibration','pair'),default='calibration')
     try:
         args=parser.parse_args(argv)
         if __import__('os').environ.get('DEBUG') or __import__('os').environ.get('PWDEBUG'):raise ExperimentError('debug_logging_forbidden')
-        directory,report=execute(args.workspace,args.browser_root,source_sha=args.source_sha)
+        directory,report=execute(args.workspace,args.browser_root,source_sha=args.source_sha,mode=args.mode)
         print(json.dumps({'status':report['status'],'attempt':report['number']}));return 0
     except (Exception,KeyboardInterrupt,BaseExceptionGroup):
         print(json.dumps({'status':'stopped','code':'history_quote_probe_stopped'}));return 1

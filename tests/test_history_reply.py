@@ -76,7 +76,7 @@ def scenario(tmp_path,monkeypatch):
     });
     cards[2].querySelector('.bubbleContent > .text').textContent='Reply own body';
     document.querySelector('.history .link > button.mark').onclick=()=>{
-      window.quoteClicks=(window.quoteClicks||0)+1;cards[1].classList.add('synthetic-navigation-highlight');
+      window.quoteClicks=(window.quoteClicks||0)+1;cards[1].classList.add('message--highlighted');cards[1].querySelector('.bubble').classList.add('bubble--highlighted');setTimeout(()=>{cards[1].classList.remove('message--highlighted');cards[1].querySelector('.bubble').classList.remove('bubble--highlighted')},1100);
     };
     </script>"""
     state={}
@@ -86,6 +86,8 @@ def scenario(tmp_path,monkeypatch):
             browser=p.chromium.launch(headless=True)
             context=browser.new_context(permissions=['clipboard-read','clipboard-write'])
             context.route('**/*',lambda r:r.fulfill(body=html,content_type='text/html; charset=utf-8'))
+            if state.get('ambiguous_target'):
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const n=document.querySelector('.history .link > button.mark');const old=n.onclick;n.onclick=()=>{old();document.querySelectorAll('.history .messageWrapper')[2].querySelector('.bubble').classList.add('bubble--highlighted');};});")
             if state.get('auth_after_quote'):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const n=document.querySelector('.history .link > button.mark');const old=n.onclick;n.onclick=()=>{old();const x=document.createElement('input');x.type='password';x.id='synthetic-auth';document.body.append(x);};});")
             page=context.new_page();page.goto('https://web.max.ru')
@@ -149,3 +151,25 @@ def test_dirty_source_guard_refuses_even_same_head(monkeypatch):
     monkeypatch.setattr(probe.subprocess,'check_output',output)
     with pytest.raises(probe.ExperimentError,match='reviewed_source_changed'):probe.ensure_reviewed_source('frozen-head')
     assert len(calls)==2
+
+
+def test_minimal_pair_twice_uses_own_fresh_target_link(scenario):
+    import json
+    probe,workspace,browser,sha,state=scenario
+    directory,report=probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='pair')
+    assert report['status']=='pair_confirmed_twice' and report['pairs_confirmed']==1 and report['reads']==2
+    pairs=json.loads((directory/'pairs.json').read_text(encoding='utf-8'))
+    assert len(pairs)==2 and pairs[0]==pairs[1]
+    assert pairs[0]['reply']['source_message_id']=='REPLY'
+    assert pairs[0]['source']['source_message_id']=='SOURCE'
+    assert pairs[0]['source_url']=='https://max.ru/c/TEST-CHAT/SOURCE'
+    assert state['quote_clicks']==1 and state['closed'] and not state['draft_after']
+
+
+def test_ambiguous_navigation_target_aborts_without_guess(scenario):
+    probe,workspace,browser,sha,state=scenario
+    state['ambiguous_target']=True
+    with pytest.raises(probe.ExperimentError,match='reply_navigation_target_not_unique'):
+        probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='pair')
+    assert state['closed']
+    assert not list(workspace.rglob('pairs.json'))
