@@ -94,3 +94,12 @@ Draft test не нажимает/не очищает редактор. Это н
 меню существовало с mojibake label и exact count0; UTF8 исправлена только в fixture,
 локаторы/тайм-ауты продукта не менялись. Пять старых synthetic deadline failures#47
 к этому случаю не приравниваются и не объявляются устранёнными.
+
+
+Prelaunch review выявил auth-overlay capture: исправлено до реального MAX.
+Перед каждым новым capture/native quote проверяется auth UI; при его появлении
+capture прекращается, observer отключается, ручной вход ожидается без записи.
+Прерванный переход не возобновляется/не подтверждается: not_checked. HTML ограничен
+историей, скриншоты маскируют input/iframe; login input не снимается. Проверяется
+HEAD **и** dirty/untracked src, импорт должен идти из текущего checkout.
+Добавлены отдельные synthetic auth-overlay и dirty-source регрессии.

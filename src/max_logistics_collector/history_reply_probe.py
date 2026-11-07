@@ -25,7 +25,7 @@ from .history_reply import inspect_quote,QUOTE_SELECTOR
 from .experiment import ExperimentError
 
 WINDOW_JS=r"""s=>{const t=document.querySelector(s);return {
- url:location.href,focused:document.activeElement?.outerHTML.slice(0,2000),
+ url:location.href,focused_tag:document.activeElement?.tagName,
  cards:t?[...t.querySelectorAll('.messageWrapper')].map(n=>({
  attrs:Object.fromEntries([...n.attributes].filter(a=>a.name!=='style').map(a=>[a.name,a.value])),
  parent_attrs:Object.fromEntries([...n.parentElement.attributes].filter(a=>a.name!=='style').map(a=>[a.name,a.value])),
@@ -46,13 +46,48 @@ OBSERVER_JS=r"""s=>{const t=document.querySelector(s);window.__historyQuoteMutat
  attributeOldValue:true,attributeFilter:['class','style','aria-selected','aria-current','id']});}"""
 
 
+class AuthRequired(ExperimentError):
+    pass
+
+
+def require_authenticated(page):
+    if page.evaluate(_AUTH_UI_JS):raise AuthRequired('manual_auth_required_no_capture')
+
+
+def ensure_reviewed_source(source_sha):
+    checkout=Path(__file__).resolve().parents[2]
+    actual=subprocess.check_output(['git','rev-parse','HEAD'],cwd=checkout,text=True).strip()
+    dirty=subprocess.check_output(['git','status','--porcelain','--','src'],cwd=checkout,text=True)
+    if actual!=source_sha or dirty:raise ExperimentError('quote_probe_reviewed_source_changed')
+
+
+def wait_manual_auth(page,deadline,report,save,directory):
+    if report.get('manual_auth_waits',0):raise ExperimentError('manual_auth_returned_after_confirmation')
+    report['manual_auth_waits']=1;report['stage_before_auth']=report['stage']
+    report['stage']='manual_auth_wait';save('report.json',report)
+    print(json.dumps({'manual_auth_required':True,'directory':str(directory)}),flush=True)
+    waited=time.monotonic();signal=directory/'auth-ready.json'
+    while not signal.exists():
+        if time.monotonic()-waited>1800:raise ExperimentError('manual_auth_wait_limit')
+        time.sleep(.2)
+    if json.loads(signal.read_text(encoding='utf-8'))!={'user_confirmed':True}:raise ExperimentError('manual_auth_signal_invalid')
+    require_authenticated(page)
+    excluded=time.monotonic()-waited;report['manual_auth_wait_excluded_s']=excluded
+    report['stage']=report['stage_before_auth'];save('report.json',report)
+    return deadline+excluded
+
+
+class QuoteProbeAdapter(ReplyBrowserAdapter):
+    def _copy_key(self,node):
+        require_authenticated(self.page)
+        return super()._copy_key(node)
+
+
 def execute(workspace,browser_root,*,source_sha,budget_s=180):
     if not 30<=budget_s<=180:raise ExperimentError('quote_probe_budget_invalid')
     workspace=_outside(workspace);browser_root=_outside(browser_root)
     check_private(workspace);check_private(browser_root/'browser-profile')
-    checkout=Path(__file__).resolve().parents[2]
-    actual=subprocess.check_output(['git','rev-parse','HEAD'],cwd=checkout,text=True).strip()
-    if actual!=source_sha:raise ExperimentError('quote_probe_source_sha_changed')
+    ensure_reviewed_source(source_sha)
     plan=json.loads((workspace/'plan.json').read_text(encoding='utf-8'))
     if plan['max_real_launches']!=3:raise ExperimentError('quote_probe_authorization_scope')
     config,contract,scope,offset=load_probe_config(browser_root)
@@ -69,43 +104,46 @@ def execute(workspace,browser_root,*,source_sha,budget_s=180):
             (directory/name).write_text(json.dumps(value,ensure_ascii=False,indent=2,default=str),encoding='utf-8')
         diag=ReplyDiagnostics(directory)
         report={'source_sha':source_sha,'number':number,'stage':'opening','status':'running','budget_s':budget_s,
-                'scroll_limit':4,'quote_click_limit':1,'store_writes':False,'pairs_confirmed':0,'browser_closed':False}
+                'scroll_limit':4,'quote_click_limit':1,'store_writes':False,'pairs_confirmed':0,'browser_closed':False,'diagnostic_capture_s':0}
         save('report.json',report);start=time.monotonic();deadline=start+budget_s
         try:
           with browser_session(browser_root/'browser-profile','https://web.max.ru',deadline=deadline) as page:
             try:
-                if page.evaluate(_AUTH_UI_JS):
-                    report['stage']='manual_auth_wait';save('report.json',report)
-                    print(json.dumps({'manual_auth_required':True,'directory':str(directory)}),flush=True)
-                    waited=time.monotonic();signal=directory/'auth-ready.json'
-                    while not signal.exists():
-                        if time.monotonic()-waited>1800:raise ExperimentError('manual_auth_wait_limit')
-                        time.sleep(.2)
-                    if json.loads(signal.read_text(encoding='utf-8'))!={'user_confirmed':True} or page.evaluate(_AUTH_UI_JS):raise ExperimentError('manual_auth_unconfirmed')
-                    excluded=time.monotonic()-waited;deadline+=excluded;report['manual_auth_wait_excluded_s']=excluded
+                if page.evaluate(_AUTH_UI_JS):deadline=wait_manual_auth(page,deadline,report,save,directory)
+                require_authenticated(page)
                 assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS),configured=bool(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)['global_editor_count']))
-                adapter=ReplyBrowserAdapter(page,contract,scope,RequestedPeriod(plan['requested_from'],plan['requested_to']),offset,
+                adapter=QuoteProbeAdapter(page,contract,scope,RequestedPeriod(plan['requested_from'],plan['requested_to']),offset,
                     expected_title=plan['chat_title'],deadline=deadline,scroll_limit=4,diagnostics=diag)
                 report['stage']='navigation';save('report.json',report)
                 nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+60),save=lambda v:save('navigation.json',v),initial_transitions=1)
-                nav.open(plan['reply_url']);adapter.deadline=deadline
+                try:nav.open(plan['reply_url'])
+                except ExperimentError as error:
+                    if str(error)!='manual_auth_required':raise
+                    deadline=wait_manual_auth(page,deadline,report,save,directory)
+                    adapter.deadline=deadline
+                    nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+60),save=lambda v:save('navigation-after-auth.json',v),initial_transitions=0)
+                    nav.open(plan['reply_url'])
+                adapter.deadline=deadline
                 resolver=ReplyAuthorResolver(adapter,save=save)
                 report['stage']='confirm_reply';save('report.json',report)
                 node=resolver.find(key,plan['reply_text'])
                 try:
                     if adapter._copy_key(node)!=key:raise ExperimentError('quote_reply_identity_changed')
-                    resolver.safe();evidence=inspect_quote(node);save('quote-before.json',evidence)
+                    require_authenticated(page);resolver.safe();evidence=inspect_quote(node);save('quote-before.json',evidence)
                     if evidence['state']!='quote_present':raise ExperimentError('quote_not_unique_or_absent')
                     buttons=node.query_selector_all(QUOTE_SELECTOR)
                     try:
                         if len(buttons)!=1:raise ExperimentError('quote_button_not_unique')
+                        require_authenticated(page)
+                        captured=time.monotonic()
                         save('window-before.json',page.evaluate(WINDOW_JS,contract.timeline))
+                        report['diagnostic_capture_s']+=time.monotonic()-captured
                         page.evaluate(OBSERVER_JS,contract.timeline)
                         report['stage']='native_quote_click';save('report.json',report)
                         # One native input, no repeat after an unknown click outcome.
                         if not node.evaluate('n=>n.isConnected') or resolver.text(node)!=plan['reply_text']:
                             raise ExperimentError('quote_reply_target_changed_before_input')
-                        resolver.safe()
+                        require_authenticated(page);resolver.safe()
                         buttons[0].click(timeout=adapter._budget())
                     finally:
                         for button in buttons:button.dispose()
@@ -114,16 +152,32 @@ def execute(workspace,browser_root,*,source_sha,budget_s=180):
                 for index,delay in enumerate((0,100,400,800),1):
                     adapter._budget()
                     if delay:page.wait_for_timeout(min(delay,adapter._budget()))
-                    resolver.safe()
+                    require_authenticated(page);resolver.safe()
+                    captured=time.monotonic()
                     save(f'window-after-{index}.json',page.evaluate(WINDOW_JS,contract.timeline))
                     if index in (1,4):
-                        (directory/f'page-after-{index}.html').write_text(page.content(),encoding='utf-8')
-                        page.screenshot(path=str(directory/f'page-after-{index}.png'),timeout=adapter._budget())
+                        require_authenticated(page)
+                        html=page.locator(contract.timeline).evaluate('n=>n.outerHTML')
+                        (directory/f'page-after-{index}.html').write_text(html,encoding='utf-8')
+                        require_authenticated(page)
+                        page.screenshot(path=str(directory/f'page-after-{index}.png'),timeout=adapter._budget(),mask=[page.locator('input,iframe')])
+                    report['diagnostic_capture_s']+=time.monotonic()-captured
                 page.evaluate('()=>window.__historyQuoteObserver?.disconnect()')
                 report.update(status='observed_only',stage='finished',reply_id=key.source_message_id,
                     limitation='source_identity_not_confirmed_by_this_calibration')
+            except AuthRequired:
+                # No screenshot/HTML while authentication is displayed. Native
+                # quote outcome is not replayed after the manual interruption.
+                page.evaluate('()=>window.__historyQuoteObserver?.disconnect()')
+                deadline=wait_manual_auth(page,deadline,report,save,directory)
+                report.update(status='not_checked',reason='auth_interrupted_quote_navigation',stage='finished')
             except BaseException as error:
-                diag.failure(report['stage'],error,page=page);raise
+                if page.evaluate(_AUTH_UI_JS):
+                    diag.failure(report['stage'],error)  # Call log only; no auth DOM/image.
+                    deadline=wait_manual_auth(page,deadline,report,save,directory)
+                    report.update(status='not_checked',reason='auth_interrupted_input_outcome_unconfirmed',stage='finished')
+                else:
+                    diag.failure(report['stage'],error,page=page);raise
           report['browser_closed']=True
         except BaseException as error:
             try:report['browser_closed']=page.is_closed()

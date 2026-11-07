@@ -86,6 +86,8 @@ def scenario(tmp_path,monkeypatch):
             browser=p.chromium.launch(headless=True)
             context=browser.new_context(permissions=['clipboard-read','clipboard-write'])
             context.route('**/*',lambda r:r.fulfill(body=html,content_type='text/html; charset=utf-8'))
+            if state.get('auth_after_quote'):
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const n=document.querySelector('.history .link > button.mark');const old=n.onclick;n.onclick=()=>{old();const x=document.createElement('input');x.type='password';x.id='synthetic-auth';document.body.append(x);};});")
             page=context.new_page();page.goto('https://web.max.ru')
             state['page']=page
             if state.get('draft'):page.locator('[data-lexical-editor]').evaluate('n=>n.textContent="USER DRAFT"')
@@ -95,6 +97,7 @@ def scenario(tmp_path,monkeypatch):
                 state['draft_after']=page.locator('[data-lexical-editor]').text_content()
                 context.close();browser.close();state['closed']=True
     monkeypatch.setattr(probe,'browser_session',synthetic_browser)
+    monkeypatch.setattr(probe,'ensure_reviewed_source',lambda sha:None)
     # The actual execute path still verifies git SHA, config, private roots,
     # native clipboard/menu and exact saved reply key. Only transport is local.
     sha=probe.subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
@@ -117,3 +120,32 @@ def test_user_draft_stops_calibration_without_click_or_clear(scenario):
     with pytest.raises(RuntimeError,match='user_editor_content_present'):
         probe.execute(workspace,browser,source_sha=sha,budget_s=30)
     assert state['quote_clicks']==0 and state['closed'] and state['draft_after']=='USER DRAFT'
+
+
+def test_auth_after_quote_is_not_captured_and_not_replayed(scenario,monkeypatch):
+    probe,workspace,browser,sha,state=scenario
+    state['auth_after_quote']=True
+    waited=[]
+    def manual(page,deadline,report,save,directory):
+        assert page.locator('input[type=password]').is_visible()
+        assert not list(directory.glob('page-after-*'))
+        assert not list(directory.glob('window-after-*'))
+        waited.append(True)
+        page.locator('input[type=password]').evaluate('n=>n.remove()')
+        return deadline
+    monkeypatch.setattr(probe,'wait_manual_auth',manual)
+    directory,report=probe.execute(workspace,browser,source_sha=sha,budget_s=30)
+    assert waited==[True] and state['quote_clicks']==1 and state['closed']
+    assert report['status']=='not_checked' and report['reason']=='auth_interrupted_quote_navigation'
+    assert not list(directory.glob('page-after-*')) and not list(directory.glob('window-after-*'))
+
+
+def test_dirty_source_guard_refuses_even_same_head(monkeypatch):
+    from max_logistics_collector import history_reply_probe as probe
+    calls=[]
+    def output(command,**kwargs):
+        calls.append(command)
+        return 'frozen-head\n' if command[1]=='rev-parse' else ' M src/module.py\n'
+    monkeypatch.setattr(probe.subprocess,'check_output',output)
+    with pytest.raises(probe.ExperimentError,match='reviewed_source_changed'):probe.ensure_reviewed_source('frozen-head')
+    assert len(calls)==2
