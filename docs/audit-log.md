@@ -252,3 +252,95 @@ c1feb5b3b67f9a9335ac083ba389e70f5186ce49.
 по AGENTS.md; перед релизом — точный release SHA. История не обнуляется.
 Независимое ревью итогового документационного SHA публикуется в PR.
 Перед merge повторить fetch, классификацию, срок и проверку Development.
+
+## Контракт и подготовка диагностики #41 — 2026-11-06
+
+PR #44 (только шесть Markdown-файлов) слит обычным merge
+87e906f95dbadeaa64541e6417d77cfea7f44050. Проверенный head
+98fa198ba6f9b5176f9b753bb46e31cfd52d3681 покрыт
+[независимым ревью](https://github.com/andreigkuznetsov/max-logistics-collector/pull/44#pullrequestreview-5797948154).
+Завершён только контракт. #41 остаётся открытой; closing-reference снят перед merge
+для предотвращения автозакрытия, обычные ссылки и история сохранены. При проверке
+после merge closing-связь отсутствует. Main обновлена fast-forward до этого merge.
+
+Точка общего аудита c1feb5b3b67f9a9335ac083ba389e70f5186ce49 сохранена.
+После fetch main=87e906f95dbadeaa64541e6417d77cfea7f44050: first-parent/merge diff
+#37/6cfffcbd (storage-код 1), #38/4a0bcad (Markdown 0), #36/e404270 (отчёт 0),
+#40/dd18337 (политика 0), #22/1e4e412 (E1-код 1), #43/6f56d46 (документы 0),
+#44/87e906f (контракт Markdown 0). Прямых commits вне PR нет. Счётчик **2**.
+
+Новый PR инструмента history_probe содержит рабочий код и тесты/документацию:
+учитывается один раз **после** возможного merge, тогда станет **3**, сейчас **2**.
+История не обнуляется. Нового досрочного основания нет: ограниченная диагностика,
+без нового регулярного модуля, смены схемы, авторизации или глобальных состояний;
+расширение общего browser_session лишь добавляет необязательный общий deadline.
+Релиз не готовится. Общий аудит не позднее пятого рабочего PR или раньше при
+основаниях AGENTS.md; перед релизом — точный release SHA. Перед merge повторить
+учёт main, Development и независимое ревью итогового head. MAX не запускался.
+# Подготовка Reply-обогащения PR #45 — 2026-11-07
+
+После fetch main = 87e906f95dbadeaa64541e6417d77cfea7f44050. База последнего общего аудита остаётся
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49. Проверены фактические merge-diff:
+#37 — storage-код (1), #38 — Markdown (0), #36 — отчёт (0), #40 — политика (0),
+#22 — E1-код (1), #43 — документы (0), #44 — контракт Markdown (0).
+Счётчик рабочих слитых PR остаётся **2**; PR #45 не слит и сейчас не прибавляется.
+История предыдущих аудитов и отказов сохранена; релиз не готовится.
+
+Явное расширение схемы v2 для reply_panel затрагивает backup/B5, поэтому помимо
+ревью браузерного поведения назначается досрочная независимая системная проверка
+итогового SHA до реальных записей. Это не разрешение на общий рефакторинг.
+До завершённого отчёта аудит не считается выполненным и счётчик не обнуляется.
+
+
+## PR #45: completed early system examination, before merge ? 2026-11-07
+
+The schema-v2 change received an actual separate system examination by
+`/root/reply_schema_system_audit`, independent of implementation. The full
+source/system-contract review on fc20da2 found owner-close and CLI disclosure
+blockers; corrections were independently verified on b620583 and df317458.
+The exact runtime head `4af507d1435a57eea43249b5d074dfab172d61c5` then received
+a complete delta recheck (literal quote handling) and 30 independent targeted
+passes, with no remaining confirmed blocking findings. The separate UI reviewer
+`/root/reply_authors_production_review` also checked that head: 30 passes and two
+additional negative probes. Both reviewer tasks completed; no deletion claimed.
+
+Full earlier system report and finding closures:
+[system audit df317458](https://github.com/andreigkuznetsov/max-logistics-collector/pull/45#pullrequestreview-5812327968).
+Separate browser review lineage:
+[UI review df317458](https://github.com/andreigkuznetsov/max-logistics-collector/pull/45#pullrequestreview-5812327871).
+Exact final-head continuation reports are published in PR #45 with reviewer
+attribution. Reviewers did not open MAX or private data; runtime outcomes are
+reported separately by the implementation agent.
+
+The broad earlier system run remains 639 passed / 1 setup error; isolated
+rechecks passed, but the original CatalogError cause was not established.
+Neither those failures nor the five historical browser deadlines are erased.
+This entry records the early examination of unmerged code, not a release or
+merge authorization and not a reset of merged-history accounting. Main remains
+87e906f95dbadeaa64541e6417d77cfea7f44050; recorded merged working PRs remain
+#37 and #22 (2). PR #45 is still unmerged. Earlier audit history/reference
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 is retained. Reconcile the interval and
+exact head again before any future merge/release; final documentation is also
+subject to independent review.
+
+
+## PR #45: manual acceptance and merge-readiness check — 2026-11-07
+
+The user confirmed all 14 authors manually, with no discrepancies. Acceptance
+is restricted to that saved set; coverage remains unknown. No new MAX run or
+private-data change was performed. See [the acceptance matrix](pr45-acceptance.md)
+for all #41 criteria, retained limits and the five historical deadline failures.
+A separate actual reviewer `/root/pr45_deadline_readiness` checked shared-copy
+readiness on693775 (35+6 own synthetic passes) and found no confirmed blocker;
+unknown reliability remains tracked as P2#47, not declared fixed. The final
+documentation-only head receives its own independent delta check and published
+report. Previous UI/system reports still cover unchanged runtime source.
+
+After fetch main remains87e906f95dbadeaa64541e6417d77cfea7f44050; merged history
+and its actual diff classifications are unchanged: #37 and#22 count2;
+#38/#36/#40/#43/#44 are documentation-only. PR45 is not merged and has not
+incremented the count. The early schema-v2 system examination and exact-head
+continuations above remain recorded; this manual acceptance is not a new
+system audit or interval reset. Before eventual merge recheck main, gates,
+Development/autoclose implications and exact-head review. No merge/Issue
+closure performed; #41 has unfulfilled coverage requirements.

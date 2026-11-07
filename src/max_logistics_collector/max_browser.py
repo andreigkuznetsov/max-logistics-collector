@@ -45,12 +45,14 @@ class DomContract:
     max_scrolls: int = 50
     timeout_ms: int = 5000
     chat_title: str | None = None
+    context_target: str | None = None
+    context_media: str | None = None
 
     def __post_init__(self):
         for name in ('timeline', 'message', 'day', 'text', 'clock', 'link_pattern'):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ExperimentError('invalid_dom_contract')
-        for name in ('author', 'empty_text', 'partial_text', 'menu_button', 'chat_title'):
+        for name in ('author', 'empty_text', 'partial_text', 'menu_button', 'chat_title', 'context_target', 'context_media'):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ExperimentError('invalid_dom_contract')
@@ -98,13 +100,19 @@ def parse_day(raw, now, year=None):
     raise ExperimentError('unconfirmed_day_context')
 
 
+TIME_VALUE_PATTERN = r'([01]?[0-9]|2[0-3]):([0-5][0-9])'
+# Two observed layouts of the SAME own-clock field; no arbitrary whitespace
+# folding, timestamp search, duplicate edit labels or source-edit inference.
+TIME_PATTERN = rf'(?:{TIME_VALUE_PATTERN}(?: ред\.)?|ред\.\n{TIME_VALUE_PATTERN})'
+
+
 def time_reading(day, raw):
     # Only the configured, unique clock element is input, never message/quote text.
     # MAX's observed edit label shares that element; it provides no edit timestamp.
-    match = re.fullmatch(r'([01]?[0-9]|2[0-3]):([0-5][0-9])(?: ред\.)?', raw.strip())
+    match = re.fullmatch(TIME_PATTERN, raw.strip())
     if not match:
         raise ExperimentError('unconfirmed_message_time')
-    hour, minute = map(int, match.groups())
+    hour, minute = map(int,(group for group in match.groups() if group is not None))
     value = datetime.combine(day, datetime.min.time()).replace(hour=hour, minute=minute)
     return MessageTimeReading(raw, value.isoformat(timespec='minutes'), 'minute', None), value
 
@@ -138,18 +146,26 @@ def fresh_link(page, click_copy, parse, timeout_ms, *, deadline=None):
 
 
 @contextmanager
-def browser_session(profile, chat_url):
+def browser_session(profile, chat_url, *, deadline=None):
     # Lazy dependency; importing the informational CLI never imports Playwright.
     from playwright.sync_api import sync_playwright
+    def budget():
+        if deadline is None:
+            return 30000
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
+            raise ExperimentError('browser_deadline')
+        return min(30000, remaining)
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             str(profile), headless=False, accept_downloads=False,
             permissions=['clipboard-read', 'clipboard-write'],
+            timeout=budget(),
         )
         try:
             page = context.new_page()
             page.set_default_timeout(5000)
-            page.goto(validate_chat_url(chat_url), wait_until='domcontentloaded', timeout=30000)
+            page.goto(validate_chat_url(chat_url), wait_until='domcontentloaded', timeout=budget())
             yield page
         except BaseException as original:
             try:
@@ -162,14 +178,45 @@ def browser_session(profile, chat_url):
 
 
 class BrowserAdapter:
-    def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None):
+    def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
+                 deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None,
+                 author_contract=None):
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
         self.offset = offset
         self.clock = clock or (lambda: datetime.now(UTC))
         self.keys = set()
         self.expected_title = expected_title
+        self.deadline, self.scroll_limit, self.diagnostics = deadline, scroll_limit, diagnostics
+        self.scrolls = 0
+        self.pass_stops = {}
+        self.require_period_guide = require_period_guide
+        self.ui_zone=ui_zone  # Explicit informational context, never inferred from offset.
+        self.author_contract=author_contract
+        self.author_profile_opens=0;self.author_copy_count=0
+        self.author_outcomes={}
 
-    def preflight(self):
+    def _budget(self):
+        value = self.contract.timeout_ms
+        if self.deadline is not None:
+            value = min(value, (self.deadline-time.monotonic())*1000)
+        if value <= 0:
+            raise ExperimentError('collection_deadline')
+        self.page.set_default_timeout(value)
+        return value
+
+    def _event(self, stage, **details):
+        if self.diagnostics is not None:
+            self.diagnostics.event(stage, **details)
+
+    def _scroll(self, timeline, *, newest=False):
+        self._budget()
+        if self.scroll_limit is not None and self.scrolls >= self.scroll_limit:
+            raise ExperimentError('collection_scroll_limit')
+        self.scrolls += 1
+        self._event('history_scroll', number=self.scrolls, newest=newest)
+        timeline.evaluate('(node, newest) => { node.scrollTop = newest ? node.scrollHeight : 0; }', newest)
+
+    def preflight(self, *, selected_node=None):
         timeline = self._timeline()
         if self.expected_title is not None:
             if not self.contract.chat_title:
@@ -181,11 +228,12 @@ class BrowserAdapter:
         messages = timeline.locator(self.contract.message)
         if not messages.count():
             raise ExperimentError('no_message_for_chat_confirmation')
-        node = messages.first.element_handle()
+        node = selected_node if selected_node is not None else messages.first.element_handle()
         try:
             self._copy_key(node)
         finally:
-            node.dispose()
+            if selected_node is None:
+                node.dispose()
 
     def _timeline(self):
         validate_chat_url(self.page.url)
@@ -194,7 +242,77 @@ class BrowserAdapter:
             raise ExperimentError('timeline_not_unique_or_not_logged_in')
         return value
 
-    def _fields(self, node):
+    def _clock_failure(self,node,error,*,stage,raw,count,day=None,day_raw=None,rule):
+        if self.diagnostics is None:return
+        try:
+            self.diagnostics.clock_failure(stage=stage,selector=self.contract.clock,raw=raw,count=count,
+                context={'day':day.isoformat() if day else None,'day_raw':day_raw,
+                         'ui_offset':str(self.offset),'ui_zone':self.ui_zone},rule=rule,node=node)
+        except BaseException as diagnostic_error:
+            # Preserve the parser/source exception even if the disk or DOM fails.
+            error.add_note('private_clock_diagnostics_failed: '+type(diagnostic_error).__name__)
+
+    def _message_time(self,node,day,raw,day_raw=None):
+        try:return time_reading(day,raw)
+        except ExperimentError as error:
+            self._clock_failure(node,error,stage='message_time_parse',raw=raw,count=1,
+                day=day,day_raw=day_raw,rule={'name':'clock_fullmatch','pattern':TIME_PATTERN,
+                                           'transform':'str.strip only'})
+            raise
+
+    def _clock_text(self,node,day=None,day_raw=None):
+        values=node.query_selector_all(self.contract.clock)
+        try:
+            if len(values)!=1:
+                error=ExperimentError('dom_field_not_unique')
+                self._clock_failure(node,error,stage='clock_field_selection',raw=None,count=len(values),
+                    day=day,day_raw=day_raw,rule={'name':'clock_match_count_equals_one'})
+                raise error
+            try:return values[0].inner_text()
+            except BaseException as error:
+                self._clock_failure(node,error,stage='clock_field_read',raw=None,count=1,
+                    day=day,day_raw=day_raw,rule={'name':'clock_inner_text_read_succeeded'})
+                raise
+        finally:
+            for value in values:value.dispose()
+
+    def inspect_time_window(self):
+        """One currently loaded window; no scrolling, copying, Store or replay.
+
+        Caller confirms chat via existing preflight and supplies a short deadline.
+        Each fresh DOM batch is pinned once; never recover a lost target by ordinal.
+        No failure means not_reproduced, never that the historical card was checked.
+        """
+        self._budget()
+        if self.diagnostics is None:
+            raise ExperimentError('clock_probe_private_diagnostics_required')
+        if self.deadline is None or self.deadline-time.monotonic()>30:
+            raise ExperimentError('clock_probe_short_deadline_required')
+        root=self._timeline().element_handle()
+        try:nodes=root.query_selector_all(f'{self.contract.day}, {self.contract.message}')
+        finally:root.dispose()
+        day=None;day_raw=None;checked=0
+        try:
+            if len(nodes)>200:raise ExperimentError('probe_card_limit')
+            for node in nodes:
+                self._budget()
+                if not node.evaluate('n=>n.isConnected'):raise ExperimentError('message_target_lost')
+                if node.evaluate('(n,s)=>n.matches(s)',self.contract.day):
+                    day_raw=node.inner_text()
+                    day=parse_day(day_raw,self.clock().astimezone(self.offset),self.contract.calendar_year)
+                    continue
+                if day is None:raise ExperimentError('day_separator_required')
+                if checked>=100:raise ExperimentError('probe_card_limit')
+                raw=self._clock_text(node,day,day_raw)
+                if not node.evaluate('n=>n.isConnected'):raise ExperimentError('message_target_lost')
+                self._message_time(node,day,raw,day_raw)
+                checked+=1
+            return {'stop':'not_reproduced','checked_clocks':checked,'coverage':'unknown',
+                    'historical_target_identity':'unknown','explicit_scrolls':0}
+        finally:
+            for node in nodes:node.dispose()
+
+    def _fields(self, node, *, day=None, day_raw=None):
         def text(selector, optional=False):
             if selector is None:
                 return None
@@ -228,16 +346,25 @@ class BrowserAdapter:
         else:
             reading = TextReading('complete', content)
         author = text(c.author, optional=True)
-        return reading, author, text(c.clock)
+        return reading, author, self._clock_text(node,day,day_raw)
 
     def _copy_key(self, node):
+        if self.author_contract is not None:
+            if self.author_copy_count>=1200:raise ExperimentError('author_lookup_copy_limit')
+            self.author_copy_count+=1
         from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
         # Bind to this exact card, not its current ordinal or a text fingerprint.
         # The local marker survives controls rerenders, but a lost card is unsafe
         # to recover without a source identity and must fail closed.
         token = str(uuid4())
-        deadline = time.monotonic() + self.contract.timeout_ms / 1000
+        deadline = time.monotonic() + self._budget() / 1000
+        stage = 'target_binding'
+        def action(name, callback):
+            nonlocal stage
+            stage = name
+            self._event(name)
+            return callback()
         timeline = self._timeline()
         marked = node.evaluate('''(node, token) => {
             if (!node.isConnected || node.hasAttribute('data-e1-copy-target')) return false;
@@ -262,8 +389,11 @@ class BrowserAdapter:
                 raise ExperimentError('message_target_not_unique')
 
         interaction = None
+        media_context = False
+        use_controls = bool(self.contract.menu_button)
 
         def copy():
+            nonlocal stage
             check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
             # Never reuse an action left by a prior, uncertain menu opening.
@@ -271,8 +401,28 @@ class BrowserAdapter:
                 raise ExperimentError('copy_menu_already_open')
             for attempt in range(3):
                 check_target()
-                if not self.contract.menu_button:
-                    target.click(button='right', timeout=remaining())
+                if not use_controls:
+                    hit = target
+                    if self.contract.context_target:
+                        # Native CSS query returns descendants only, unlike a
+                        # Playwright selector engine (e.g. xpath=..). Keep this
+                        # exact handle through input; never resolve a new card.
+                        region = node.evaluate_handle('''(node, selector) => {
+                            const matches = node.querySelectorAll(selector);
+                            return matches.length === 1 ? matches[0] : null;
+                        }''', self.contract.context_target)
+                        try:
+                            hit = region.as_element()
+                            if hit is None:
+                                raise ExperimentError('context_target_not_unique')
+                            check_target()
+                            action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                        finally:
+                            region.dispose()
+                    else:
+                        action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                    if self.diagnostics is not None:
+                        self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 buttons = target.locator(self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
@@ -284,9 +434,9 @@ class BrowserAdapter:
 
                 hover_completed = False
                 try:
-                    target.hover(timeout=attempt_remaining())
+                    action('hover', lambda: target.hover(timeout=attempt_remaining()))
                     hover_completed = True
-                    buttons.first.wait_for(state='visible', timeout=attempt_remaining())
+                    action('controls_visible', lambda: buttons.first.wait_for(state='visible', timeout=attempt_remaining()))
                     check_target()
                     count = buttons.count()
                     if count > 1:
@@ -294,7 +444,9 @@ class BrowserAdapter:
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
-                    buttons.click(timeout=attempt_remaining())
+                    action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
+                    if self.diagnostics is not None:
+                        self.diagnostics.copy_state('after_controls_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 except BrowserError as error:
                     check_target()
@@ -317,15 +469,21 @@ class BrowserAdapter:
             else:
                 raise ExperimentError('menu_rerender_limit')
             check_target()
-            item.wait_for(state='visible', timeout=remaining())
+            action('copy_action_visible', lambda: item.wait_for(state='visible', timeout=remaining()))
             if item.count() != 1:
                 raise ExperimentError('copy_action_not_unique')
-            item.click(timeout=remaining())
+            action('copy_action_click', lambda: item.click(timeout=remaining()))
+            stage = 'clipboard_freshness'
             check_target()
 
         try:
             check_target()
-            if self.contract.menu_button:
+            if self.contract.context_media:
+                # Native descendant evidence selects an input path, never identity.
+                media_context=node.evaluate('(n,s)=>n.querySelector(s)!==null',self.contract.context_media)
+                if media_context:use_controls=False
+            self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
+            if use_controls:
                 interaction = node.evaluate_handle('''(node, selector) => {
                     const state = {inputStarted: false};
                     const input = event => {
@@ -346,6 +504,10 @@ class BrowserAdapter:
             check_target()
             remaining()
             return key
+        except BaseException as error:
+            if self.diagnostics is not None:
+                self.diagnostics.failure(stage, error, self.page, timeline, node)
+            raise
         finally:
             if interaction is not None:
                 try:
@@ -380,78 +542,98 @@ class BrowserAdapter:
         from playwright.sync_api import TimeoutError as BrowserTimeout
         for _ in range(self.contract.max_scrolls):
             before = timeline.inner_text()
-            timeline.evaluate('(node) => { node.scrollTop = node.scrollHeight; }')
+            self._scroll(timeline, newest=True)
             try:
                 self.page.wait_for_function(
                     '([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[self.contract.timeline, before], timeout=self.contract.timeout_ms)
+                    arg=[self.contract.timeline, before], timeout=self._budget())
             except BrowserTimeout:
                 break  # Quiet DOM is not proof of reaching the true newest message.
 
     def read_pass(self, number):
         from playwright.sync_api import TimeoutError as BrowserTimeout
+        from .author_resolution import AuthorResolver
         c = self.contract
         self.page.set_default_timeout(c.timeout_ms)
         timeline = self._timeline()
-        # A supplied message link is only a chat selector, never the period anchor.
         self._seek_newest(timeline)
-        seen = {}
+        seen = {}; seen_fields = {}; author_evidence = {}
+        resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
-            batch_text = timeline.inner_text()
-            day = None  # Never inherit a day across recycled DOM batches.
-            oldest = None
-            root = timeline.element_handle()
-            try:
-                nodes = root.query_selector_all(f'{c.day}, {c.message}')
-            finally:
-                root.dispose()
-            if not nodes:
-                raise ExperimentError('empty_timeline_or_dom_changed')
-            try:
-                for node in nodes:
-                    if node.evaluate('(node, selector) => node.matches(selector)', c.day):
-                        day = parse_day(node.inner_text(), self.clock().astimezone(self.offset), c.calendar_year)
-                        oldest = day if oldest is None else min(oldest, day)
-                        continue
-                    if day is None:
-                        raise ExperimentError('day_separator_required')
-                    fields = self._fields(node)
-                    reading, local = time_reading(day, fields[2])
-                    instant = local.replace(tzinfo=self.offset).astimezone(UTC)
-                    # The UI offset is user-confirmed filtering context, not invented
-                    # source-zone metadata (the saved reading.zone remains None).
-                    if not self.period.requested_from <= instant < self.period.requested_to:
-                        continue
-                    if self._day_for(node) != day:
-                        raise ExperimentError('message_day_context_changed')
-                    key = self._copy_key(node)
-                    if self._fields(node) != fields or self._day_for(node) != day:
-                        raise ExperimentError('message_changed_during_link_copy')
-                    observation = MessageObservation(key, self.clock(), fields[0],
-                        AuthorReading(fields[1], 'message_header') if fields[1] else None, reading)
-                    if key in seen:
-                        if seen[key] != observation.payload():
-                            raise ExperimentError('message_changed_inside_pass')
-                        continue
-                    seen[key] = observation.payload()
-                    self.keys.add(key)
-                    yield observation
-            finally:
-                for node in nodes:
-                    node.dispose()
-            if oldest is not None and oldest < self.period.requested_from.astimezone(self.offset).date():
+            rescan=True
+            while rescan:
+                rescan=False
+                self._budget()
+                self._event('read_window',pass_number=number,window=step)
+                timeline=self._timeline()
+                batch_text=timeline.inner_text()
+                day=None;day_raw=None;oldest=None
+                root=timeline.element_handle()
+                try:nodes=root.query_selector_all(f'{c.day}, {c.message}')
+                finally:root.dispose()
+                if not nodes:raise ExperimentError('empty_timeline_or_dom_changed')
+                try:
+                    for node in nodes:
+                        self._budget()
+                        if node.evaluate('(node, selector) => node.matches(selector)',c.day):
+                            day_raw=node.inner_text()
+                            day=parse_day(day_raw,self.clock().astimezone(self.offset),c.calendar_year)
+                            oldest=day if oldest is None else min(oldest,day)
+                            continue
+                        if day is None:raise ExperimentError('day_separator_required')
+                        fields=self._fields(node,day=day,day_raw=day_raw)
+                        reading,local=self._message_time(node,day,fields[2],day_raw)
+                        instant=local.replace(tzinfo=self.offset).astimezone(UTC)
+                        if not self.period.requested_from<=instant<self.period.requested_to:continue
+                        if self._day_for(node)!=day:raise ExperimentError('message_day_context_changed')
+                        key=self._copy_key(node)
+                        if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
+                            raise ExperimentError('message_changed_during_link_copy')
+                        fingerprint=(fields[0],fields[2],day)
+                        if resolver is not None and key in seen:
+                            if fingerprint!=seen_fields[key]:raise ExperimentError('message_changed_inside_pass')
+                            old_name=json.loads(seen[key]).get('author')
+                            if fields[1] and old_name and fields[1]!=old_name['name']:
+                                raise ExperimentError('author_changed_inside_pass')
+                            continue
+                        author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
+                        if resolver is not None and (author is None or self.author_contract.verify_headers):
+                            # Dispose ALL old-window handles before any profile
+                            # input, including the current one. Only plain key /
+                            # field/date values cross that UI boundary.
+                            for handle in nodes:handle.dispose()
+                            nodes=[]
+                            author=resolver.resolve(key,fingerprint)
+                            rescan=True
+                        elif resolver is not None:
+                            resolver.record(key,'message_header')
+                        observation=MessageObservation(key,self.clock(),fields[0],author,reading)
+                        if key in seen:
+                            if seen[key]!=observation.payload():raise ExperimentError('message_changed_inside_pass')
+                            continue
+                        seen[key]=observation.payload();seen_fields[key]=fingerprint
+                        self.keys.add(key)
+                        if author is not None:author_evidence[key]=(author,fingerprint)
+                        yield observation
+                        if rescan:break
+                finally:
+                    for node in nodes:node.dispose()
+            if oldest is not None and oldest<self.period.requested_from.astimezone(self.offset).date():
+                self.pass_stops[number]='older_day_guide_reached'
+                self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
                 break
-            if timeline.inner_text() != batch_text:
-                # Copy/menu auto-scroll may already have loaded another batch.
-                # Rescan it rather than wait for a second scroll event at scrollTop=0.
-                continue
-            # Bounded scroll/loading wait; a timeout is not proof of history end.
-            before = timeline.inner_text()
-            timeline.evaluate('(node) => { node.scrollTop = 0; }')
+            if timeline.inner_text()!=batch_text:continue
+            before=timeline.inner_text()
+            self._scroll(timeline)
             try:
-                self.page.wait_for_function(
-                    '([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[c.timeline, before], timeout=c.timeout_ms)
+                self.page.wait_for_function('([selector, before]) => document.querySelector(selector)?.innerText !== before',
+                    arg=[c.timeline,before],timeout=self._budget())
             except BrowserTimeout:
+                self.pass_stops[number]='quiet_dom_not_history_end'
+                self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
                 break
-        # No amount of scrolling here is evidence of complete coverage.
+        else:
+            self.pass_stops[number]='window_limit_not_history_end'
+            self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
+        if self.require_period_guide and self.pass_stops.get(number)!='older_day_guide_reached':
+            raise ExperimentError('period_lower_guide_not_reached')

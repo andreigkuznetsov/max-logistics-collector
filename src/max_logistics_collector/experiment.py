@@ -93,7 +93,8 @@ def _verify_pass(store, run_id, inputs, results, before):
             raise ExperimentError('public_verification_failed')
 
 
-def collect_two_passes(store, adapter, scope, period):
+def collect_two_passes(store, adapter, scope, period, *, allow_empty=False,
+                       require_common=True, run_started=None):
     """Public Store operations only. Storage failures cause no additional writes."""
     runs, passes, counts = [], [], []
     for number in (1, 2):
@@ -101,6 +102,8 @@ def collect_two_passes(store, adapter, scope, period):
         runs.append(run)
         inputs, results, before = [], [], {}
         try:
+            if run_started is not None:
+                run_started(run)
             for source in adapter.read_pass(number):
                 if (source.key.source_system, source.key.identity_namespace, source.key.chat_id) != (
                     scope.source_system, scope.identity_namespace, scope.chat_id
@@ -112,7 +115,7 @@ def collect_two_passes(store, adapter, scope, period):
                 result = store.observe(run, f'e1-{len(inputs) + 1}', source)
                 inputs.append(source)
                 results.append(result)
-            if not inputs:
+            if not inputs and not allow_empty:
                 raise ExperimentError('empty_pass')
             _verify_pass(store, run, inputs, results, before)
             store.finish_run(run, 'succeeded', coverage_status='unknown')
@@ -128,7 +131,7 @@ def collect_two_passes(store, adapter, scope, period):
         passes.append({source.key for source in inputs})
         counts.append(dict(Counter(r.result for r in results)))
     common = passes[0] & passes[1]
-    if not common:
+    if not common and require_common:
         raise ExperimentError('no_common_messages')
     return ExperimentResult(tuple(runs), len(passes[0]), len(passes[1]), len(common), counts[1])
 

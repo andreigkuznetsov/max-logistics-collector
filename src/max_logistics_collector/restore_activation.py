@@ -138,7 +138,7 @@ def _validate_ready(owner,attempt_id,ready_sha256,operation_id,deadline):
     if catalog._json(request)!=catalog._json(canonical):raise ActivationError('READY request mismatch')
     _,manifest=session._check_selected(selection,request,deadline,pinned=True)
     reference,size,digest,data_hash=session._validate_candidate(folder,manifest,deadline)
-    if catalog._json(report)!=catalog._json(session._ready_report(request,reference,size,digest,data_hash)):
+    if catalog._json(report)!=catalog._json(session._ready_report(request,reference,size,digest,data_hash,manifest['schema_version'])):
         raise ActivationError('READY no longer matches candidate')
     switch={'operation_id':operation_id,'attempt_id':attempt_id,'backup_id':selection.backup_id,
             'ready_sha256':ready_sha256,'request_sha256':_digest(request),

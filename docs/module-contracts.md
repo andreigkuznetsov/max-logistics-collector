@@ -1,5 +1,14 @@
 run_recovery: [явный поиск/interrupt и handoff к B5](run-recovery.md) под одним maintenance gate. managed_open сохраняет session API; общий private helper P2 удерживает token до подтверждённого close.
 
+> Актуальное дополнение PR #45: поддерживаются исходная схема v1 и явное
+> расширение v2 с происхождением автора `reply_panel`. Автоматической миграции
+> при открытии нет. Публичный `enable_reply_authors(backup_path)` сначала выполняет
+> штатный проверенный backup и публичное чтение копии под тем же владельцем
+> ресурсов; затем транзакционно расширяет CHECK без изменения старых строк.
+> Backup manifest, READY и B5-активация сохраняют фактическую версию 1/2.
+> Исторические описания проверок v1 ниже не означают запрета этой явной операции.
+> Полный актуальный контракт: [Reply-обогащение](reply-author-enrichment.md).
+
 B5: [collection_workflow](collection-workflow.md) координирует initial/finish/backup/retry и план покрытия под одним managed gate. Низкоуровневые API и CLI не получают эту политику автоматически.
 
 B4: descriptor_control строго читает format 1/2; restore_activation реализует start/complete/cancel/status под общим gate, без SQLite source. [API и формат](restore-activation.md).

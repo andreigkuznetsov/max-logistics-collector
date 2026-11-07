@@ -1,0 +1,193 @@
+"""Bounded author enrichment of already identified messages; never opens profiles."""
+from dataclasses import dataclass
+from .experiment import ExperimentError
+from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply
+from .storage import AuthorReading
+from .private_diagnostics import _AUTH_UI_JS
+
+
+@dataclass(frozen=True)
+class AuthorResult:
+    author: AuthorReading | None
+    unknown_reason: str | None = None
+
+
+class ReplyAuthorResolver:
+    def __init__(self, adapter, *, save=lambda name, value: None):
+        self.a=adapter; self.page=adapter.page; self.save=save
+        self.settings=dict(DEFAULT_SETTINGS); self.inputs=0
+
+    def chat(self):
+        self.a._timeline()
+        if not self.a.expected_title or not self.a.contract.chat_title:
+            raise ExperimentError('reply_chat_contract_required')
+        # Reply's own title may share the header's structural class names.
+        # A composer title is never the open chat header.
+        title=self.page.locator(self.a.contract.chat_title).and_(
+            self.page.locator(':not([data-testid="composer"] *)'))
+        if title.count()!=1 or not title.is_visible() or title.inner_text()!=self.a.expected_title:
+            self.save('chat-guard-failure.json',{'selector':self.a.contract.chat_title,
+                'excluded':'[data-testid="composer"] descendants','count':title.count(),
+                'matches':title.evaluate_all('ns=>ns.slice(0,8).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,3000)}))')})
+            raise ExperimentError('reply_target_chat_changed')
+
+    def safe(self):
+        self.chat()
+        state=self.page.evaluate(EDITOR_JS,self.settings)
+        assert_empty(state)
+        return state
+
+    def active(self):
+        self.chat()
+        state=self.page.evaluate(EDITOR_JS,self.settings)
+        assert_editor(state)
+        if state['panel']!=1 or not state['activeReply']:
+            raise ExperimentError('reply_panel_state_unconfirmed')
+        return state
+
+    def evidence(self, stage, root, selector):
+        value=root.evaluate('''(n,s)=>{const a=[...n.querySelectorAll(s)];return {
+          selector:s,count:a.length,matches:a.slice(0,8).map(e=>({tag:e.tagName,
+          attributes:Object.fromEntries([...e.attributes].map(a=>[a.name,a.value])),
+          html:e.outerHTML.slice(0,4000)}))};}''',selector)
+        self.save(stage+'.json',value)
+        return value
+
+    def text(self,node):
+        elements=node.query_selector_all(self.a.contract.text)
+        try:
+            if len(elements)!=1:
+                self.evidence('text-failure',node,self.a.contract.text)
+                raise ExperimentError('author_text_not_unique')
+            return elements[0].inner_text()
+        finally:
+            for element in elements:element.dispose()
+
+    def find(self,key,text):
+        """Text narrows work only; each matching card must yield its full fresh key."""
+        while True:
+            self.safe();self.a._budget()
+            timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
+            selected=[];keep=None
+            try:
+                if len(nodes)>100:raise ExperimentError('author_card_limit')
+                for node in nodes:
+                    matches=node.query_selector_all(self.a.contract.text)
+                    try:
+                        if not any(value.inner_text()==text for value in matches):continue
+                    finally:
+                        for value in matches:value.dispose()
+                    if self.text(node)!=text:continue
+                    candidate=self.a._copy_key(node)
+                    if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
+                        raise ExperimentError('author_target_changed')
+                    if candidate==key:selected.append(node)
+                self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
+                    'key':key.source_message_id,'matches':[n.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,4000)})') for n in selected[:8]]})
+                if len(selected)>1:raise ExperimentError('author_target_ambiguous')
+                if selected:keep=selected[0];return keep
+            finally:
+                for node in nodes:
+                    if node is not keep:node.dispose()
+            # Existing navigation/scroll machinery, bounded by the adapter's
+            # shared wall and scroll budgets. No history-completeness inference.
+            before=timeline.inner_text();self.a._scroll(timeline,newest=False)
+            self.page.wait_for_function('v=>document.querySelector(v.s)?.innerText!==v.before',
+                arg={'s':self.a.contract.timeline,'before':before},timeout=self.a._budget())
+
+    def own_header(self,node):
+        # Nested .name wrappers count once; quote bubble headers never qualify.
+        value=node.evaluate('''n=>{
+          const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>!b.parentElement.closest('.bubbleContent'));
+          if(bodies.length!==1)return {name:null,reason:'own_body_not_unique',count:bodies.length};
+          const headers=[...bodies[0].querySelectorAll(':scope > .header')];
+          const names=headers.flatMap(h=>[...h.querySelectorAll('.name')].filter(x=>!x.parentElement.closest('.name')));
+          return {name:names.length===1?names[0].innerText.trim():null,count:names.length,
+            reason:names.length>1?'own_header_ambiguous':'own_header_absent',
+            matches:names.slice(0,8).map(x=>({html:x.outerHTML.slice(0,2000)}))};}''')
+        self.save('own-header.json',value)
+        return value['name'] or None
+
+    def resolve(self,key,text):
+        node=None;panel=None
+        try:
+            self.safe();node=self.find(key,text)
+            name=self.own_header(node)
+            if name:
+                if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
+                    raise ExperimentError('author_target_changed')
+                self.safe()
+                return AuthorResult(AuthorReading(name,'message_header'))
+            # Repeat identity immediately before native Reply input.
+            if self.a._copy_key(node)!=key:raise ExperimentError('author_target_changed')
+            self.safe()
+            node.hover(timeout=self.a._budget())
+            selector='.messageControls button[aria-label="Ответить"]:has(use[href="#icon_reply_fill"])'
+            self.evidence('reply-button',node,selector)
+            buttons=node.query_selector_all(selector)
+            if len(buttons)!=1:
+                for button in buttons:button.dispose()
+                if not node.evaluate('n=>n.isConnected'):raise ExperimentError('author_target_lost')
+                self.safe()
+                return AuthorResult(None,'reply_button_absent' if not buttons else 'reply_button_ambiguous')
+            button=buttons[0]
+            try:
+                if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
+                    raise ExperimentError('author_target_changed')
+                self.safe()  # Recheck after hover/evidence/field reads, before input.
+                if self.inputs>=100:raise ExperimentError('author_reply_input_limit')
+                self.inputs+=1
+                # A click exception has an unknown outcome and is never retried.
+                button.click(timeout=self.a._budget())
+            finally:button.dispose()
+            # The source handle must never cross the Reply/close UI boundary.
+            node.dispose();node=None
+            panel=self.page.locator(self.settings['composer']).locator(self.settings['panel'])
+            panel.wait_for(state='visible',timeout=self.a._budget())
+            root=self.page.locator(self.settings['composer']).element_handle()
+            try:self.evidence('reply-panel',root,self.settings['panel'])
+            finally:root.dispose()
+            self.active()
+            try:
+                reading=read_reply(self.page,self.settings,text)
+            except RuntimeError as error:
+                # Only a missing/empty name is recoverable. A wrong quote or
+                # ambiguous panel is a loss of association and aborts the run.
+                if str(error)!='reply_name_unconfirmed':raise
+                quote=panel.locator(':scope > .content')
+                if quote.count()!=1 or (quote.text_content() or '').strip()!=text.strip():raise
+                self.close(panel,expected_quote=text)
+                return AuthorResult(None,'reply_name_absent')
+            self.save('reply-reading.json',{'key':key.source_message_id,**reading})
+            self.close(panel,expected_quote=text,expected_name=reading['name'])
+            return AuthorResult(AuthorReading(reading['name'],'reply_panel'))
+        except BaseException:
+            # Capture before the outer browser owner closes. Never clean an
+            # uncertain panel by guessing or replay an input after its failure.
+            try:
+                if not self.page.evaluate(_AUTH_UI_JS):
+                    self.save('reply-failure-editor.json',self.page.evaluate(EDITOR_JS,self.settings))
+                    root=self.page.locator('body').element_handle()
+                    try:self.evidence('reply-failure-locators',root,self.settings['panel'])
+                    finally:root.dispose()
+            except BaseException as diagnostic_error:
+                self.a._event('reply_diagnostic_unavailable',error_type=type(diagnostic_error).__name__)
+            raise
+        finally:
+            if node is not None:node.dispose()
+
+    def close(self,panel,*,expected_quote,expected_name=None):
+        self.active()
+        if panel.count()!=1:raise ExperimentError('reply_panel_not_unique')
+        quote=panel.locator(':scope > .content')
+        if quote.count()!=1 or (quote.text_content() or '').strip()!=expected_quote.strip():
+            raise ExperimentError('reply_panel_changed_before_close')
+        if expected_name is not None:
+            current=read_reply(self.page,self.settings,expected_quote)
+            if current['name']!=expected_name:raise ExperimentError('reply_panel_changed_before_close')
+        button=panel.locator(self.settings['close'])
+        if button.count()!=1:raise ExperimentError('reply_close_not_unique')
+        self.active()  # Read/identity checks above may have yielded to the UI.
+        button.click(timeout=self.a._budget())
+        panel.wait_for(state='hidden',timeout=self.a._budget())
+        self.safe()
