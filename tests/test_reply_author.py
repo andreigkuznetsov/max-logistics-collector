@@ -204,3 +204,32 @@ def test_complete_session_backup_before_input_two_passes_and_reopen(live,tmp_pat
     assert plan['after_counts']=={'messages':1,'observations':3,'versions':2}
     assert plan['known_authors']==1 and plan['unknown_authors']==0
     assert plan['manual_author_review']=='pending' and plan['coverage']=='unknown'
+
+
+@pytest.mark.parametrize('name', ['Bob', ''])
+def test_multiline_raw_quote_survives_rendered_whitespace(live,name):
+    page,adapter,resolver,records=live;load(page)
+    text='FIRST LINE \nSECOND LINE'
+    page.locator('[data-key=B] > .bubble > .bubbleContent > .text').evaluate("(n,t)=>{n.textContent=t;n.style.whiteSpace='pre-wrap'}",text)
+    page.evaluate('(name)=>names.B=name',name)
+    result=resolver.resolve(key('B'),text)
+    resolver.safe()
+    assert resolver.inputs==1
+    if name:
+        assert result.author.name==name
+        reading=records['reply-reading.json']
+        assert reading['quote_raw'].strip()==text
+        assert reading['quote_rendered'].strip()!=text
+    else:assert result.unknown_reason=='reply_name_absent'
+
+
+def test_different_raw_quote_is_not_whitespace_normalized(live):
+    page,adapter,resolver,records=live;load(page)
+    text='FIRST LINE \nSECOND LINE'
+    page.locator('[data-key=B] > .bubble > .bubbleContent > .text').evaluate("(n,t)=>{n.textContent=t;n.style.whiteSpace='pre-wrap'}",text)
+    page.evaluate('''document.addEventListener('click',e=>{
+      if(e.target.closest('.messageControls button[aria-label]'))
+        document.querySelector('[data-testid=composer] .action > .content').textContent='FIRST LINE SECOND LINE';
+    })''')
+    with pytest.raises(RuntimeError,match='reply_quote_mismatch'):resolver.resolve(key('B'),text)
+    assert resolver.inputs==1

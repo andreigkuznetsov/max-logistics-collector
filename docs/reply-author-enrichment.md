@@ -117,3 +117,23 @@ gate/pin до явного завершения cleanup. CLI не выводит
 Первый системный прогон аудитора: 639 passed, 1 setup error при подготовке
 restore activation через publish_backup; отдельный повтор того же теста прошёл.
 Причина первичного CatalogError не установлена; это не доказательство исправления.
+
+
+### First production attempt and literal quote comparison
+
+The first production attempt on `df317458c8c971af0e779ff8a41d655fc574ed12`
+committed one confirmed author, then stopped on the next reply quote mismatch.
+Public reopen retained 14 messages, 31 observations and 15 versions (3 known
+and 11 unknown authors). The verified pre-write backup retains the baseline
+14 messages, 30 observations, 14 versions, 2 known and 12 unknown authors.
+No second pass started. These are partial results, not completion.
+
+Offline inspection of the saved actual panel reproduced the cause: DOM
+`textContent` retained the literal newline and matched the saved message,
+while rendered `innerText` collapsed it. Quote comparisons now use literal
+`textContent` with only the existing outer trim; internal whitespace is not
+normalized. Diagnostics retain both raw and rendered readings. The fresh
+message link, same-card input and empty-editor guards remain mandatory.
+Synthetic multiline tests reproduce the previous refusal, cover safe closing
+with and without a name, and reject a genuinely different raw quote.
+This finding does not resolve the five historical deadline failures.

@@ -108,10 +108,10 @@ def read_reply(page,settings,expected_text=None):
         raise RuntimeError('reply_fields_or_cross_not_unique')
     raw_title=title.inner_text();match=re.fullmatch(r'Ответ для\s+(.+)',raw_title.strip())
     if not match or not match[1].strip():raise RuntimeError('reply_name_unconfirmed')
-    raw_quote=quote.inner_text()
+    raw_quote=quote.text_content() or ''
     if expected_text is not None and raw_quote.strip()!=expected_text.strip():
         raise RuntimeError('reply_quote_mismatch')
-    return {'name':match[1].strip(),'title_raw':raw_title,'quote_raw':raw_quote,
+    return {'name':match[1].strip(),'title_raw':raw_title,'quote_raw':raw_quote,'quote_rendered':quote.inner_text(),
             'quote_matches':expected_text is None or raw_quote.strip()==expected_text.strip(),
             'panel_html':panels.evaluate('n=>n.outerHTML'),
             'panel_attributes':panels.evaluate('n=>Object.fromEntries([...n.attributes].map(a=>[a.name,a.value]))'),
