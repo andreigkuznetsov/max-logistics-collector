@@ -146,7 +146,7 @@ def _validate_attempt(view,owner,folder,deadline,expected_ref=None,*,metadata_on
         manifest['storage_id']!=owner._descriptor.storage_id or
         type(manifest['source_generation']) is not int or manifest['source_generation']<1 or
         (owner._descriptor.generation is not None and manifest['source_generation']>owner._descriptor.generation) or
-        type(manifest['schema_version']) is not int or manifest['schema_version']!=1 or
+        type(manifest['schema_version']) is not int or manifest['schema_version'] not in (1,2) or
         manifest['restore_lineage'] is not None or
         not isinstance(manifest['application_version'],str) or not manifest['application_version'] or
         not isinstance(manifest['sqlite_version'],str) or not manifest['sqlite_version']):
@@ -173,6 +173,8 @@ def _validate_attempt(view,owner,folder,deadline,expected_ref=None,*,metadata_on
         digest.hexdigest()!=manifest['sha256']): raise CatalogError('Backup file hash mismatch')
     with backup._owned_connection(owner,database,'ro',deadline) as connection:
         backup._validate(connection,report['data_sha256'],deadline)
+        if connection.execute('PRAGMA user_version').fetchone()[0]!=manifest['schema_version']:
+            raise CatalogError('Backup schema version does not match manifest')
         runs=_runs(connection)
     if _json(runs)!=_json(manifest['coverage_evidence']):
         raise CatalogError('Coverage does not match snapshot values and JSON types')

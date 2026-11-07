@@ -53,6 +53,7 @@ def validate_history(connection):
     """
     from .sqlite import Store  # avoid module cycle; no source file opened
     store = Store(connection)
+    schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
     try:
         observations = {}
         for (run_id,) in connection.execute('SELECT id FROM runs'):
@@ -79,6 +80,7 @@ def validate_history(connection):
             revision, last_seen, last_present = 0, None, None
             for record in records:
                 observation = _payload(record, key)
+                _require(schema_version == 2 or observation.author is None or observation.author.origin != 'reply_panel')
                 _nonempty(record.observation_key)
                 if revision == 0:
                     _require(observation.availability.state == 'present')

@@ -1,6 +1,7 @@
 """DDL v1. Правила объединения наблюдений здесь не реализуются."""
 
 SCHEMA_VERSION = 1
+AUTHOR_SCHEMA_VERSION = 2
 
 
 def _scope() -> str:
@@ -134,3 +135,6 @@ DDL = (
     "CREATE INDEX observations_message_order ON observations(message_id, id)",
     "CREATE INDEX observations_message_time ON observations(message_id, observed_at)",
 )
+
+# Explicit opt-in extension; old databases and backups remain readable unchanged.
+AUTHOR_DDL = tuple(sql.replace("'message_header','profile','group_continuation'", "'message_header','profile','group_continuation','reply_panel'") for sql in DDL)

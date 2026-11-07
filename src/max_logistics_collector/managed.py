@@ -52,6 +52,33 @@ class _ManagedStore(Store):
         from .backup import _backup_to
         return _backup_to(self, self._owner, staging_path, timeout=timeout)
 
+    def enable_reply_authors(self, backup_path, *, timeout=30.0):
+        """Explicit v1→v2 extension, only after verified/reopened native backup.
+
+        Backup retains the old schema and full history. No automatic migration
+        on open, registration, restore or normal observation.
+        """
+        self._check_active()
+        from .backup import _Deadline, _owned_connection
+        deadline = _Deadline(timeout)
+        verified = self.backup_to(backup_path, timeout=timeout)
+        # Native backup already verifies application history and a readonly
+        # reopen. Exercise the public reader too before the first source write.
+        deadline.check()
+        with _owned_connection(self._owner, verified.path, 'ro', deadline) as connection:
+            copied = Store(connection)
+            with self._read():
+                run_ids = [row[0] for row in self._connection.execute('SELECT id FROM runs')]
+            for run_id in run_ids:
+                deadline.check()
+                if copied.get_run(run_id) != self.get_run(run_id):
+                    raise StorageError('Backup public run verification failed')
+                if copied.list_run_observations(run_id) != self.list_run_observations(run_id):
+                    raise StorageError('Backup public observation verification failed')
+        deadline.check()
+        self._enable_reply_authors()
+        return verified
+
     def publish_backup(self, backup_id, *, trigger='initial', run_id=None, timeout=30.0):
         """Create/verify/publish one attempt; retry by the same explicit UUID."""
         self._check_active()
