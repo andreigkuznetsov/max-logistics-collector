@@ -219,6 +219,7 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
         with _source_snapshot(view, deadline) as source:
             # Force a read snapshot and retain it through copy and verification.
             expected = _data_digest(source, deadline)
+            schema_version = source.execute("PRAGMA user_version").fetchone()[0]
             with target.open('x+b') as reservation:
                 _check_sidecars(target)
                 with _owned_connection(owner, target, 'rw', deadline) as copied:
@@ -236,7 +237,7 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
                     deadline.check()
                     digest.update(block)
                 size = os.fstat(reservation.fileno()).st_size
-                result = VerifiedBackup(target, size, digest.hexdigest(), expected, SCHEMA_VERSION)
+                result = VerifiedBackup(target, size, digest.hexdigest(), expected, schema_version)
         deadline.check()
         return result
     except (sqlite3.Error, OSError, ValueError, TypeError, StorageError) as exc:

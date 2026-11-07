@@ -208,7 +208,7 @@ class RestorePreparation:
                 selected,manifest=self._check_selected(selection,request,deadline,pinned=True)
                 report,raw=catalog._load(folder/'ready.json')  # incomplete never overwritten/resumed
                 reference,size,digest,data_hash=self._validate_candidate(folder,manifest,deadline)
-                expected=self._ready_report(request,reference,size,digest,data_hash)
+                expected=self._ready_report(request,reference,size,digest,data_hash,manifest['schema_version'])
                 if catalog._json(report)!=catalog._json(expected):raise PreparationError('READY report conflicts with candidate')
             else:
                 selected,manifest=self._check_selected(selection,request,deadline)
@@ -216,7 +216,7 @@ class RestorePreparation:
                 catalog._write(selected/'restore.pin',request)
                 _copy_file(selected/'database.sqlite3',folder/'candidate.sqlite3',deadline)
                 reference,size,digest,data_hash=self._validate_candidate(folder,manifest,deadline)
-                report=self._ready_report(request,reference,size,digest,data_hash)
+                report=self._ready_report(request,reference,size,digest,data_hash,manifest['schema_version'])
                 deadline.check();_publish_ready(folder,report)
                 saved,raw=catalog._load(folder/'ready.json')
                 if catalog._json(saved)!=catalog._json(report):raise PreparationError('READY publication unconfirmed')
@@ -226,9 +226,9 @@ class RestorePreparation:
         return _guard(operation)
 
     @staticmethod
-    def _ready_report(request,reference,size,digest,data_hash):
+    def _ready_report(request,reference,size,digest,data_hash,schema_version=1):
         return {'format':1,'state':'READY' if request['mode']=='registered' else 'IMPORT_READY','request':request,'candidate':reference,
-                'schema_version':1,'file_size':size,'sha256':digest,'data_sha256':data_hash,
+                'schema_version':schema_version,'file_size':size,'sha256':digest,'data_sha256':data_hash,
                 'lineage':{'origin_storage_id':request['origin_storage_id'],
                            'backup_id':request['selection']['backup_id'],
                            'manifest_sha256':request['selection']['manifest_sha256']}}

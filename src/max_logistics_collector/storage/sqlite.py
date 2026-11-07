@@ -18,7 +18,7 @@ from .errors import (
     DatabaseNotFoundError, StorageBusyError, StorageError,
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
-from .schema import DDL, SCHEMA_VERSION
+from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
     _nonempty, _utc, _utc_text,
@@ -47,13 +47,13 @@ def _schema(connection: sqlite3.Connection) -> list[tuple]:
     ).fetchall()
 
 
-@lru_cache(maxsize=1)
-def _expected_schema() -> list[tuple]:
+@lru_cache(maxsize=2)
+def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
     connection = sqlite3.connect(":memory:", autocommit=True)
     try:
         if connection.execute("SELECT json_valid('{}'), json_type('[]')").fetchone() != (1, "array"):
             raise StorageError("SQLite не поддерживает необходимые JSON-функции.")
-        for statement in DDL:
+        for statement in (AUTHOR_DDL if version == AUTHOR_SCHEMA_VERSION else DDL):
             connection.execute(statement)
         return _schema(connection)
     finally:
@@ -66,7 +66,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version != SCHEMA_VERSION or actual != _expected_schema():
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -124,6 +124,33 @@ class Store:
         if not isinstance(value, datetime):
             raise ValidationError("Часы хранилища должны возвращать aware datetime.")
         return _utc(value)
+
+    def _enable_reply_authors(self):
+        """Internal migration; managed public entry point requires a verified backup."""
+        with self._read():
+            _check_schema(self._connection)
+        connection = self._connection
+        connection.execute('PRAGMA foreign_keys=OFF')
+        try:
+            with self._write():
+                _check_schema(connection)
+                if connection.execute('PRAGMA user_version').fetchone()[0] == AUTHOR_SCHEMA_VERSION:
+                    return
+                if connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
+                    raise RunStateError('Schema extension requires no active runs')
+                connection.execute('CREATE TEMP TABLE reply_version_copy AS SELECT * FROM message_versions')
+                connection.execute('DROP TABLE message_versions')
+                statement = next(sql for sql in AUTHOR_DDL if 'CREATE TABLE message_versions (' in sql)
+                connection.execute(statement)
+                connection.execute('INSERT INTO message_versions SELECT * FROM reply_version_copy')
+                for left, right in [('message_versions','reply_version_copy'),('reply_version_copy','message_versions')]:
+                    if connection.execute(f'SELECT * FROM {left} EXCEPT SELECT * FROM {right}').fetchone():
+                        raise StorageError('Migration changed saved versions')
+                connection.execute('DROP TABLE reply_version_copy')
+                connection.execute(f'PRAGMA user_version={AUTHOR_SCHEMA_VERSION}')
+                _check_schema(connection)
+        finally:
+            connection.execute('PRAGMA foreign_keys=ON')
 
     @contextmanager
     def _write(self):
@@ -279,6 +306,9 @@ class Store:
         observed = _utc_text(observation.observed_at)
         payload = observation.payload()
         with self._write():
+            if (observation.author is not None and observation.author.origin == 'reply_panel'
+                    and self._connection.execute('PRAGMA user_version').fetchone()[0] != AUTHOR_SCHEMA_VERSION):
+                raise ValidationError('reply_panel requires explicit verified-backup schema extension')
             previous = self._connection.execute(
                 'SELECT o.message_id,o.id,o.result,o.effective_revision,o.conflicts_json,'
                 'o.source_system,o.identity_namespace,o.chat_id,m.source_message_id,'

@@ -37,7 +37,7 @@ class AuthorReading:
 
     def __post_init__(self):
         _nonempty(self.name)
-        if self.origin not in ('message_header', 'profile', 'group_continuation'):
+        if self.origin not in ('message_header', 'profile', 'group_continuation', 'reply_panel'):
             raise ValidationError('Неизвестное происхождение имени.')
 
 
