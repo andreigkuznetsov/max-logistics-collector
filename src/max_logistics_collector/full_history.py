@@ -1,4 +1,4 @@
-"""Two bounded history traversals using the existing adapter and public Store API."""
+"""Bounded history traversal using the existing adapter and public Store API."""
 from dataclasses import asdict,replace
 from datetime import datetime,UTC,timedelta
 from pathlib import Path
@@ -17,6 +17,7 @@ from .reply_session import SafeReplyAdapter
 from .reply_diagnostics import ReplyDiagnostics
 from .reply_author import ReplyAuthorResolver
 from .reply_author_session import NoTextNavigation
+from .chat_navigation import ChatNavigator
 from .reply_ui import EDITOR_JS,DEFAULT_SETTINGS,assert_empty
 from .history_reply import confirm_relation
 from .storage import RequestedPeriod,MessageKey,MessageObservation,TextReading,ReplyReading
@@ -27,6 +28,16 @@ from .preliminary_links import PreliminaryJournal,PreliminaryLinks
 
 
 class HistoryDiagnostics(ReplyDiagnostics):
+    def copy_state(self,*args,**kwargs):
+        start=time.monotonic()
+        try:return super().copy_state(*args,**kwargs)
+        finally:self.capture_seconds=getattr(self,'capture_seconds',0)+time.monotonic()-start
+
+    def flush(self):
+        start=time.monotonic()
+        try:return super().flush()
+        finally:self.write_seconds=getattr(self,'write_seconds',0)+time.monotonic()-start
+
     def failure(self,stage,error,page=None,timeline=None,node=None):
         # No screenshot/attachment files; keep the full exception and buffered DOM evidence.
         if page is not None and node is not None:
@@ -37,7 +48,9 @@ class HistoryDiagnostics(ReplyDiagnostics):
 class HistoryAdapter(SafeReplyAdapter):
     def _fields(self,node,**kwargs):
         text,_,clock=super()._fields(node,**kwargs)
-        name=ReplyAuthorResolver(self).own_header(node)
+        try:name=ReplyAuthorResolver(self).own_header(node)
+        except BaseException as error:
+            error.available_fields=(text,None,clock);raise
         return text,name,clock
 
     def _copy_key(self,node):
@@ -100,9 +113,12 @@ def prepare(root,browser_root,catalog_root,*,chat_id,chat_title,entry_link,first
     return root
 
 
-def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000):
+def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000,recovery_enabled=True,headless=False,pass_count=2,headless_control=None):
     if not 30<=budget_s<=7200 or not 1<=scroll_limit<=200 or not 100<=window_wait_ms<=10000 or not 1<=quiet_limit<=3 or not 1<=max_messages<=10000:
         raise ExperimentError('full_history_limits')
+    if headless and headless_control is None:raise ExperimentError('headless_control_required')
+    if pass_count not in (1,2):raise ExperimentError('full_history_pass_count')
+    if headless_control is not None and (not headless or not recovery_enabled):raise ExperimentError('headless_gate_requires_recovery')
     ensure_reviewed_source(source_sha)
     root=_outside(root);info=json.loads((root/'trial.json').read_text())
     settings=json.loads((root/'full-scope.json').read_text())
@@ -120,7 +136,7 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
     save=lambda name,value:_json(directory/name,value)
     report={'source_sha':source_sha,'status':'prepared','stage':'admission','cutoff':period.requested_to.isoformat(),
         'budget_s':budget_s,'scroll_limit':scroll_limit,'quiet_limit':quiet_limit,'window_wait_ms':window_wait_ms,
-        'max_messages':max_messages,'collected':0,'enriched':0,'windows':0,'run_ids':[],'coverage':'unknown',
+        'headless':headless,'planned_passes':pass_count,'recovery_enabled':recovery_enabled,'max_messages':max_messages,'collected':0,'enriched':0,'windows':0,'run_ids':[],'coverage':'unknown',
         'beginning_proven':False,'continuity_proven':False,'upper_boundary_proven':False,'browser_closed':False}
     report.update(first_anchor_passes=[],passes=[],comparison_rule=settings['comparison_rule'],sets_equal=None)
     persist=lambda:_json(root/'full-report.json',report)
@@ -154,32 +170,52 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 return {count:nodes.length,matches:nodes.slice(0,5).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,6000)}))};
             }''',adapter.contract.message)
             if unknown['count']:
-                save('unsupported-cards.json',unknown)
-                raise ExperimentError('unclassified_message_card')
+                if recovery_enabled:
+                    save(f'unsupported-cards-{len(windows)}.json',unknown)
+                    wrappers=adapter._timeline().locator('.messageWrapper').element_handles()
+                    try:
+                        for node in wrappers:
+                            if not node.evaluate('(n,s)=>n.matches(s)',adapter.contract.message):
+                                preliminary.unsupported(node,node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,6000)})'))
+                    finally:
+                        for node in wrappers:node.dispose()
+                else:
+                    save('unsupported-cards.json',unknown)
+                    raise ExperimentError('unclassified_message_card')
             if not data['stable']:return
             if any(asdict(k)==settings['first_key'] for k in keys):
                 anchor=MessageKey(**settings['first_key']);anchor_time=_local(store.get_message(anchor),offset)
                 if any(_local(store.get_message(k),offset)<anchor_time for k in keys):
                     raise ExperimentError('user_first_anchor_time_conflict')
                 return 'user_first_message_anchor_reached'
-        with browser_session(browser_root/'browser-profile','https://web.max.ru',deadline=deadline) as page:
+        session_kwargs={'deadline':deadline}
+        if headless:session_kwargs['headless']=True
+        with browser_session(browser_root/'browser-profile','https://web.max.ru',**session_kwargs) as page:
           try:
             require_authenticated(page)
             state=page.evaluate(EDITOR_JS,DEFAULT_SETTINGS);assert_empty(state,configured=bool(state['global_editor_count']))
             adapter=HistoryAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],deadline=deadline,
                 scroll_limit=scroll_limit,diagnostics=diag,ui_zone='Europe/Moscow',quiet_limit=quiet_limit,
                 transition_wait_ms=window_wait_ms,window_observer=window)
+            adapter.recovery_enabled=recovery_enabled
             adapter.card_limit=max_messages
             def progress(value):
                 report.update(value);persist()
             preliminary=PreliminaryLinks(adapter,PreliminaryJournal(root/'preliminary-messages.json'),store,lambda:active,save=progress)
             adapter.link_handler=preliminary
-            nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),initial_transitions=1,save=lambda v:save('navigation.json',v))
+            nav_class=ChatNavigator if recovery_enabled else NoTextNavigation
+            nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),initial_transitions=1,save=lambda v:save('navigation.json',v))
             report['stage']='navigation';persist();nav.open(settings['entry_link']);adapter.deadline=deadline
+            if headless_control is not None:
+                from .headless_gate import check
+                report['stage']='headless_gate';persist()
+                report['headless_check']=check(adapter,headless_control,save=save);persist()
+                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30))
+                nav.open(settings['entry_link']);adapter.deadline=deadline
             pass_sets=[];unique=set()
-            for number in (1,2):
+            for number in range(1,pass_count+1):
                 if number==2:
-                    nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save('second-navigation.json',v))
+                    nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save('second-navigation.json',v))
                     nav.open(settings['entry_link']);adapter.deadline=deadline
                 begin(f'collection_{number}');seen=set()
                 for observation in adapter.read_pass(number):
@@ -193,14 +229,14 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                     report['first_anchor_passes'].append(number);report['beginning_proven']=True
                     report['beginning_evidence']='user_first_ID_fresh_link_seen_in_stable_traversal_window'
                 store.finish_run(active,'succeeded',coverage_status='unknown');active=None;pass_sets.append(seen);persist()
-            report['sets_equal']=pass_sets[0]==pass_sets[1]
-            save('pass-comparison.json',{'sets_equal':report['sets_equal'],'only_first':[asdict(k) for k in pass_sets[0]-pass_sets[1]],'only_second':[asdict(k) for k in pass_sets[1]-pass_sets[0]]})
+            report['sets_equal']=pass_sets[0]==pass_sets[1] if pass_count==2 else None
+            save('pass-comparison.json',{'sets_equal':report['sets_equal'],'only_first':[asdict(k) for k in pass_sets[0]-pass_sets[-1]],'only_second':[asdict(k) for k in pass_sets[-1]-pass_sets[0]]})
             saved=snapshot(store,info['run_ids']);begin('authors_and_quotes');outcomes=[]
             keys=sorted(saved['messages'],key=lambda k:(_local(saved['messages'][k],offset),k.source_message_id),reverse=True)
             for index,key in enumerate(keys,1):
                 quote_key=None;quote_saved=False
                 adapter._budget();require_authenticated(page);assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
-                nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save(f'enrich-navigation-{index}.json',v))
+                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save(f'enrich-navigation-{index}.json',v))
                 nav.open(message_link(key));adapter.deadline=deadline
                 current=store.get_message(key).current_version;text=current.text;unknown=None
                 if not current.author_name:
@@ -218,9 +254,11 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 outcomes.append({'message':key.source_message_id,'author_unknown_reason':unknown,'reply_state':state})
                 report['enriched']=index;save('enrichment.json',outcomes);persist()
             store.finish_run(active,'succeeded',coverage_status='unknown');active=None
+            report['unknown_authors']=sum(not store.get_message(k).current_version.author_name for k in keys)
+            report['unfinished_quotes']=sum(row['reply_state']=='failed' for row in outcomes)
             report['status']='processing_finished_pending_verification'
           except BaseException as error:
-            if not _storage_uncertain(error):
+            if not _storage_uncertain(error) and (active is not None or report['stage'] not in ('navigation','headless_gate')):
                 if active is None:begin(report['stage'])
                 if quote_key is not None and not quote_saved:
                     store.observe_reply(active,'failure-'+quote_key.source_message_id,ReplyReading(quote_key,datetime.now(UTC),'failed',reason=type(error).__name__,source_sha=source_sha))
@@ -235,7 +273,11 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
             try:report['browser_closed']=page.is_closed()
             except BaseException:pass
     finally:
-        report['elapsed_s']=time.monotonic()-start;persist()
+        report['elapsed_s']=time.monotonic()-start
+        report['diagnostic_capture_seconds']=getattr(diag,'capture_seconds',0)
+        report['diagnostic_copy_write_seconds']=getattr(diag,'write_seconds',0)
+        if 'adapter' in locals():report['ui_operations']=getattr(adapter,'ui_operations',{})
+        persist()
     try:
       if not report.get('storage_uncertain') and info['run_ids']:
         report['stage']='final_backup_and_reopen';persist()

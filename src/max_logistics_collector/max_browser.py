@@ -117,19 +117,52 @@ def time_reading(day, raw):
     return MessageTimeReading(raw, value.isoformat(timespec='minutes'), 'minute', None), value
 
 
-def fresh_link(page, click_copy, parse, timeout_ms, *, deadline=None):
+def fresh_link(page, click_copy, parse, timeout_ms, *, deadline=None, runner=None):
     """Nonce before opening Copy; one deadline includes menu and clipboard waits."""
     deadline = deadline if deadline is not None else time.monotonic() + timeout_ms / 1000
 
     def budget():
-        return max(1, int((deadline - time.monotonic()) * 1000))
+        value=(deadline-time.monotonic())*1000
+        if runner is not None:
+            from .ui_recovery import limit_ms
+            value=limit_ms(value)
+        return max(1,int(value))
 
     nonce = 'e1-no-link-' + str(uuid4())
-    written = page.evaluate(f'''value => Promise.race([
-        navigator.clipboard.writeText(value).then(() => true),
-        new Promise(resolve => setTimeout(() => resolve(false), {budget()}))
-    ])''', nonce)
-    if written is False or time.monotonic() >= deadline:
+    def seed():
+        return page.evaluate(f"""value => Promise.race([
+            navigator.clipboard.writeText(value).then(() => true),
+            new Promise(resolve => setTimeout(() => resolve(false), {budget()}))
+        ])""",nonce)
+    if runner is not None:
+        from .ui_recovery import UIFieldUnavailable
+        seeded=False;seed_started=False
+        def read_clipboard():
+            value=page.evaluate(f"""() => Promise.race([
+                navigator.clipboard.readText(),
+                new Promise(resolve => setTimeout(() => resolve(null), {budget()}))
+            ])""")
+            if value is None:raise UIFieldUnavailable('clipboard_read_unconfirmed')
+            return value
+        def probe(wait_ms=0):
+            if not seeded:return None
+            end=min(deadline,time.monotonic()+wait_ms/1000)
+            while True:
+                value=read_clipboard()
+                if value!=nonce:return parse(value)
+                if time.monotonic()>=end:return None
+                page.wait_for_timeout(min(25,max(1,(end-time.monotonic())*1000)))
+        def perform():
+            nonlocal seeded,seed_started
+            if not seeded:
+                if not seed_started:
+                    seed_started=True;seeded=seed() is True
+                else:seeded=read_clipboard()==nonce
+                if not seeded:raise UIFieldUnavailable('clipboard_seed_unconfirmed')
+            click_copy()
+        return runner(perform,probe)
+    written=seed()
+    if written is False or time.monotonic()>=deadline:
         raise ExperimentError('clipboard_deadline_exceeded')
     click_copy()
     while time.monotonic() < deadline:
@@ -146,7 +179,7 @@ def fresh_link(page, click_copy, parse, timeout_ms, *, deadline=None):
 
 
 @contextmanager
-def browser_session(profile, chat_url, *, deadline=None):
+def browser_session(profile, chat_url, *, deadline=None, headless=False):
     # Lazy dependency; importing the informational CLI never imports Playwright.
     from playwright.sync_api import sync_playwright
     def budget():
@@ -158,7 +191,7 @@ def browser_session(profile, chat_url, *, deadline=None):
         return min(30000, remaining)
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            str(profile), headless=False, accept_downloads=False,
+            str(profile), headless=headless, accept_downloads=False,
             permissions=['clipboard-read', 'clipboard-write'],
             timeout=budget(),
         )
@@ -180,7 +213,7 @@ def browser_session(profile, chat_url, *, deadline=None):
 class BrowserAdapter:
     def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
                  deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None,
-                 author_contract=None, quiet_limit=1, transition_wait_ms=None, window_observer=None, link_handler=None):
+                 author_contract=None, quiet_limit=1, transition_wait_ms=None, window_observer=None, link_handler=None, recovery_enabled=False):
         if type(quiet_limit) is not int or not 1<=quiet_limit<=3:raise ExperimentError('invalid_quiet_limit')
         if transition_wait_ms is not None and (type(transition_wait_ms) is not int or not 100<=transition_wait_ms<=10000):raise ExperimentError('invalid_transition_wait')
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
@@ -196,6 +229,7 @@ class BrowserAdapter:
         self.author_contract=author_contract
         self.author_profile_opens=0;self.author_copy_count=0
         self.author_outcomes={}
+        self.recovery_enabled=recovery_enabled
         self.link_handler=link_handler
         self.quiet_limit=quiet_limit;self.transition_wait_ms=transition_wait_ms;self.window_observer=window_observer
 
@@ -211,6 +245,9 @@ class BrowserAdapter:
             value = min(value, (self.deadline-time.monotonic())*1000)
         if value <= 0:
             raise ExperimentError('collection_deadline')
+        if self.recovery_enabled:
+            from .ui_recovery import limit_ms
+            value=limit_ms(value)
         self.page.set_default_timeout(value)
         return value
 
@@ -356,7 +393,35 @@ class BrowserAdapter:
         else:
             reading = TextReading('complete', content)
         author = text(c.author, optional=True)
-        return reading, author, self._clock_text(node,day,day_raw)
+        try:return reading, author, self._clock_text(node,day,day_raw)
+        except BaseException as error:
+            error.available_fields=(reading,author,None);raise
+
+
+    def _read_card_recovering(self,node,day,day_raw):
+        from .ui_recovery import run_ui,UIFieldUnavailable,UITargetLost,UIExhausted
+        from .history_reply_probe import require_authenticated
+        from .reply_author import ReplyAuthorResolver
+        from playwright.sync_api import Error as BrowserError
+        result={};partial={}
+        def action():
+            require_authenticated(self.page)
+            try:
+                fields=self._fields(node,day=day,day_raw=day_raw);partial['fields']=fields
+                reading,local=self._message_time(node,day,fields[2],day_raw)
+                if not node.evaluate('n=>n.isConnected'):raise UITargetLost('card_read_target',0)
+                result['value']=(fields,reading,local)
+            except Exception as error:
+                if isinstance(error,BrowserError) or (type(error) is ExperimentError and str(error) in
+                    ('dom_field_not_unique','unconfirmed_message_time','empty_text_not_confirmed')):
+                    if hasattr(error,'available_fields'):partial['fields']=error.available_fields
+                    raise UIFieldUnavailable(str(error)) from error
+                raise
+        try:
+            return run_ui(self,'read_card',action,lambda wait:result.get('value'),
+                lambda error:(require_authenticated(self.page),ReplyAuthorResolver(self).safe()))
+        except UIExhausted as error:
+            error.available_fields=partial.get('fields');raise
 
     def _copy_key(self, node):
         if self.author_contract is not None:
@@ -382,23 +447,39 @@ class BrowserAdapter:
             return true;
         }''', token)
         if not marked:
+            if self.recovery_enabled:
+                from .ui_recovery import UITargetLost
+                raise UITargetLost('copy_link_target',0)
             raise ExperimentError('message_target_lost')
         target = timeline.locator(self.contract.message).and_(
             self.page.locator(f'[data-e1-copy-target="{token}"]'))
 
         def remaining():
             value = (deadline - time.monotonic()) * 1000
+            if self.recovery_enabled:
+                from .ui_recovery import limit_ms
+                value=limit_ms(value)
             if value <= 0:
                 raise ExperimentError('copy_deadline_exceeded')
             return value
 
         def check_target():
             if not node.evaluate('(node) => node.isConnected'):
+                if self.recovery_enabled:
+                    from .ui_recovery import UITargetLost
+                    raise UITargetLost('copy_link_target',1)
                 raise ExperimentError('message_target_lost')
             if target.count() != 1:
+                if self.recovery_enabled:
+                    from .ui_recovery import UITargetLost
+                    raise UITargetLost('copy_link_target',1)
                 raise ExperimentError('message_target_not_unique')
 
         interaction = None
+        input_state={'started':False,'completed':False}
+        def native(callback):
+            input_state['started']=True
+            result=callback();input_state['completed']=True;return result
         media_context = False
         use_controls = bool(self.contract.menu_button)
 
@@ -407,9 +488,10 @@ class BrowserAdapter:
             check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
             # Never reuse an action left by a prior, uncertain menu opening.
-            if any(item.nth(i).is_visible() for i in range(item.count())):
-                raise ExperimentError('copy_menu_already_open')
-            for attempt in range(3):
+            opened=any(item.nth(i).is_visible() for i in range(item.count()))
+            owned=self.recovery_enabled and (input_state['started'] or (interaction is not None and interaction.evaluate('s=>s.inputStarted')))
+            if opened and not owned:raise ExperimentError('copy_menu_already_open')
+            for attempt in range(0 if opened else (1 if self.recovery_enabled else 3)):
                 check_target()
                 if not use_controls:
                     hit = target
@@ -426,18 +508,18 @@ class BrowserAdapter:
                             if hit is None:
                                 raise ExperimentError('context_target_not_unique')
                             check_target()
-                            action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                            native(lambda:action('context_click', lambda: hit.click(button='right', timeout=remaining())))
                         finally:
                             region.dispose()
                     else:
-                        action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                        native(lambda:action('context_click', lambda: hit.click(button='right', timeout=remaining())))
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 buttons = target.locator(self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
                 # removes its controls. All slices come from the SAME deadline.
-                attempt_deadline = time.monotonic() + remaining() / (3 - attempt) / 1000
+                attempt_deadline = time.monotonic() + remaining() / (1 if self.recovery_enabled else (3-attempt)) / 1000
 
                 def attempt_remaining():
                     return min(remaining(), max(1, (attempt_deadline - time.monotonic()) * 1000))
@@ -454,7 +536,7 @@ class BrowserAdapter:
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
-                    action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
+                    native(lambda:action('controls_click', lambda: buttons.click(timeout=attempt_remaining())))
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_controls_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
@@ -477,7 +559,7 @@ class BrowserAdapter:
                     if 'not attached' not in str(error) and 'detached' not in str(error):
                         raise
             else:
-                raise ExperimentError('menu_rerender_limit')
+                if not opened:raise ExperimentError('menu_rerender_limit')
             check_target()
             action('copy_action_visible', lambda: item.wait_for(state='visible', timeout=remaining()))
             if item.count() != 1:
@@ -495,28 +577,70 @@ class BrowserAdapter:
             self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
             if use_controls:
                 interaction = node.evaluate_handle('''(node, selector) => {
-                    const state = {inputStarted: false};
+                    const state = {inputStarted: false,inputCompleted:false};
                     const input = event => {
                         const button = event.target instanceof Element && event.target.closest(selector);
-                        if (button && node.contains(button)) state.inputStarted = true;
+                        if (button && node.contains(button)){state.inputStarted=true;if(event.type==='click'||event.type==='pointerup')state.inputCompleted=true;}
                     };
                     node.addEventListener('pointerdown', input, true);
+                    node.addEventListener('pointerup', input, true);
                     node.addEventListener('click', input, true);
                     state.stop = () => {
                         node.removeEventListener('pointerdown', input, true);
+                        node.removeEventListener('pointerup', input, true);
                         node.removeEventListener('click', input, true);
                     };
                     return state;
                 }''', self.contract.menu_button)
+            runner=None
+            if self.recovery_enabled:
+                from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost
+                from .reply_author import ReplyAuthorResolver
+                from .history_reply_probe import require_authenticated
+                def restore(error):
+                    require_authenticated(self.page);ReplyAuthorResolver(self).safe()
+                    try:check_target()
+                    except ExperimentError as lost:raise UITargetLost('copy_link_target',1,lost) from lost
+                    item=self.page.get_by_text('Скопировать ссылку на сообщение',exact=True)
+                    menus=self.page.locator('[role="menu"]')
+                    visible=[menus.nth(i) for i in range(menus.count()) if menus.nth(i).is_visible()]
+                    owned=input_state['started'] or (interaction is not None and interaction.evaluate('s=>s.inputStarted'))
+                    completed=input_state['completed'] or (interaction is not None and interaction.evaluate('s=>s.inputCompleted'))
+                    if owned and not completed:raise UIUnsafe('copy_native_input_state_unconfirmed')
+                    if visible and not owned:raise UIUnsafe('copy_foreign_menu')
+                    if len(visible)>1:raise UIUnsafe('copy_menu_not_unique')
+                    if visible and not any(item.nth(i).is_visible() for i in range(item.count())):
+                        self._budget();self.page.keyboard.press('Escape')
+                        if visible[0].is_visible():raise UIUnsafe('copy_menu_recovery_failed')
+                    ReplyAuthorResolver(self).safe()
+                def once(action):
+                    try:action()
+                    except ExperimentError as error:
+                        if str(error) in ('message_target_lost','message_target_not_unique'):
+                            raise UITargetLost('copy_link_target',1,error) from error
+                        if str(error) in ('menu_rerender_limit','copy_menu_open_result_uncertain','copy_deadline_exceeded'):
+                            raise UIFieldUnavailable(str(error)) from error
+                        raise
+                runner=lambda action,probe:run_ui(self,'copy_link',lambda:once(action),probe,restore,deadline=deadline)
+            options={'deadline':deadline}
+            if runner is not None:options['runner']=runner
             key = fresh_link(self.page, copy,
                              lambda link: message_key(link, self.contract.link_pattern, self.scope),
-                             self.contract.timeout_ms, deadline=deadline)
+                             self.contract.timeout_ms, **options)
             check_target()
-            remaining()
+            if not self.recovery_enabled:remaining()
             if self.link_handler is not None:self.link_handler.copied(node,key)
             return key
         except BaseException as error:
             error.copy_failure_stage=stage
+            if self.recovery_enabled:
+                error.copy_owned_input=input_state['started']
+                error.copy_input_completed=input_state['completed']
+                if interaction is not None:
+                    try:
+                        error.copy_owned_input=interaction.evaluate('s=>s.inputStarted')
+                        error.copy_input_completed=interaction.evaluate('s=>s.inputCompleted')
+                    except BaseException as auxiliary:error.add_note('input_state_unavailable: '+type(auxiliary).__name__)
             if self.diagnostics is not None:
                 self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
@@ -550,9 +674,35 @@ class BrowserAdapter:
             raise ExperimentError('message_day_context_changed')
         return parse_day(raw, self.clock().astimezone(self.offset), self.contract.calendar_year)
 
+
+    def _scroll_window(self,timeline,*,newest=False):
+        from .ui_recovery import run_ui
+        from .history_reply_probe import require_authenticated
+        from .reply_author import ReplyAuthorResolver
+        before=timeline.inner_text()
+        def probe(wait_ms=0):
+            if wait_ms:
+                try:self.page.wait_for_function('v=>document.querySelector(v.s)?.innerText!==v.before',
+                    arg={'s':self.contract.timeline,'before':before},timeout=max(1,wait_ms))
+                except Exception as error:
+                    from playwright.sync_api import TimeoutError
+                    if not isinstance(error,TimeoutError):raise
+            return True if timeline.inner_text()!=before else None
+        def restore(error):
+            require_authenticated(self.page);ReplyAuthorResolver(self).safe()
+        return run_ui(self,'history_scroll',lambda:self._scroll(timeline,newest=newest),probe,restore,
+            budget_ms=self._transition_budget())
+
     def _seek_newest(self, timeline):
         from playwright.sync_api import TimeoutError as BrowserTimeout
         quiet=0
+        if self.recovery_enabled:
+            from .ui_recovery import UIExhausted
+            for _ in range(self.contract.max_scrolls):
+                try:self._scroll_window(timeline,newest=True)
+                except UIExhausted:
+                    self.newest_stop='three_quiet_scrolls_not_newest_proof';return
+            self.newest_stop='window_limit_not_newest_proof';return
         for _ in range(self.contract.max_scrolls):
             before = timeline.inner_text()
             self._scroll(timeline, newest=True)
@@ -603,19 +753,36 @@ class BrowserAdapter:
                         if day is None:raise ExperimentError('day_separator_required')
                         card_count+=1
                         if self.link_handler is not None and not self.link_handler.view(node):continue
-                        fields=self._fields(node,day=day,day_raw=day_raw)
-                        reading,local=self._message_time(node,day,fields[2],day_raw)
+                        if self.recovery_enabled:
+                            from .ui_recovery import UIExhausted
+                            try:fields,reading,local=self._read_card_recovering(node,day,day_raw)
+                            except UIExhausted as error:
+                                if self.link_handler is None:raise
+                                self.link_handler.failed_fields(node,error,day_raw=day_raw)
+                                if not node.evaluate('n=>n.isConnected'):self.link_handler.quarantine_new_nodes(nodes)
+                                continue
+                        else:
+                            fields=self._fields(node,day=day,day_raw=day_raw)
+                            reading,local=self._message_time(node,day,fields[2],day_raw)
                         instant=local.replace(tzinfo=self.offset).astimezone(UTC)
                         if not self.period.requested_from<=instant<self.period.requested_to:
                             outside+=1;continue
                         if self._day_for(node)!=day:raise ExperimentError('message_day_context_changed')
-                        try:key=self._copy_key(node)
+                        if self.link_handler is not None and not self.link_handler.before_link(node,fields,reading):continue
+                        try:
+                            key=self._copy_key(node)
+                            if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
+                                if self.recovery_enabled:
+                                    from .ui_recovery import UITargetLost
+                                    raise UITargetLost('copy_link_reading_changed',1)
+                                raise ExperimentError('message_changed_during_link_copy')
                         except Exception as error:
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
+                            if self.recovery_enabled and not node.evaluate('n=>n.isConnected'):
+                                self.link_handler.quarantine_new_nodes(nodes)
                             continue
+                        if self.link_handler is not None:self.link_handler.accepted(node,key)
                         window_keys.append(key)
-                        if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
-                            raise ExperimentError('message_changed_during_link_copy')
                         fingerprint=(fields[0],fields[2],day)
                         if resolver is not None and key in seen:
                             if fingerprint!=seen_fields[key]:raise ExperimentError('message_changed_inside_pass')
@@ -668,6 +835,13 @@ class BrowserAdapter:
                 break
             if timeline.inner_text()!=batch_text:
                 quiet=0;continue
+            if self.recovery_enabled:
+                from .ui_recovery import UIExhausted,UIUnsafe
+                try:self._scroll_window(timeline)
+                except UIExhausted as error:
+                    self.pass_stops[number]='three_scroll_attempts_without_progress'
+                    raise UIUnsafe('history_traversal_progress_unconfirmed') from error
+                continue
             before=timeline.inner_text()
             self._scroll(timeline)
             try:

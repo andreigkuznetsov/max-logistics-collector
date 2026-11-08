@@ -49,19 +49,55 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
         node=resolver.find(key,text)
         if adapter._copy_key(node)!=key:raise ExperimentError('reply_relation_identity_changed')
         guard();resolver.safe()
-        evidence=inspect_quote(node);save('history-quote.json',evidence)
+        if getattr(adapter,'recovery_enabled',False):
+            from .ui_recovery import run_ui
+            inspection={}
+            def inspect():
+                inspection['value']=inspect_quote(node);save('history-quote.json',inspection['value'])
+            evidence=run_ui(adapter,'quote_inspection',inspect,lambda wait:inspection.get('value') if inspection.get('value',{}).get('state') in ('quote_present','no_quote_checked') else None,lambda error:(guard(),resolver.safe()))
+        else:evidence=inspect_quote(node);save('history-quote.json',evidence)
         if evidence['state']!='quote_present':return {'state':evidence['state'],'source':None,'reason':evidence['reason']}
         timeline=adapter._timeline()
         # Clear an earlier link-navigation highlight before the new native action.
-        page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length===0',
-            arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=adapter._budget())
+        if getattr(adapter,'recovery_enabled',False):
+            from .ui_recovery import run_ui
+            def ready(wait_ms=0):
+                if wait_ms:
+                    try:page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length===0',
+                        arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=max(1,wait_ms))
+                    except Exception as error:
+                        from playwright.sync_api import TimeoutError
+                        if not isinstance(error,TimeoutError):raise
+                return True if adapter._timeline().locator(TARGET_BUBBLE).count()==0 else None
+            run_ui(adapter,'quote_marker_ready',lambda:None,ready,lambda error:(guard(),resolver.safe()))
+        else:
+            page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length===0',
+                arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=adapter._budget())
         buttons=node.query_selector_all(QUOTE_SELECTOR)
         try:
             current_text=resolver.expected_text(node,text)
             if len(buttons)!=1 or not node.evaluate('n=>n.isConnected') or current_text!=text:
                 raise ExperimentError('reply_relation_target_changed_before_input')
             guard();resolver.safe()
-            buttons[0].click(timeout=adapter._budget())
+            if getattr(adapter,'recovery_enabled',False):
+                from .ui_recovery import run_ui,UITargetLost,InputEvidence
+                input_evidence=InputEvidence(node,QUOTE_SELECTOR)
+                def action():
+                    if not node.evaluate('n=>n.isConnected'):raise UITargetLost('quote_target',1)
+                    guard();resolver.safe();input_evidence.begin();buttons[0].click(timeout=adapter._budget())
+                def probe(wait_ms=0):
+                    if wait_ms:
+                        try:page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length>0',
+                            arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=max(1,wait_ms))
+                        except Exception as error:
+                            from playwright.sync_api import TimeoutError
+                            if not isinstance(error,TimeoutError):raise
+                    count=adapter._timeline().locator(adapter.contract.message).filter(has=page.locator(TARGET_BUBBLE)).count()
+                    if count>1:raise UITargetLost('quote_destination_ambiguous',1)
+                    return True if count==1 else None
+                try:run_ui(adapter,'quote_transition',action,probe,lambda error:(input_evidence.require_retry_safe(),guard(),resolver.safe()))
+                finally:input_evidence.close()
+            else:buttons[0].click(timeout=adapter._budget())
         finally:
             for button in buttons:button.dispose()
         # No handle crosses the quote navigation boundary.
@@ -74,7 +110,11 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
         count=candidates.count()
         save('navigation-target.json',{'selector':TARGET_BUBBLE,'count':count,
              'matches':candidates.evaluate_all('ns=>ns.slice(0,5).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,5000)}))')})
-        if count!=1:raise ExperimentError('reply_navigation_target_not_unique')
+        if count!=1:
+            if getattr(adapter,'recovery_enabled',False):
+                from .ui_recovery import UITargetLost
+                raise UITargetLost('quote_destination',1)
+            raise ExperimentError('reply_navigation_target_not_unique')
         target=candidates.element_handle()
         if target is None or not target.evaluate('n=>n.isConnected'):raise ExperimentError('reply_navigation_target_lost')
         # The marker may expire normally. The captured destination must remain
@@ -84,6 +124,14 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
         if source==key:raise ExperimentError('reply_navigation_self_target')
         guard();resolver.safe()
         return {'state':'confirmed','source':source,'reason':None}
+    except Exception as error:
+        from .ui_recovery import UIExhausted
+        if not getattr(adapter,'recovery_enabled',False) or not isinstance(error,UIExhausted):raise
+        from .ui_recovery import restore_after_error
+        restore_after_error(adapter,error)
+        guard();resolver.safe()
+        save('quote-unfinished.json',{'operation':error.operation,'attempts':error.attempts,'reason':str(error)})
+        return {'state':'unresolved','source':None,'reason':str(error)}
     finally:
         if node is not None:node.dispose()
         if target is not None:target.dispose()

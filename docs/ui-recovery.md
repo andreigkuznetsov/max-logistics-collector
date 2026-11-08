@@ -1,0 +1,125 @@
+# State-aware UI recovery and gated headless history run
+
+Issue63; dependent on reviewed PR62 (bb055c6). This extends the existing adapter,
+reply-author/relation helpers and preliminary journal. It does not introduce a
+second collector, report form, schema migration, reference catalog or parser rule.
+
+## One operation, three attempts
+
+run_ui owns at most three attempts including the first. It sets one deadline from
+the existing action timeout and the shared session deadline; remaining time is
+split so the first wait cannot consume every planned attempt. A timed-out action
+is followed by inspection of its actual effect. A valid fresh clipboard value,
+owned open reply panel, closed panel or native quote destination completes the
+operation without replaying the input.
+
+Nested run_ui calls execute once inside the current attempt and share its time
+slice. They cannot start another three-attempt loop. Copy's previous three-hover
+loop becomes one hover/menu/copy step per shared attempt in recovery mode.
+Separate non-nested stages (read author, close its panel, confirm a quote) have
+their own operation identities. No outer retry of the whole author/quote workflow
+multiplies inner retries. Operation IDs, attempts, errors and full call logs are
+private diagnostic events.
+
+The existing 1500ms copy/action timeout is not raised. History transitions retain
+their configured transition budget (at most10000ms), shared by three movements.
+A tool that exceeds its own deadline can prevent all three attempts; report the
+actual count and preserve results rather than inventing three executed inputs.
+Short attempt timeouts are restored before unrelated diagnostics or teardown.
+
+## Effects, ownership and safe state
+
+Before another input, inspect auth, selected chat, pinned card and composer.
+Native pointerdown/up/click evidence distinguishes an unstarted input from a
+completed one; incomplete native input without an observed effect is unsafe.
+Do not retry blindly, use force or dispatch JavaScript clicks.
+
+A menu can be resumed only when it belongs to the same pinned copy operation.
+An owned menu with no usable copy item can be dismissed with native Escape,
+followed by safe-state checks. Foreign/ambiguous UI is not dismissed by guessing.
+Reply-panel ownership requires a freshly confirmed source message before input,
+native input on that card and the expected panel quote; nested name wrappers do
+not create another author. Closing validates quote/name and the owned panel.
+
+Card replacement or loss never selects a lookalike by text/time/position. New
+physical nodes introduced during a target-loss rescan are quarantined and saved
+preliminarily without input. Text narrows ordinary lookup only; a fresh full key
+must still confirm every selected message. Quoted/forwarded authors are not used
+as the message author.
+
+## Preservation and stop policy
+
+- Link exhaustion: existing private preliminary journal, no invented MessageKey.
+- Unreadable time/fields: retain available own fields, raw context and diagnostics
+  preliminarily; do not guess a date or widen the parser.
+- Unsupported wrapper: retain its private minimal DOM as preliminary evidence;
+  do not silently omit it from traversal accounting or invent own text.
+- Author exhaustion: retain message text/link; author remains unknown.
+- Quote exhaustion: persist failed/unresolved relation evidence, not no_quote.
+- Three failed closes or inability to restore safe UI: stop the session.
+- Auth/CAPTCHA/access, Store/journal errors and inability to advance history:
+  stop and preserve obtained data. Quiet scrolling alone is not history beginning.
+
+Preliminary UUIDs are journal identities, not stable message IDs. Progress separates
+viewed physical cards, accepted full-key readings, pending records and errors.
+Store writes, history/idempotency, verified backups and public reopen remain the
+existing mechanisms. Journal remains bound to managed storage ID/generation/file.
+
+The existing addressed retry is limited to the same connected bound object.
+After replacement/browser close, persist the unresolved record and its reason;
+do not promise reliable reacquisition or merge by text/time.
+
+## Headless experiment, after independent review
+
+Use one exclusively held existing authorized profile and a fresh private database.
+No second browser/profile copy or visible-mode fallback. No messages, draft edits,
+profile openings or attachment downloads.
+
+Capability gate (at most300s within the7200s session):
+1. Existing automatic navigation, exact title and fresh full chat-ID confirmation.
+2. At most three movements to the loaded history edge. Require an older date
+   beyond the entire prior DOM date range and a readable card under it. This
+   observes added historical content, not authoritative continuous enumeration.
+   New-content observation itself is not claimed to have a stable ID; the fixed
+   control below separately proves own-link extraction.
+3. Fixed previously confirmed control message: fresh own key/text/date match the
+   saved visible baseline, force author reading through Reply, validate its quote,
+   close the panel and verify empty editor.
+4. Existing native quote navigation yields the known exact source key.
+
+Saved private control readings preserve the observed values; static HTML,
+synthetic browser tests, real MAX and manual acceptance remain distinct evidence.
+An unconfirmed mandatory capability stops the experiment with its exact stage.
+No silent headed fallback or automatic new run after an exhausted gate.
+
+Only a passed gate starts full collection in the SAME headless browser context.
+Budget:7200s total navigation/gate/traversal/enrichment;200 explicit scrolls;
+10000 accepted unique messages. Administrative final backup is separately bounded.
+Freeze the upper minute boundary before browser actions; later messages are for
+another check. Textless cards are included in traversal. Seed no old message set.
+The approved catalog is copied exactly through existing public import mechanisms.
+
+One full pass is the initial plan. It is not evidence of completeness. Additional
+addressed processing, or another traversal if required to fill identified gaps,
+is authorized by the user's follow-up; it must have a specific completion purpose,
+reuse confirmed data through Store and preserve new observations without duplicate
+messages. It is not a mandatory second full pass merely to repeat dedup checks.
+Do not automatically loop the same failed experiment. Evaluate new diagnostics,
+remaining budget and whether stable identity is still available first.
+
+User first-message anchor, observed windows/overlap and cutoff are recorded
+separately from automatic completeness. Store coverage remains unknown unless
+the existing evidence contract can actually be met. No statistical completeness
+claim from a pass count or quiet DOM. Unknown authors/quotes/preliminary records
+are explicit. Excel keeps the agreed incoming reply texts/links and detail sheet;
+only accurate single-pass/pending explanations change. No fictional app button.
+
+## Verification scope
+
+Sanitized real-shape card/composer/quote fixtures and extra dynamic state changes:
+success on2/3, exhaustion then next record, timeout after actual input effect,
+nested cap, clipboard freshness, lost/replaced target, independent author/quote,
+failed close, auth/storage, unconfirmed fields/unsupported card, delayed history,
+gate failure without collection and passed gate followed by one pass/reopen.
+These tests are not MAX compatibility or manual acceptance. Independent feature
+and early state-management system-delta review are required on the runtime SHA.

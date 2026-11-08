@@ -102,6 +102,11 @@ class ReplyAuthorResolver:
                     if node is not keep:node.dispose()
             # Existing navigation/scroll machinery, bounded by the adapter's
             # shared wall and scroll budgets. No history-completeness inference.
+            if getattr(self.a,'recovery_enabled',False):
+                from .ui_recovery import UIExhausted,UIUnsafe
+                try:self.a._scroll_window(timeline,newest=False)
+                except UIExhausted as error:raise UIUnsafe('history_lookup_progress_unconfirmed') from error
+                continue
             before=timeline.inner_text();self.a._scroll(timeline,newest=False)
             self.page.wait_for_function('v=>document.querySelector(v.s)?.innerText!==v.before',
                 arg={'s':self.a.contract.timeline,'before':before},timeout=self.a._budget())
@@ -119,7 +124,8 @@ class ReplyAuthorResolver:
         self.save('own-header.json',value)
         return value['name'] or None
 
-    def resolve(self,key,text):
+    def resolve(self,key,text,*,force_panel=False):
+        if getattr(self.a,'recovery_enabled',False):return self._resolve_recovering(key,text,force_panel)
         node=None;panel=None
         try:
             self.safe();node=self.find(key,text)
@@ -191,6 +197,7 @@ class ReplyAuthorResolver:
             if node is not None:node.dispose()
 
     def close(self,panel,*,expected_quote,expected_name=None):
+        if getattr(self.a,'recovery_enabled',False):return self._close_recovering(panel,expected_quote=expected_quote,expected_name=expected_name)
         self.active()
         if panel.count()!=1:raise ExperimentError('reply_panel_not_unique')
         quote=panel.locator(':scope > .content')
@@ -205,3 +212,112 @@ class ReplyAuthorResolver:
         button.click(timeout=self.a._budget())
         panel.wait_for(state='hidden',timeout=self.a._budget())
         self.safe()
+
+
+    def _resolve_recovering(self,key,text,force_panel=False):
+        from .ui_recovery import run_ui,UIExhausted,UIUnsafe,UITargetLost,UIFieldUnavailable
+        node=None;owned=False;input_evidence=None
+        panel=self.page.locator(self.settings['composer']).locator(self.settings['panel'])
+        def panel_probe(wait_ms=0):
+            if wait_ms:
+                try:panel.wait_for(state='visible',timeout=max(1,wait_ms))
+                except Exception as error:
+                    from playwright.sync_api import TimeoutError
+                    if not isinstance(error,TimeoutError):raise
+            if not panel.count() or not panel.is_visible():return None
+            if not owned:raise UIUnsafe('reply_panel_not_owned')
+            self.active()
+            quote=panel.locator(':scope > .content')
+            if quote.count()!=1 or (quote.text_content() or '').strip()!=text.strip():
+                raise UIUnsafe('reply_panel_association_lost')
+            return True
+        try:
+            self.safe();node=self.find(key,text)
+            header={}
+            def read_header():header['name']=self.own_header(node)
+            run_ui(self.a,'author_header',read_header,lambda wait:header if 'name' in header else None,lambda error:self.safe())
+            name=header['name']
+            if name and not force_panel:return AuthorResult(AuthorReading(name,'message_header'))
+            if text is None:return AuthorResult(None,'own_text_absent_for_safe_reply_author_check')
+            if self.a._copy_key(node)!=key:raise UITargetLost('reply_target',1)
+            from .ui_recovery import InputEvidence
+            input_evidence=InputEvidence(node,'.messageControls button[aria-label]')
+            def open_reply():
+                nonlocal owned
+                self.safe()
+                if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
+                    raise UITargetLost('reply_target',1)
+                input_evidence.begin()
+                node.hover(timeout=self.a._budget())
+                selector='.messageControls button[aria-label="\u041e\u0442\u0432\u0435\u0442\u0438\u0442\u044c"]:has(use[href="#icon_reply_fill"])'
+                self.evidence('reply-button',node,selector)
+                buttons=node.query_selector_all(selector)
+                try:
+                    if len(buttons)!=1:raise UIFieldUnavailable('reply_button_not_unique')
+                    owned=True;self.inputs+=1
+                    buttons[0].click(timeout=self.a._budget())
+                finally:
+                    for button in buttons:button.dispose()
+            def restore_open(error):
+                if panel_probe() is None:
+                    input_evidence.require_retry_safe();self.safe()
+            run_ui(self.a,'reply_open',open_reply,panel_probe,restore_open)
+            input_evidence.close();input_evidence=None
+            node.dispose();node=None
+            def name_probe(wait_ms=0):
+                import time
+                end=time.monotonic()+wait_ms/1000
+                while True:
+                    panel_probe()
+                    try:return read_reply(self.page,self.settings,text)
+                    except RuntimeError as error:
+                        if str(error)!='reply_name_unconfirmed':raise UIUnsafe(str(error)) from error
+                    if time.monotonic()>=end:return None
+                    self.page.wait_for_timeout(min(25,max(1,(end-time.monotonic())*1000)))
+            reading=run_ui(self.a,'author_read',lambda:None,name_probe,lambda error:panel_probe())
+            self.save('reply-reading.json',{'key':key.source_message_id,**reading})
+            self.close(panel,expected_quote=text,expected_name=reading['name'])
+            owned=False
+            return AuthorResult(AuthorReading(reading['name'],'reply_panel'))
+        except UIExhausted as error:
+            # Keep text/link; only close a panel proven to be ours.
+            if owned and panel.count() and panel.is_visible():
+                panel_probe();self.close(panel,expected_quote=text)
+            self.safe()
+            self.save('author-unfinished.json',{'operation':error.operation,'attempts':error.attempts,'reason':str(error)})
+            return AuthorResult(None,str(error))
+        finally:
+            if input_evidence is not None:input_evidence.close()
+            if node is not None:node.dispose()
+
+
+    def _close_recovering(self,panel,*,expected_quote,expected_name=None):
+        from .ui_recovery import run_ui,UIUnsafe,UIFieldUnavailable,UIExhausted,InputEvidence
+        def probe(wait_ms=0):
+            if wait_ms:
+                try:panel.wait_for(state='hidden',timeout=max(1,wait_ms))
+                except Exception as error:
+                    from playwright.sync_api import TimeoutError
+                    if not isinstance(error,TimeoutError):raise
+            if not panel.count() or not panel.is_visible():
+                self.safe();return True
+            self.active()
+            quote=panel.locator(':scope > .content')
+            if quote.count()!=1 or (quote.text_content() or '').strip()!=expected_quote.strip():
+                raise UIUnsafe('reply_panel_changed_before_close')
+            if expected_name is not None and read_reply(self.page,self.settings,expected_quote)['name']!=expected_name:
+                raise UIUnsafe('reply_panel_changed_before_close')
+            return None
+        if probe() is True:return True
+        root=panel.element_handle();evidence=InputEvidence(root,self.settings['close'])
+        def action():
+            probe()
+            if not root.evaluate('n=>n.isConnected'):raise UIUnsafe('reply_panel_replaced_during_close')
+            button=panel.locator(self.settings['close'])
+            if button.count()!=1:raise UIFieldUnavailable('reply_close_not_unique')
+            evidence.begin();button.click(timeout=self.a._budget())
+        def restore(error):
+            if probe() is None:evidence.require_retry_safe()
+        try:return run_ui(self.a,'reply_close',action,probe,restore)
+        except UIExhausted as error:raise UIUnsafe('reply_close_recovery_exhausted') from error
+        finally:evidence.close();root.dispose()

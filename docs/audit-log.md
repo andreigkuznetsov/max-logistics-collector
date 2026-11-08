@@ -582,3 +582,14 @@ History is preserved. A private sidecar and recovery state change requires
 independent feature review and a scoped early system-delta check before use.
 This does not reset the system audit counter or approve a release commit.
 Contract: [preliminary local-link recovery](preliminary-links.md).
+
+## Unified UI recovery and headless gate (Issue63)
+
+Dependent atomic change from reviewed PR62 bb055c6. Main baseline remains
+eeacf85b789ddcc7a1425585f773177bb2139afd; general audit reference
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49. Counted working merges #37/#22/#45=3.
+Open dependent PRs are not counted and history is not reset.
+State-aware attempts, input ownership and the headless/traversal gate require
+independent feature review and early scoped system delta before real use.
+No future merge/release commit is accepted by this preparation.
+Contract: [UI recovery and headless gate](ui-recovery.md).

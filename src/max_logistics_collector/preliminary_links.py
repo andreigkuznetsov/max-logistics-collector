@@ -45,7 +45,7 @@ class PreliminaryJournal:
             records[token]={'journal_id':token,'scope':asdict(scope),'state':'pending',
                 'observed_at':observed_at.isoformat(),'text':asdict(fields[0]),
                 'author':asdict(AuthorReading(fields[1],'message_header')) if fields[1] else None,
-                'message_time':asdict(reading),'failures':[]}
+                'message_time':asdict(reading) if reading is not None else None,'failures':[]}
         records[token]['failures'].append(reason);self.flush()
 
     def promote(self,token,key,store,run_id):
@@ -65,7 +65,7 @@ class PreliminaryJournal:
         record.setdefault('run_id',run_id);self.flush()
         observation=MessageObservation(key,record['confirmed_at'],TextReading(**record['text']),
             AuthorReading(**record['author']) if record['author'] else None,
-            MessageTimeReading(**record['message_time']))
+            MessageTimeReading(**record['message_time']) if record['message_time'] else None)
         store.observe(record['run_id'],'preliminary-'+token,observation)
         record['state']='resolved'
         try:self.flush()
@@ -83,7 +83,7 @@ class PreliminaryLinks:
         journal.bind(store)
         self.owner=str(uuid4());self.bindings={};self.anchor=None;self.closed=False
         self.progress={'cards_viewed':0,'confirmed_messages':0,'preliminary_records':len(journal.pending()),'processing_errors':0}
-        self.viewed=set();self.confirmed=set()
+        self.viewed=set();self.confirmed=set();self.quarantined=set()
 
     def token(self,node,*,create=False):
         return node.evaluate("""(n,c)=>{
@@ -103,12 +103,58 @@ class PreliminaryLinks:
             self.viewed.add(token);self.progress['cards_viewed']+=1;self.publish()
         return token not in self.journal.pending()
 
+    def quarantine_new_nodes(self,original_nodes):
+        # Physical membership only; never identify a replacement by text/ordinal.
+        current=self.adapter._timeline().locator(self.adapter.contract.message).element_handles()
+        try:
+            for node in current:
+                if not node.evaluate('(n,old)=>old.includes(n)',original_nodes):
+                    self.quarantined.add(self.token(node,create=True))
+        finally:
+            for node in current:node.dispose()
+
+    def before_link(self,node,fields,reading):
+        if not self.adapter.recovery_enabled:return True
+        require_authenticated(self.adapter.page)
+        token=self.token(node,create=True)
+        if token not in self.quarantined:return True
+        self.journal.add(token,scope=self.adapter.scope,fields=fields,reading=reading,
+            observed_at=self.adapter.clock(),reason={'stage':'target_lost_quarantine',
+                'type':'UnidentifiedReplacement','call_log':'New physical node appeared during target loss; no input attempted'})
+        self.progress['processing_errors']+=1;self.publish();return False
+
+
+    def failed_fields(self,node,error,*,day_raw=None):
+        fields=getattr(error,'available_fields',None) or (TextReading('absent'),None,None)
+        token=self.token(node,create=True)
+        self.journal.add(token,scope=self.adapter.scope,fields=fields,reading=None,
+            observed_at=self.adapter.clock(),reason={'stage':'read_card','type':type(error).__name__,'call_log':str(error),
+              'attempts':getattr(error,'attempts',0)})
+        record=self.journal.data['records'][token]
+        record.update(day_raw=day_raw,raw_clock=fields[2],retry_reason='field_reading_requires_recheck')
+        self.journal.flush()
+        self.progress['processing_errors']+=1;self.publish()
+        self.guard(node)
+
+    def unsupported(self,node,evidence):
+        token=self.token(node,create=True)
+        if token in self.journal.data['records']:return
+        self.view(node)
+        self.journal.add(token,scope=self.adapter.scope,fields=(TextReading('absent'),None,None),reading=None,
+            observed_at=self.adapter.clock(),reason={'stage':'unsupported_card','type':'UnclassifiedCard',
+             'call_log':'DOM structure is not confirmed; no extraction input attempted','dom':evidence})
+        self.progress['processing_errors']+=1;self.publish()
+
     def copied(self,node,key):
         # Called only after existing fresh-link and exact-card checks succeed.
         if self.anchor:self.anchor[0].dispose()
         held=node.evaluate_handle('n=>n').as_element();self.anchor=(held,key)
-        if self.token(node) is not None:
+        if not self.adapter.recovery_enabled and self.token(node) is not None:
             self.confirmed.add(key);self.progress['confirmed_messages']=len(self.confirmed);self.publish()
+
+    def accepted(self,node,key):
+        if not self.adapter.recovery_enabled:return
+        self.confirmed.add(key);self.progress['confirmed_messages']=len(self.confirmed);self.publish()
 
     def safe_ui(self,node):
         a=self.adapter;a._budget();require_authenticated(a.page)
@@ -116,7 +162,7 @@ class PreliminaryLinks:
         title=a.page.locator(a.contract.chat_title)
         if title.count()!=1 or title.inner_text()!=a.expected_title:
             raise ExperimentError('preliminary_chat_lost')
-        if not node.evaluate('(n,s)=>n.isConnected&&document.querySelector(s)?.contains(n)',a.contract.timeline):
+        if node is not None and not node.evaluate('(n,s)=>n.isConnected&&document.querySelector(s)?.contains(n)',a.contract.timeline):
             raise ExperimentError('preliminary_target_lost')
         # No dismissal input: an uncertain open menu or popover stops the run.
         unsafe=a.page.locator('[role="menu"],[role="menuitem"],[role="dialog"]')
@@ -127,7 +173,8 @@ class PreliminaryLinks:
             raise ExperimentError('preliminary_input_state_unknown')
 
     def guard(self,node):
-        self.safe_ui(node)
+        live=node if node is not None and node.evaluate('n=>n.isConnected') else None
+        self.safe_ui(live)
         if self.anchor is None:raise ExperimentError('preliminary_chat_identity_unavailable')
         anchor,key=self.anchor
         if not anchor.evaluate('n=>n.isConnected'):raise ExperimentError('preliminary_chat_identity_unavailable')
@@ -137,12 +184,14 @@ class PreliminaryLinks:
             fresh=self.adapter._copy_key(held)
             if fresh!=key:raise ExperimentError('preliminary_chat_identity_changed')
         finally:held.dispose()
-        self.safe_ui(node)
+        self.safe_ui(live)
 
     def failed(self,node,fields,reading,error):
         from playwright.sync_api import TimeoutError as BrowserTimeout
         stage=getattr(error,'copy_failure_stage',None)
         eligible=(isinstance(error,BrowserTimeout) and stage in ('controls_visible','copy_action_visible'))
+        from .ui_recovery import UIExhausted,restore_after_error
+        eligible=eligible or (self.adapter.recovery_enabled and isinstance(error,UIExhausted) and error.operation.startswith('copy_link'))
         eligible=eligible or (type(error) is ExperimentError and str(error)=='menu_rerender_limit' and stage=='controls_visible')
         self.progress['processing_errors']+=1
         if not eligible:
@@ -153,8 +202,9 @@ class PreliminaryLinks:
         self.journal.add(token,scope=self.adapter.scope,fields=fields,reading=reading,
             observed_at=self.adapter.clock(),reason={'stage':stage,'type':type(error).__name__,'call_log':str(error)})
         self.publish()
+        if self.adapter.recovery_enabled:restore_after_error(self.adapter,error)
         self.guard(node)
-        if token not in self.bindings:self.bindings[token]=node.evaluate_handle('n=>n').as_element()
+        if node.evaluate('n=>n.isConnected') and token not in self.bindings:self.bindings[token]=node.evaluate_handle('n=>n').as_element()
         return True
 
     def retry(self,token):
@@ -163,6 +213,8 @@ class PreliminaryLinks:
         if record['state']=='resolved':return MessageKey(**record['key'])
         if record['state']=='promoting':
             key=MessageKey(**record['key']);self.journal.promote(token,key,self.store,self.run_id());self.publish();return key
+        if record.get('message_time') is None:
+            record['retry_reason']='unconfirmed_fields_require_new_evidence';self.journal.flush();return None
         node=self.bindings.get(token)
         if node is None or not node.evaluate('n=>n.isConnected'):
             record['retry_reason']='live_identity_binding_unavailable';self.journal.flush();return None
@@ -179,7 +231,7 @@ class PreliminaryLinks:
             return None
         if self.adapter._fields(node,day=day)!=fields or self.adapter._day_for(node)!=day:
             raise ExperimentError('message_changed_during_link_copy')
-        self.journal.promote(token,key,self.store,self.run_id());self.publish();return key
+        self.journal.promote(token,key,self.store,self.run_id());self.accepted(node,key);self.publish();return key
 
     def close(self):
         if self.closed:return

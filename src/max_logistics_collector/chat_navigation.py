@@ -30,14 +30,18 @@ class ChatNavigator:
     def _remaining(self,cap=1500):
         left=int((self.deadline-time.monotonic())*1000)
         if left<=0:raise ExperimentError('navigation_deadline')
-        self.page.set_default_timeout(min(cap,left));return min(cap,left)
+        value=min(cap,left)
+        if getattr(self.adapter,'recovery_enabled',False):
+            from .ui_recovery import limit_ms
+            value=limit_ms(value)
+        self.page.set_default_timeout(value);return value
 
     def _event(self,name):
         self.report['actions'].append(name);self.save(self.report)
 
     def _goto(self,url):
         self._remaining()
-        if self.report['transitions']>=4:raise ExperimentError('navigation_transition_limit')
+        if self.report['transitions']>=(3 if getattr(self.adapter,'recovery_enabled',False) else 4):raise ExperimentError('navigation_transition_limit')
         validate_chat_url(url)
         self.report['transitions']+=1;self._event('goto')
         from playwright.sync_api import Error as BrowserError,TimeoutError as BrowserTimeout
@@ -127,7 +131,11 @@ class ChatNavigator:
             if visible[0].get_attribute('type') not in (None,'text','search'):
                 raise ExperimentError('navigation_search_field_unsafe')
             self._event('search_exact_title')
-            visible[0].fill(self.adapter.expected_title,timeout=self._remaining())
+            if getattr(self.adapter,'recovery_enabled',False):
+                from .ui_recovery import run_ui
+                run_ui(self.adapter,'chat_search',lambda:visible[0].fill(self.adapter.expected_title,timeout=self._remaining()),
+                    lambda wait:True if visible[0].input_value()==self.adapter.expected_title else None)
+            else:visible[0].fill(self.adapter.expected_title,timeout=self._remaining())
             # A short observation interval is not evidence that all matches exist.
             self.page.wait_for_timeout(min(600,self._remaining()))
             rows=self._rows()
@@ -145,7 +153,22 @@ class ChatNavigator:
             finally:
                 for title in titles:title.dispose()
             self._event('open_unique_exact_title')
-            row.click(timeout=self._remaining())
+            if getattr(self.adapter,'recovery_enabled',False):
+                from .ui_recovery import run_ui,InputEvidence,UITargetLost
+                evidence=InputEvidence(row,self.contract.chat_buttons)
+                def action():
+                    if not row.evaluate('n=>n.isConnected'):raise UITargetLost('chat_row',1)
+                    evidence.begin();row.click(timeout=self._remaining())
+                def probe(wait_ms=0):
+                    if wait_ms:
+                        try:self.page.locator(self.adapter.contract.chat_title).wait_for(state='visible',timeout=max(1,wait_ms))
+                        except Exception as error:
+                            from playwright.sync_api import TimeoutError
+                            if not isinstance(error,TimeoutError):raise
+                    return True if self._target_title() else None
+                try:run_ui(self.adapter,'chat_open',action,probe,lambda error:evidence.require_retry_safe())
+                finally:evidence.close()
+            else:row.click(timeout=self._remaining())
         finally:row.dispose()
         header=self.page.locator(self.adapter.contract.chat_title).filter(
             has_text=re.compile('^'+re.escape(self.adapter.expected_title)+'$'))

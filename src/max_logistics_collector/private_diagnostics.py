@@ -87,7 +87,8 @@ class PrivateDiagnostics:
             for candidate in state['copy_texts']:
                 raw=candidate['element']['raw'];candidate['raw_ascii']=ascii(raw)
                 candidate['unicode_code_points']=[f'U+{ord(x):04X}' for x in raw]
-            name='copy-state-'+(token or str(self.failures))+'-'+stage+'.json'
+            self._copy_snapshot_serial=getattr(self,'_copy_snapshot_serial',0)+1
+            name='copy-state-'+(token or str(self.failures))+'-'+stage+'-'+str(self._copy_snapshot_serial)+'.json'
             with (self.directory/name).open('x',encoding='utf-8') as stream:
                 json.dump(state,stream,ensure_ascii=True,indent=2)
         except BaseException as error:

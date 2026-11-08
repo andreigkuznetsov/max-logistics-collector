@@ -35,7 +35,7 @@ def install_failure(page,mode,title):
 
 
 @contextmanager
-def local(setup,mode='fail'):
+def local(setup,mode='fail',*,recovery=False):
     root,browser,sha,state=setup
     config,contract,scope,offset=load_probe_config(browser)
     contract=replace(contract,calendar_year=None,author=None)
@@ -48,7 +48,7 @@ def local(setup,mode='fail'):
       with full.browser_session(browser/'browser-profile','https://web.max.ru') as page:
         adapter=full.HistoryAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],
             deadline=time.monotonic()+60,diagnostics=full.HistoryDiagnostics(directory),quiet_limit=1,
-            transition_wait_ms=100,window_observer=lambda data:'test_window_scanned')
+            transition_wait_ms=100,recovery_enabled=recovery,window_observer=lambda data:'test_window_scanned')
         journal=PreliminaryJournal(root/'preliminary.json')
         handler=PreliminaryLinks(adapter,journal,store,lambda:run,save=progress.append);adapter.link_handler=handler
         try:

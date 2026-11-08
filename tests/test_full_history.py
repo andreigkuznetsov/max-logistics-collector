@@ -61,7 +61,7 @@ def setup(scenario,monkeypatch):
 def test_two_independent_passes_anchor_identity_textless_and_reopen(setup,textless,duplicate):
     import hashlib
     root,browser,sha,state=setup;state['textless_reply']=textless;state['textless_duplicate']=duplicate
-    report,data=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100,quiet_limit=3)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=90,scroll_limit=12,window_wait_ms=100,quiet_limit=3)
     assert report['status']=='finished_bounded_unknown' and report['sets_equal'] is True
     assert report['first_anchor_passes']==[1,2] and report['collected']==3
     assert report['enriched']==3 and report['reopen_verified'] and report['browser_closed']
@@ -84,7 +84,7 @@ def test_two_independent_passes_anchor_identity_textless_and_reopen(setup,textle
     info=json.loads((root/'trial.json').read_text())
     with managed_open(info['storage_id'],profile_dir=root/'control') as store:
         assert store.list_terminal_imports()[0]['source_sha256']==hashlib.sha256((root/'approved-catalog-snapshot.json').read_bytes()).hexdigest()
-    with pytest.raises(Exception,match='already_started'):full.execute(root,source_sha=sha)
+    with pytest.raises(Exception,match='already_started'):full.execute(root,source_sha=sha,recovery_enabled=False)
 
 
 def test_partial_row_committed_before_source_failure_no_second_pass(setup,monkeypatch):
@@ -94,7 +94,7 @@ def test_partial_row_committed_before_source_failure_no_second_pass(setup,monkey
         if len(calls)==3:raise RuntimeError('synthetic_input_unknown')
         return original(self,node)
     monkeypatch.setattr(full.HistoryAdapter,'_copy_key',failing)
-    report,data=full.execute(root,source_sha=sha,budget_s=60,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=60,scroll_limit=12,window_wait_ms=100)
     assert report['status']=='stopped' and report['collected']==1
     assert report['passes']==[] and report['browser_closed'] and report['reopen_verified']
     assert len(data[0]['messages'])==1 and len(data[0]['runs'])==1
@@ -120,7 +120,7 @@ def test_loading_delay_does_not_stop_after_first_quiet_window(setup,monkeypatch,
             },150);} """)
         return original(self,timeline,newest=newest)
     monkeypatch.setattr(full.HistoryAdapter,'_scroll',delayed)
-    report,data=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=20,window_wait_ms=100,quiet_limit=quiet)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=90,scroll_limit=20,window_wait_ms=100,quiet_limit=quiet)
     assert report['status']=='finished_bounded_unknown' and report['collected']==expected
     assert bool(report['first_anchor_passes'])==(quiet==3)
     assert report['coverage']=='unknown' and report['browser_closed']
@@ -139,7 +139,7 @@ def test_history_register_does_not_offer_nonexistent_button():
 
 def test_no_old_period_filter_and_same_text_different_ids(setup):
     root,browser,sha,state=setup;state['outside_old_period']=True
-    report,data=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=90,scroll_limit=12,window_wait_ms=100)
     assert report['sets_equal'] and report['collected']==3
     records={k.source_message_id:m.current_version for k,m in data[0]['messages'].items()}
     assert records['DUPLICATE'].message_time_value.startswith('2026-11-06')
@@ -165,7 +165,7 @@ def test_equal_sets_are_user_assumption_not_automatic_coverage(equal,anchors,sta
 
 def test_auth_interruption_stops_without_capturing_login_or_retry(setup):
     root,browser,sha,state=setup;state['auth_after_quote']=True
-    report,data=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=90,scroll_limit=12,window_wait_ms=100)
     assert report['status']=='stopped' and report['auth_required'] and report['browser_closed']
     assert report['collected']==3 and report['sets_equal'] is True
     assert not list(root.rglob('*.png'))
@@ -187,7 +187,7 @@ def test_first_anchor_conflict_keeps_data_without_accepting_boundary(setup):
     root,browser,sha,state=setup
     path=root/'full-scope.json';scope=json.loads(path.read_text())
     scope['first_key']['source_message_id']='REPLY';path.write_text(json.dumps(scope))
-    report,data=full.execute(root,source_sha=sha,budget_s=60,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=60,scroll_limit=12,window_wait_ms=100)
     assert report['status']=='stopped' and report['error']=='user_first_anchor_time_conflict'
     assert not report['first_anchor_passes'] and len(data[0]['messages'])==3
 
@@ -201,7 +201,7 @@ def test_unclassified_card_is_not_silently_excluded(setup,excluded,monkeypatch):
             config,contract,scope,offset=original(*args)
             return config,replace(contract,message=contract.message+':not(.excludedSynthetic)'),scope,offset
         monkeypatch.setattr(full,'load_probe_config',configured)
-    report,data=full.execute(root,source_sha=sha,budget_s=60,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=60,scroll_limit=12,window_wait_ms=100)
     assert report['status']=='stopped' and report['error']=='unclassified_message_card'
     evidence=json.loads((root/'diagnostics'/'unsupported-cards.json').read_text())
     assert evidence['count']==1 and evidence['matches']
@@ -210,7 +210,7 @@ def test_unclassified_card_is_not_silently_excluded(setup,excluded,monkeypatch):
 
 def test_checkpoint_includes_quote_observations(setup,monkeypatch):
     root,browser,sha,state=setup;monkeypatch.setattr(full,'CHECKPOINT_EVERY',3)
-    report,data=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=90,scroll_limit=12,window_wait_ms=100)
     assert report['status']=='finished_bounded_unknown' and report['observations_saved']==9
     assert (root/'diagnostics'/'checkpoint-9.sqlite3').exists()
     assert json.loads((root/'diagnostics'/'checkpoint-9.json').read_text())['schema_version']==4
@@ -241,7 +241,7 @@ def test_finalization_failure_cannot_leave_finished_or_false_no_answer(setup,mon
         return result
     monkeypatch.setattr(ManagedStore,'backup_to',backup)
     monkeypatch.setattr(full,'managed_open',opened);monkeypatch.setattr(full,'snapshot_relations',relations)
-    report,data=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,budget_s=90,scroll_limit=12,window_wait_ms=100)
     assert report['status']=='stopped' and not report.get('reopen_verified')
     assert report['failed_stage']=='final_backup_and_reopen' and report['browser_closed']
     assert report['storage_uncertain']==(fault!='mismatch')
