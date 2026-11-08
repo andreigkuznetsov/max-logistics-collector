@@ -9,7 +9,8 @@ def assess_reply_context(context,report):
     accepted=report.get('sets_equal') is True
     one=report.get('planned_passes')==1
     if one:
-        anchors=report.get('first_anchor_passes')==[1] and len(report.get('passes',[]))==1 and report['passes'][0].get('stop')=='user_first_message_anchor_reached'
+        full_passes=[p for p in report.get('passes',[]) if p.get('scope','full_frozen_period')=='full_frozen_period']
+        anchors=len(full_passes)==1 and full_passes[0].get('stop')=='user_first_message_anchor_reached'
         accepted=report.get('continuity_proven') is True and report.get('upper_boundary_proven') is True
     targets_known=all(source in context.get('messages',{}) for source in context.get('edges',{}).values())
     context['complete']=bool(context['complete'] and targets_known and accepted and anchors and report.get('status')=='finished_bounded_unknown' and report.get('reopen_verified') is True)
@@ -45,11 +46,14 @@ def annotate_history(business,report):
 
 
     if report.get('planned_passes')==1:
+        full_passes=[p for p in report.get('passes',[]) if p.get('scope','full_frozen_period')=='full_frozen_period']
         replace_one={
           "Сравнение проходов":"Выполнен один проход. Дополнительный обход не выполнялся только ради проверки дублей.",
           "Границы ручной приёмки":"Ручная сверка нового собранного набора пользователем не выполнялась",
-          "Начало истории":("Первое сообщение подтверждено собственной свежей ссылкой в текущем проходе" if report.get('first_anchor_passes')==[1] else "Не подтверждено в текущем проходе"),
+          "Начало истории":("Первое сообщение подтверждено собственной свежей ссылкой в текущем проходе" if any(p.get('scope','full_frozen_period')=='full_frozen_period' and p.get('stop')=='user_first_message_anchor_reached' for p in report.get('passes',[])) else "Не подтверждено в текущем проходе"),
           "Состояние текущего сбора":("Остановлен с сохранением промежуточных данных" if report.get('status')=='stopped' else "Один проход выполнен; незавершённые проверки и ограничения перечислены выше")
         }
+        if not full_passes:replace_one['Сравнение проходов']='Обход исходного периода не завершён.'
+        elif report.get('resume'):replace_one['Сравнение проходов']='После добора ранней истории выполнен один обход исходного периода. Два полных независимых перечня не сравнивались.'
         sheet="О выгрузке"
         business[sheet]=[(row[0],replace_one.get(row[0],row[1])) for row in business[sheet]]

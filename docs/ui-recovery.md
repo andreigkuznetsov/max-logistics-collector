@@ -289,3 +289,58 @@ The final permission also requires the associated menu to be the only visible
 menu and scopes Copy Link to its descendants, excluding equal chat text.
 The general EDITOR_JS and assert_empty remain unchanged; no global state bypass
 or guessed author/message relationship is introduced.
+
+
+## Explicit continuation after workstation sleep
+
+The first broad run on a7f9f66 passed the real headless gate and saved219 messages,
+then stopped with collection_deadline. Windows Power-Troubleshooter recorded a
+matching roughly90-minute sleep; no new native events were recorded in that gap.
+The monotonic session deadline includes suspend time. This establishes the cause
+of THIS deadline stop, not the five historical deadline failures. Browser closed;
+public backup/reopen passed; protected earlier DBs were unchanged. A partial Excel
+exists. The user confirmed the workstation will remain awake and authorized
+continuation in the same database. No power settings are changed.
+
+execute(resume=True, pass_count=1) is an explicit continuation, not an automatic
+retry of a used root. It opens the registered Store via the same public API,
+refuses uncertain storage or running earlier runs, validates the retained snapshot
+and manifest, and creates a verified native backup before writes. Original runs,
+observations, versions, reports, backups and the frozen message cutoff remain.
+Each continuation has a separate private report/diagnostics/preliminary journal.
+
+The older traversal end is the earliest timestamp in the LAST COMPLETELY SCANNED
+window plus one minute of precision overlap. The last individually saved record
+is insufficient: it can be the first older row of an unfinished prepended batch.
+If no completed window exists, the original frozen period is used. Preparation
+loads older frontiers using the existing date/field/link/scroll primitives and a
+fresh canonical link on the oldest sampled card, bounded by the same scroll and
+session limits. These single-card samples are explicitly marked sample_only and
+are never complete windows or continuity evidence. Date/time select only a
+navigation candidate; they never identify it. The provided first key only stops
+loading, without declaring a verified beginning. Local copy failures use the
+existing preliminary journal and safe-restoration policy, not a fabricated ID.
+After older history reaches the user first-message anchor, one full frozen-period reading
+fills any remaining rows from the interrupted window, including newer unseen
+rows. This necessary completion reading is not a second independent complete
+pass and not a duplicate-check-only traversal. sets_equal remains unset and
+coverage remains unknown. User Excel must not present the two different scopes
+as matching complete passes.
+
+Only a final stable window whose freshly read canonical key set contains all
+saved message keys permits reusing loaded DOM for enrichment. Existing author/
+quote helpers still freshly confirm each target; no identity is inferred from
+text or position. Otherwise existing navigation is retained. This avoids needless
+root reloads for every row after all history is present. Lookup failure remains
+unknown/failed, not another target. A replaced/missing card or unsafe UI retains
+the existing stop policy. This continuation mode is for an unreached lower bound;
+completed-history author/relation-only work remains an explicit existing-set task.
+
+
+Continuation validation: five synthetic end-to-end/boundary/metadata cases passed
+with frontier preparation. After connecting its existing preliminary-copy failure
+handler, all six selected final-source cases passed (59.40 seconds), including
+an existing partial-save/global-stop regression. Before that frontier delta,
+26 continuation-boundary and existing full-history cases passed. Results are
+kept scoped to those source states; no broad final rerun or new independent
+review is claimed. Real continuation remains a separate authorized experiment.

@@ -3,6 +3,7 @@ from dataclasses import asdict,replace
 from datetime import datetime,UTC,timedelta
 from pathlib import Path
 import argparse,hashlib,json,os,re,time
+from uuid import uuid4
 from .access import session_gate
 from .experiment import ExperimentError
 
@@ -52,6 +53,65 @@ class HistoryAdapter(SafeReplyAdapter):
         except BaseException as error:
             error.available_fields=(text,None,clock);raise
         return text,name,clock
+
+    def load_older_frontier(self,number,anchor):
+        """Bounded preparation using existing field/link/scroll primitives.
+
+        Samples are intermediate observations, not a complete pass. The normal
+        read_pass still reads the whole original scope after loading.
+        """
+        from .storage import AuthorReading
+        from .ui_recovery import UIUnsafe
+        resolver=ReplyAuthorResolver(self);sampled=set()
+        for step in range(self.contract.max_scrolls):
+            self._budget();require_authenticated(self.page);resolver.safe()
+            timeline=self._timeline();before=timeline.inner_text()
+            nodes=timeline.locator(self.contract.message).element_handles()
+            if not nodes:raise UIUnsafe('frontier_no_message_cards')
+            first_seen=False
+            try:
+                days=[self._day_for(n) for n in nodes];oldest=min(days)
+                choices=[]
+                if oldest<=self.period.requested_to.astimezone(self.offset).date():
+                    for node,day in zip(nodes,days):
+                        if day!=oldest:continue
+                        fields,reading,local=self._read_card_recovering(node,day,day.isoformat())
+                        choices.append((local,node))
+                if choices:
+                    earliest=min(value[0] for value in choices)
+                    for local,node in choices:
+                        if local!=earliest:continue
+                        day=self._day_for(node)
+                        fields,reading,local=self._read_card_recovering(node,day,day.isoformat())
+                        instant=local.replace(tzinfo=self.offset).astimezone(UTC)
+                        if not self.period.requested_from<=instant<self.period.requested_to:continue
+                        if self.link_handler is not None:self.link_handler.view(node)
+                        if self.link_handler is not None and not self.link_handler.before_link(node,fields,reading):continue
+                        try:key=self._copy_key(node)
+                        except Exception as error:
+                            if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
+                            continue
+                        if not node.evaluate('n=>n.isConnected') or self._day_for(node)!=day or self._fields(node,day=day)!=fields:
+                            raise UIUnsafe('frontier_reading_changed_during_link')
+                        if self.link_handler is not None:self.link_handler.accepted(node,key)
+                        if key not in sampled:
+                            sampled.add(key)
+                            name=fields[1]
+                            yield MessageObservation(key,self.clock(),fields[0],AuthorReading(name,'message_header') if name and name.strip() else None,reading)
+                        if self.window_observer is not None:
+                            self.window_observer({'pass_number':number,'number':step,'keys':(key,),
+                                'cards':1,'outside_period':0,'stable':False,'sample_only':True})
+                        if key==anchor:first_seen=True;break
+            finally:
+                for node in nodes:node.dispose()
+            if first_seen:
+                self.pass_stops[number]='user_first_message_anchor_seen_for_loading'
+                return
+            # Hover may already have loaded an older batch. Do not issue another
+            # movement or reread the old full window merely for verification.
+            if self._timeline().inner_text()==before:
+                self._scroll_window(self._timeline())
+        raise UIUnsafe('frontier_loading_step_limit')
 
     def _copy_key(self,node):
         require_authenticated(self.page)
@@ -113,11 +173,39 @@ def prepare(root,browser_root,catalog_root,*,chat_id,chat_title,entry_link,first
     return root
 
 
-def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000,recovery_enabled=True,headless=False,pass_count=2,headless_control=None,operation_timeout_ms=None,navigation_budget_s=30,gate_budget_s=300):
+def continuation_plan(root,info,offset,period):
+    """Public Store snapshot and last COMPLETED window, never the last row alone."""
+    marker=root/'continuation-latest.json'
+    previous=Path(json.loads(marker.read_text())['report']) if marker.exists() else root/'full-report.json'
+    if not previous.resolve().is_relative_to(root.resolve()):raise ExperimentError('continuation_report_outside_dataset')
+    check_private(previous)
+    prior=json.loads(previous.read_text())
+    if prior.get('status') not in ('stopped','finished_bounded_unknown','finished_with_preliminary_unknown'):
+        raise ExperimentError('continuation_previous_attempt_not_finished')
+    if prior.get('storage_uncertain'):raise ExperimentError('continuation_storage_recovery_required')
+    if prior.get('beginning_proven'):raise ExperimentError('continuation_older_gap_already_closed')
+    with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        saved=snapshot(store,info['run_ids'])
+    if not saved['messages'] or any(r.status=='running' for r in saved['runs'].values()):
+        raise ExperimentError('continuation_finished_saved_messages_required')
+    path=previous.parent/'diagnostics/windows.json'
+    windows=json.loads(path.read_text()) if path.exists() else []
+    completed=next((w for w in reversed(windows) if w.get('keys') and not w.get('sample_only')),None)
+    if completed is None:
+        end=period.requested_to # Interrupted first window: no newer interval is excluded.
+    else:
+        keys=[MessageKey(**value) for value in completed['keys']]
+        if any(key not in saved['messages'] for key in keys):raise ExperimentError('continuation_window_not_in_store')
+        end=min(period.requested_to,min(_local(saved['messages'][key],offset) for key in keys)+timedelta(minutes=1))
+    return saved,RequestedPeriod(period.requested_from,end),str(previous)
+
+
+def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000,recovery_enabled=True,headless=False,pass_count=2,headless_control=None,operation_timeout_ms=None,navigation_budget_s=30,gate_budget_s=300,resume=False):
     if not 30<=budget_s<=7200 or not 1<=scroll_limit<=200 or not 100<=window_wait_ms<=30000 or not 1<=quiet_limit<=3 or not 1<=max_messages<=10000:
         raise ExperimentError('full_history_limits')
     if operation_timeout_ms is not None and (type(operation_timeout_ms) is not int or not 100<=operation_timeout_ms<=30000):raise ExperimentError('full_history_operation_budget')
     if not 10<=navigation_budget_s<=120 or not 30<=gate_budget_s<=900:raise ExperimentError('full_history_check_budgets')
+    if type(resume) is not bool or (resume and pass_count!=1):raise ExperimentError('continuation_requires_explicit_single_plan')
     if headless and headless_control is None:raise ExperimentError('headless_control_required')
     if pass_count not in (1,2):raise ExperimentError('full_history_pass_count')
     if headless_control is not None and (not headless or not recovery_enabled):raise ExperimentError('headless_gate_requires_recovery')
@@ -125,7 +213,8 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
     root=_outside(root);info=json.loads((root/'trial.json').read_text())
     settings=json.loads((root/'full-scope.json').read_text())
     for path in (root,root/'trial.json',root/'full-scope.json'):check_private(path)
-    if (root/'full-report.json').exists():raise ExperimentError('full_history_already_started_no_automatic_repeat')
+    if (root/'full-report.json').exists() and not resume:raise ExperimentError('full_history_already_started_no_automatic_repeat')
+    if resume and not info['run_ids']:raise ExperimentError('continuation_existing_runs_required')
     browser_root=Path(info['browser_workspace']);config,contract,scope,offset=load_probe_config(browser_root)
     check_private(browser_root/'browser-profile')
     if scope.chat_id!=info['chat_id'] or config['chat_title']!=info['chat_title']:raise ExperimentError('full_history_scope_mismatch')
@@ -135,24 +224,44 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
         timeline='.history .scrollListScrollable',author=None,calendar_year=None,max_scrolls=scroll_limit)
     if operation_timeout_ms is not None:contract=replace(contract,timeout_ms=operation_timeout_ms)
     period=RequestedPeriod(info['requested_from'],info['requested_to'])
-    directory=root/'diagnostics';private_directory(directory,exclusive=True)
+    before=None;traversal=period;previous_report=None;report_root=root
+    if resume:
+        before,traversal,previous_report=continuation_plan(root,info,offset,period)
+        parent=root/'continuations'
+        if not parent.exists():private_directory(parent,exclusive=True)
+        report_root=parent/str(uuid4());private_directory(report_root,exclusive=True)
+    directory=report_root/'diagnostics';private_directory(directory,exclusive=True)
     save=lambda name,value:_json(directory/name,value)
     report={'source_sha':source_sha,'status':'prepared','stage':'admission','cutoff':period.requested_to.isoformat(),
         'budget_s':budget_s,'operation_timeout_ms':contract.timeout_ms,'navigation_budget_s':navigation_budget_s,'gate_budget_s':gate_budget_s,'scroll_limit':scroll_limit,'quiet_limit':quiet_limit,'window_wait_ms':window_wait_ms,
-        'headless':headless,'planned_passes':pass_count,'recovery_enabled':recovery_enabled,'max_messages':max_messages,'collected':0,'enriched':0,'windows':0,'run_ids':[],'coverage':'unknown',
+        'headless':headless,'planned_passes':pass_count,'recovery_enabled':recovery_enabled,'max_messages':max_messages,'collected':len(before['messages']) if before is not None else 0,'enriched':0,'windows':0,'run_ids':[],'coverage':'unknown',
         'beginning_proven':False,'continuity_proven':False,'upper_boundary_proven':False,'browser_closed':False}
     report.update(first_anchor_passes=[],passes=[],comparison_rule=settings['comparison_rule'],sets_equal=None)
-    persist=lambda:_json(root/'full-report.json',report)
+    previous_pending=0
+    if resume:
+        previous_data=json.loads(Path(previous_report).read_text())
+        previous_pending=previous_data.get('preliminary_records_all_attempts',previous_data.get('preliminary_records',0))
+        report['comparison_rule']='older_gap_completion_then_one_full_frozen_period_reading'
+    report.update(previous_preliminary_records=previous_pending,preliminary_records_all_attempts=previous_pending)
+    report.update(resume=resume,report_file=str(report_root/'full-report.json'),previous_report=previous_report,
+        traversal_to=traversal.requested_to.isoformat(),existing_messages=len(before['messages']) if before is not None else 0)
+    persist=lambda:_json(report_root/'full-report.json',report)
+    if resume:_json(root/'continuation-latest.json',{'report':str(report_root/'full-report.json')})
     persist();diag=HistoryDiagnostics(directory);diag.menu_button=contract.menu_button
     start=time.monotonic();deadline=start+budget_s;page=None;active=None;quote_key=None;quote_saved=False;writes=0
     windows=[];last_keys={};failure=None;final=None
     try:
       with session_gate(profile_dir=browser_root,mode='maintenance',timeout=0):
        with managed_open(info['storage_id'],profile_dir=root/'control') as store:
-        if info['run_ids']:raise ExperimentError('fresh_full_history_store_required')
-        def begin(stage):
+        if info['run_ids'] and not resume:raise ExperimentError('fresh_full_history_store_required')
+        if resume:
+            if json.loads((root/'trial.json').read_text())!=info:raise ExperimentError('continuation_manifest_changed_before_start')
+            if snapshot(store,info['run_ids'])!=before:raise ExperimentError('continuation_store_changed_before_start')
+            proof=store.backup_to(report_root/'before-continuation.sqlite3',timeout=30)
+            _json(report_root/'before-continuation.json',asdict(proof))
+        def begin(stage,requested=None):
             nonlocal active
-            active=store.start_run(scope,'browser',period);info['run_ids'].append(active);report['run_ids'].append(active)
+            active=store.start_run(scope,'browser',requested or period);info['run_ids'].append(active);report['run_ids'].append(active)
             report['stage']=stage;_json(root/'trial.json',info);persist()
         def recorded():
             nonlocal writes
@@ -204,8 +313,8 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
             adapter.navigation_budget_s=navigation_budget_s
             adapter.card_limit=max_messages
             def progress(value):
-                report.update(value);persist()
-            preliminary=PreliminaryLinks(adapter,PreliminaryJournal(root/'preliminary-messages.json'),store,lambda:active,save=progress)
+                report.update(value);report['preliminary_records_all_attempts']=previous_pending+value.get('preliminary_records',report.get('preliminary_records',0));persist()
+            preliminary=PreliminaryLinks(adapter,PreliminaryJournal(report_root/'preliminary-messages.json'),store,lambda:active,save=progress)
             adapter.link_handler=preliminary
             nav_class=ChatNavigator if recovery_enabled else NoTextNavigation
             nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),initial_transitions=1,save=lambda v:save('navigation.json',v))
@@ -216,32 +325,41 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 report['headless_check']=check(adapter,headless_control,save=save,budget_s=gate_budget_s);persist()
                 nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s))
                 nav.open(settings['entry_link']);adapter.deadline=deadline
-            pass_sets=[];unique=set()
-            for number in range(1,pass_count+1):
-                if number==2:
+            pass_sets=[];unique=set(before['messages']) if before is not None else set()
+            schedule=[(period,'full_frozen_period') for _ in range(pass_count)]
+            if resume:schedule=[(traversal,'older_gap'),(period,'full_frozen_period')]
+            for number,(reading_period,purpose) in enumerate(schedule,1):
+                adapter.period=reading_period
+                if number==2 and not resume:
                     nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),save=lambda v:save('second-navigation.json',v))
                     nav.open(settings['entry_link']);adapter.deadline=deadline
-                begin(f'collection_{number}');seen=set()
-                for observation in adapter.read_pass(number):
+                begin(f'collection_{number}',reading_period);seen=set()
+                reader=adapter.load_older_frontier(number,MessageKey(**settings['first_key'])) if resume and purpose=='older_gap' else adapter.read_pass(number)
+                for observation in reader:
                     unique.add(observation.key)
                     if len(unique)>max_messages:raise ExperimentError('full_history_message_limit')
                     store.observe(active,observation.key.source_message_id,observation)
                     recorded()
                     seen.add(observation.key);report['collected']=len(unique);report['last_saved_message']=observation.key.source_message_id;persist()
-                report['passes'].append({'number':number,'count':len(seen),'stop':adapter.pass_stops.get(number),'newest_stop':getattr(adapter,'newest_stop',None)})
+                report['passes'].append({'number':number,'scope':purpose,'requested_to':reading_period.requested_to.isoformat(),'count':len(seen),'stop':adapter.pass_stops.get(number),'newest_stop':getattr(adapter,'newest_stop',None)})
                 if adapter.pass_stops.get(number)=='user_first_message_anchor_reached':
                     report['first_anchor_passes'].append(number);report['beginning_proven']=True
                     report['beginning_evidence']='user_first_ID_fresh_link_seen_in_stable_traversal_window'
                 store.finish_run(active,'succeeded',coverage_status='unknown');active=None;pass_sets.append(seen);persist()
-            report['sets_equal']=pass_sets[0]==pass_sets[1] if pass_count==2 else None
+            report['sets_equal']=pass_sets[0]==pass_sets[1] if pass_count==2 and not resume else None
             save('pass-comparison.json',{'sets_equal':report['sets_equal'],'only_first':[asdict(k) for k in pass_sets[0]-pass_sets[-1]],'only_second':[asdict(k) for k in pass_sets[-1]-pass_sets[0]]})
+            adapter.period=period
             saved=snapshot(store,info['run_ids']);begin('authors_and_quotes');outcomes=[]
+            loaded_keys=last_keys.get(len(schedule),set())
+            report['reuse_loaded_window']=bool(resume and windows and windows[-1]['stable'] and set(saved['messages']).issubset(loaded_keys))
+            persist()
             keys=sorted(saved['messages'],key=lambda k:(_local(saved['messages'][k],offset),k.source_message_id),reverse=True)
             for index,key in enumerate(keys,1):
                 quote_key=None;quote_saved=False
                 adapter._budget();require_authenticated(page);assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
-                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),save=lambda v:save(f'enrich-navigation-{index}.json',v))
-                nav.open(message_link(key));adapter.deadline=deadline
+                if not report['reuse_loaded_window']:
+                    nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),save=lambda v:save(f'enrich-navigation-{index}.json',v))
+                    nav.open(message_link(key));adapter.deadline=deadline
                 current=store.get_message(key).current_version;text=current.text;unknown=None;target_confirmed=True
                 if not current.author_name:
                     result=ReplyAuthorResolver(adapter,save=lambda n,v:save(f'enrich-{index}-{n}',v)).resolve(key,text)
@@ -288,12 +406,12 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
         with managed_open(info['storage_id'],profile_dir=root/'control') as store:
           saved=snapshot(store,info['run_ids']);limit=max(1000,2*len(saved['messages']))
           final=(saved,snapshot_relations(store,tuple(saved['messages']),max_nodes=limit))
-          proof=store.backup_to(root/'final-verified.sqlite3',timeout=30);_json(root/'final-backup.json',asdict(proof))
+          proof=store.backup_to(report_root/'final-verified.sqlite3',timeout=30);_json(report_root/'final-backup.json',asdict(proof))
         with managed_open(info['storage_id'],profile_dir=root/'control') as store:
           reopened=(snapshot(store,info['run_ids']),snapshot_relations(store,tuple(final[0]['messages']),max_nodes=limit))
           if reopened!=final:raise ExperimentError('full_history_public_reopen_mismatch')
         report['reopen_verified']=True
-        if failure is None:report.update(status='finished_with_preliminary_unknown' if report.get('preliminary_records') else 'finished_bounded_unknown',stage='finished')
+        if failure is None:report.update(status='finished_with_preliminary_unknown' if report.get('preliminary_records_all_attempts',report.get('preliminary_records')) else 'finished_bounded_unknown',stage='finished')
         else:report['stage']=report['failed_stage']
         persist()
     except BaseException as error:
