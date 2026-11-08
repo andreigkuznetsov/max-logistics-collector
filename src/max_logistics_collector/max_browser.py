@@ -180,7 +180,9 @@ def browser_session(profile, chat_url, *, deadline=None):
 class BrowserAdapter:
     def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
                  deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None,
-                 author_contract=None):
+                 author_contract=None, quiet_limit=1, transition_wait_ms=None, window_observer=None):
+        if type(quiet_limit) is not int or not 1<=quiet_limit<=3:raise ExperimentError('invalid_quiet_limit')
+        if transition_wait_ms is not None and (type(transition_wait_ms) is not int or not 100<=transition_wait_ms<=10000):raise ExperimentError('invalid_transition_wait')
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
         self.offset = offset
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -194,6 +196,13 @@ class BrowserAdapter:
         self.author_contract=author_contract
         self.author_profile_opens=0;self.author_copy_count=0
         self.author_outcomes={}
+        self.quiet_limit=quiet_limit;self.transition_wait_ms=transition_wait_ms;self.window_observer=window_observer
+
+    def _transition_budget(self):
+        if self.transition_wait_ms is None:return self._budget()
+        remaining=(self.deadline-time.monotonic())*1000 if self.deadline is not None else self.transition_wait_ms
+        if remaining<=0:raise ExperimentError('collection_deadline')
+        return min(self.transition_wait_ms,remaining)
 
     def _budget(self):
         value = self.contract.timeout_ms
@@ -540,15 +549,21 @@ class BrowserAdapter:
 
     def _seek_newest(self, timeline):
         from playwright.sync_api import TimeoutError as BrowserTimeout
+        quiet=0
         for _ in range(self.contract.max_scrolls):
             before = timeline.inner_text()
             self._scroll(timeline, newest=True)
             try:
                 self.page.wait_for_function(
                     '([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[self.contract.timeline, before], timeout=self._budget())
+                    arg=[self.contract.timeline, before], timeout=self._transition_budget())
+                quiet=0
             except BrowserTimeout:
+                quiet+=1
+                if quiet<self.quiet_limit:continue
+                self.newest_stop='quiet_dom_not_newest_proof'
                 break  # Quiet DOM is not proof of reaching the true newest message.
+        else:self.newest_stop='window_limit_not_newest_proof'
 
     def read_pass(self, number):
         from playwright.sync_api import TimeoutError as BrowserTimeout
@@ -558,8 +573,10 @@ class BrowserAdapter:
         timeline = self._timeline()
         self._seek_newest(timeline)
         seen = {}; seen_fields = {}; author_evidence = {}
+        quiet=0
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
+            previous_count=len(seen)
             rescan=True
             while rescan:
                 rescan=False
@@ -567,7 +584,7 @@ class BrowserAdapter:
                 self._event('read_window',pass_number=number,window=step)
                 timeline=self._timeline()
                 batch_text=timeline.inner_text()
-                day=None;day_raw=None;oldest=None
+                day=None;day_raw=None;oldest=None;window_keys=[];card_count=0;outside=0
                 root=timeline.element_handle()
                 try:nodes=root.query_selector_all(f'{c.day}, {c.message}')
                 finally:root.dispose()
@@ -581,12 +598,15 @@ class BrowserAdapter:
                             oldest=day if oldest is None else min(oldest,day)
                             continue
                         if day is None:raise ExperimentError('day_separator_required')
+                        card_count+=1
                         fields=self._fields(node,day=day,day_raw=day_raw)
                         reading,local=self._message_time(node,day,fields[2],day_raw)
                         instant=local.replace(tzinfo=self.offset).astimezone(UTC)
-                        if not self.period.requested_from<=instant<self.period.requested_to:continue
+                        if not self.period.requested_from<=instant<self.period.requested_to:
+                            outside+=1;continue
                         if self._day_for(node)!=day:raise ExperimentError('message_day_context_changed')
                         key=self._copy_key(node)
+                        window_keys.append(key)
                         if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
                             raise ExperimentError('message_changed_during_link_copy')
                         fingerprint=(fields[0],fields[2],day)
@@ -618,17 +638,29 @@ class BrowserAdapter:
                         if rescan:break
                 finally:
                     for node in nodes:node.dispose()
+                if self.window_observer is not None:
+                    stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside})
+                    if stop is not None:
+                        if not isinstance(stop,str) or not stop:raise ExperimentError('invalid_window_stop')
+                        self.pass_stops[number]=stop
+                        return
+                if len(seen)>previous_count:quiet=0
             if oldest is not None and oldest<self.period.requested_from.astimezone(self.offset).date():
                 self.pass_stops[number]='older_day_guide_reached'
                 self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
                 break
-            if timeline.inner_text()!=batch_text:continue
+            if timeline.inner_text()!=batch_text:
+                quiet=0;continue
             before=timeline.inner_text()
             self._scroll(timeline)
             try:
                 self.page.wait_for_function('([selector, before]) => document.querySelector(selector)?.innerText !== before',
-                    arg=[c.timeline,before],timeout=self._budget())
+                    arg=[c.timeline,before],timeout=self._transition_budget())
+                quiet=0
             except BrowserTimeout:
+                quiet+=1
+                self._event('quiet_window',pass_number=number,consecutive=quiet,limit=self.quiet_limit)
+                if quiet<self.quiet_limit:continue
                 self.pass_stops[number]='quiet_dom_not_history_end'
                 self._event('pass_stop',pass_number=number,reason=self.pass_stops[number])
                 break

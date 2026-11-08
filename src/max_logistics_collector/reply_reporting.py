@@ -132,7 +132,8 @@ def add_business_replies(business,context,*,offset,period):
             return values[0] if len(values)==1 else '\n\n'.join(f'{i}. {value}' for i,value in enumerate(values,1))
         text=blocks(texts) if replies else 'Ответа нет'
         if not context['complete']:
-            text=text+'\n\n'+INCOMPLETE_REPLIES if replies else INCOMPLETE_REPLIES
+            warning=context.get('incomplete_warning',INCOMPLETE_REPLIES)
+            text=text+'\n\n'+warning if replies else warning
         return text,blocks(links) if replies else '—'
     retained=(0,1,2,3,4,5,7)
     business['Сообщения']=[(*(business['Сообщения'][0][i] for i in retained),'Ответы на сообщение','Ссылка на ответ'),

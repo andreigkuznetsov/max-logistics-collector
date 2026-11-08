@@ -1,0 +1,36 @@
+"""Explain a two-pass history assessment without asserting automatic coverage."""
+from datetime import datetime
+from .max_browser import parse_offset
+
+
+def assess_reply_context(context,report):
+    anchors=sorted(set(report.get('first_anchor_passes',[])))==[1,2]
+    accepted=report.get('sets_equal') is True
+    context['complete']=bool(context['complete'] and accepted and anchors and report.get('status')=='finished_bounded_unknown')
+    if report.get('status')=='stopped':reason='обход или обработка остановлены из-за технической ошибки'
+    elif not anchors:reason='начало чата не достигнуто в обоих проходах'
+    elif not accepted:reason='перечни сообщений двух проходов не совпали'
+    else:reason='не завершена проверка отдельных цитат'
+    context['incomplete_warning']='Ответы проверены не полностью: '+reason+'.'
+
+
+def annotate_history(business,report):
+    rows=business['Сообщения'][1:]
+    times=[datetime.combine(row[1],row[2]).replace(tzinfo=parse_offset('+03:00')) for row in rows]
+    cutoff=datetime.fromisoformat(report['cutoff']).astimezone(parse_offset('+03:00')).isoformat()
+    replacements={
+      'Начало периода сообщений (включительно)':min(times).isoformat() if times else 'Не установлено',
+      'Конец периода сообщений (исключительно)':cutoff,
+      'Границы ручной приёмки':'Ручная сверка всего набора и авторов не выполнялась; отдельно согласовано допущение по совпадению ID двух проходов',
+    }
+    business['О выгрузке']=[(r[0],replacements.get(r[0],r[1])) for r in business['О выгрузке'] if r[0]!='Повторная проверка в приложении']
+    business['О выгрузке'].extend([
+      ('Временная граница текущей проверки (исключительно)',cutoff),
+      ('Точность границы','Начало минуты запуска; сообщения этой минуты и позднее относятся к следующей проверке'),
+      ('Фактический диапазон сохранённых сообщений',min(times).isoformat()+' — '+max(times).isoformat() if times else 'Сообщения не получены'),
+      ('Сравнение проходов','Перечни полных ID совпали; по согласованному правилу принимаем отсутствие пропусков как рабочее допущение' if report.get('sets_equal') is True else 'Совпадение полных перечней ID не подтверждено'),
+      ('Начало истории','Предоставленное пользователем первое сообщение подтверждено свежими ссылками в обоих проходах' if sorted(set(report.get('first_anchor_passes',[])))==[1,2] else 'Не подтверждено в обоих проходах'),
+      ('Автоматическое доказательство непрерывности','Интерфейс не предоставляет проверенный контракт полного перечисления сообщений'),
+      ('Смысл отметки «Ответа нет»','«Ответа нет» означает, что на момент окончания текущей проверки ответ не найден. Ответы, появившиеся позднее, будут учтены при следующей проверке.'),
+      ('Состояние текущего сбора','Остановлен с сохранением промежуточных данных' if report.get('status')=='stopped' else 'Два обхода выполнены; ограничения доказательств перечислены выше'),
+    ])
