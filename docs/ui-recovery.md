@@ -369,3 +369,28 @@ answer, as requested for a new headless blocker.
 
 The affected positive older-frontier/full-period/reuse/reopen scenario also passed
 on this diagnostic delta (1 passed23.66s). No unrelated passed suites were rerun.
+
+
+The authorized diagnostic continuation on779d2ce passed the headless gate and
+stopped after111.56s. Exact evidence establishes the comparison trigger: the
+same connected card retained its own text, raw clock and day context, but its
+own-header field changed from a nonempty name to None after successful fresh
+link copying. The UI reason for the header disappearing is not established;
+grouping/repaint remains an explanation to investigate, not a proven cause.
+Store retained219 unique messages/219 versions with228 observations. Native
+backup/public reopen passed; protected datasets and original artifacts matched.
+
+The minimal response handles only this observed loss of an optional own header
+in frontier preparation: retain all mandatory card/day/text/clock/fresh-key
+checks and emit no author from the vanished header. Do not infer a neighbour's
+name. A newly different nonempty name, text/date/clock change or disconnected
+card still stops. The final existing full read and Reply-author resolver remain
+responsible for confirmation; no stored author is cleared or replaced by this
+unknown observation. The complete private comparison remains available even
+when this narrow case is deferred. No timeout or input retry is added.
+
+Three final-source synthetic cases passed52.49s: header disappearance with no
+author attribution/history change, changed text stop, different nonempty author
+stop, including exact private evidence before browser close and public reopen.
+Additional independent review remains waived. Another real continuation awaits
+the user answer to the blocker question; no implicit repeat is authorized.

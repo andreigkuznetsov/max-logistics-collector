@@ -91,7 +91,7 @@ class HistoryAdapter(SafeReplyAdapter):
                         except Exception as error:
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
                             continue
-                        self._verify_frontier_reading(node,key,fields,day)
+                        fields=self._verify_frontier_reading(node,key,fields,day)
                         if self.link_handler is not None:self.link_handler.accepted(node,key)
                         if key not in sampled:
                             sampled.add(key)
@@ -131,11 +131,19 @@ class HistoryAdapter(SafeReplyAdapter):
             'fields':payload(after_fields) if after_fields is not None else None}
         evidence['checks']={'connected':connected,'same_day':after_day==day,
             'same_fields':after_fields==fields}
-        if all(evidence['checks'].values()):return
+        if all(evidence['checks'].values()):return fields
+        # Actual MAX evidence: the same connected card retained text/day/clock
+        # but its own header disappeared while older content was loaded.
+        # Do not attribute the vanished name or infer an author from neighbours.
+        defer_author=bool(connected and after_day==day and after_fields is not None
+            and after_fields[0]==fields[0] and after_fields[2]==fields[2]
+            and fields[1] and fields[1].strip() and after_fields[1] is None)
+        evidence['decision']='defer_author' if defer_author else 'unsafe_stop'
         if self.diagnostics is not None:
             try:evidence['dom']=node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,12000)})')
             except Exception as error:evidence['dom_error']=type(error).__name__+': '+str(error)
             _json(self.diagnostics.directory/('frontier-comparison-'+str(uuid4())+'.json'),evidence)
+        if defer_author:return after_fields
         raise UIUnsafe('frontier_reading_changed_during_link')
 
     def _copy_key(self,node):

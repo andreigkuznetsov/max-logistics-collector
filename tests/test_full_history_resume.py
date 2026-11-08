@@ -138,7 +138,8 @@ def test_resume_reply_metadata_uses_full_scope_not_two_equal_passes():
     assert '\u043d\u0435 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d' in dict(fresh['\u041e \u0432\u044b\u0433\u0440\u0443\u0437\u043a\u0435'])['\u0421\u0440\u0430\u0432\u043d\u0435\u043d\u0438\u0435 \u043f\u0440\u043e\u0445\u043e\u0434\u043e\u0432']
 
 
-def test_resume_mismatch_preserves_exact_comparison_before_browser_close(setup,monkeypatch):
+@pytest.mark.parametrize('change',['text','different_author'])
+def test_resume_mismatch_preserves_exact_comparison_before_browser_close(setup,monkeypatch,change):
     root,browser,sha,state=setup
     p=root/'full-scope.json';settings=json.loads(p.read_text());settings['first_key']['source_message_id']='OLDER';p.write_text(json.dumps(settings))
     full.execute(root,source_sha=sha,recovery_enabled=False,pass_count=1,budget_s=90,scroll_limit=12,window_wait_ms=100)
@@ -147,7 +148,8 @@ def test_resume_mismatch_preserves_exact_comparison_before_browser_close(setup,m
     def changed(self,node):
         key=native(self,node)
         if self.period.requested_to<cutoff:
-            node.evaluate("n=>n.querySelector('.bubbleContent > .text').textContent+=' changed'")
+            if change=='text':node.evaluate("n=>n.querySelector('.bubbleContent > .text').textContent+=' changed'")
+            else:node.evaluate("n=>n.querySelector('.bubbleContent > .header .name').textContent='Different synthetic author'")
         return key
     def check(self,*args):
         try:return verify(self,*args)
@@ -164,7 +166,36 @@ def test_resume_mismatch_preserves_exact_comparison_before_browser_close(setup,m
     assert len(captured)==1
     evidence=captured[0];assert evidence['checks']=={'connected':True,'same_day':True,'same_fields':False}
     before=evidence['before']['fields'];after=evidence['after']['fields']
-    assert after['text']['value']==before['text']['value']+' changed'
+    if change=='text':assert after['text']['value']==before['text']['value']+' changed'
+    else:assert after['own_header']=='Different synthetic author' and after['text']==before['text']
     assert before['raw_clock_ascii']==after['raw_clock_ascii']
     assert evidence['key']['source_message_id']=='SOURCE'
     assert evidence['dom']['html'] and evidence['before']['day']==evidence['after']['day']
+
+
+def test_resume_header_disappears_without_attributing_old_name(setup,monkeypatch):
+    root,browser,sha,state=setup
+    p=root/'full-scope.json';settings=json.loads(p.read_text());settings['first_key']['source_message_id']='OLDER';p.write_text(json.dumps(settings))
+    first,before=full.execute(root,source_sha=sha,recovery_enabled=False,pass_count=1,budget_s=90,scroll_limit=12,window_wait_ms=100)
+    assert not first['beginning_proven']
+    settings['first_key']['source_message_id']='SOURCE';p.write_text(json.dumps(settings))
+    cutoff=datetime.fromisoformat(json.loads((root/'trial.json').read_text())['requested_to'])
+    native=full.HistoryAdapter._copy_key;frontier=full.HistoryAdapter.load_older_frontier;samples=[]
+    def header_loss(self,node):
+        key=native(self,node)
+        if self.period.requested_to<cutoff:
+            node.evaluate("n=>n.querySelector('.bubbleContent > .header')?.remove()")
+        return key
+    def capture(self,*args):
+        for observation in frontier(self,*args):samples.append(observation);yield observation
+    monkeypatch.setattr(full.HistoryAdapter,'_copy_key',header_loss)
+    monkeypatch.setattr(full.HistoryAdapter,'load_older_frontier',capture)
+    report,after=full.execute(root,source_sha=sha,recovery_enabled=False,pass_count=1,budget_s=90,scroll_limit=12,window_wait_ms=100,resume=True)
+    assert report['status']=='finished_bounded_unknown' and report['reopen_verified'] and report['browser_closed']
+    assert len(samples)==1 and samples[0].key.source_message_id=='SOURCE' and samples[0].author is None
+    evidence=json.loads(next((Path(report['report_file']).parent/'diagnostics').glob('frontier-comparison-*.json')).read_text())
+    assert evidence['decision']=='defer_author' and evidence['checks']=={'connected':True,'same_day':True,'same_fields':False}
+    assert evidence['before']['fields']['own_header']=='Synthetic author' and evidence['after']['fields']['own_header'] is None
+    # No clearing or reattribution of previously confirmed author/version data.
+    assert len(after[0]['messages'])==3
+    for key in before[0]['messages']:assert after[0]['versions'][key]==before[0]['versions'][key]
