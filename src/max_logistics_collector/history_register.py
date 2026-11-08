@@ -5,11 +5,14 @@ from .max_browser import parse_offset
 
 def assess_reply_context(context,report):
     anchors=sorted(set(report.get('first_anchor_passes',[])))==[1,2]
+    anchors=anchors and len(report.get('passes',[]))==2 and all(p.get('stop')=='user_first_message_anchor_reached' for p in report['passes'])
     accepted=report.get('sets_equal') is True
-    context['complete']=bool(context['complete'] and accepted and anchors and report.get('status')=='finished_bounded_unknown')
+    targets_known=all(source in context.get('messages',{}) for source in context.get('edges',{}).values())
+    context['complete']=bool(context['complete'] and targets_known and accepted and anchors and report.get('status')=='finished_bounded_unknown' and report.get('reopen_verified') is True)
     if report.get('status')=='stopped':reason='обход или обработка остановлены из-за технической ошибки'
     elif not anchors:reason='начало чата не достигнуто в обоих проходах'
     elif not accepted:reason='перечни сообщений двух проходов не совпали'
+    elif not targets_known:reason='исходные сообщения некоторых цитат не вошли в сохранённую историю'
     else:reason='не завершена проверка отдельных цитат'
     context['incomplete_warning']='Ответы проверены не полностью: '+reason+'.'
 

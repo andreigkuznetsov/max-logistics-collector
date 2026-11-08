@@ -79,7 +79,7 @@ class ReplyAuthorResolver:
             timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
             selected=[];keep=None
             try:
-                if len(nodes)>100:raise ExperimentError('author_card_limit')
+                if len(nodes)>getattr(self.a,'card_limit',100):raise ExperimentError('author_card_limit')
                 for node in nodes:
                     matches=node.query_selector_all(self.a.contract.text)
                     try:

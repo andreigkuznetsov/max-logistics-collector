@@ -276,8 +276,9 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
         if saved!=snapshot(store,info['run_ids']):raise RegisterError('source_snapshot_changed')
         if with_replies:
             from .reply_reporting import snapshot_relations
-            relation_bundle=snapshot_relations(store,tuple(saved['messages']))
-            if relation_bundle!=snapshot_relations(store,tuple(saved['messages'])):raise RegisterError('reply_snapshot_changed')
+            limit=max(1000,2*len(saved['messages'])) if history_report is not None else 1000
+            relation_bundle=snapshot_relations(store,tuple(saved['messages']),max_nodes=limit)
+            if relation_bundle!=snapshot_relations(store,tuple(saved['messages']),max_nodes=limit):raise RegisterError('reply_snapshot_changed')
     if before!=source_state():raise RegisterError('source_file_changed')
     generated_at=datetime.now(UTC)
     sheets,stats=build_register(saved,RunScope('max','max_link',info['chat_id']),

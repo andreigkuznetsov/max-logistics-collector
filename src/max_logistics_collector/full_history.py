@@ -5,6 +5,8 @@ from pathlib import Path
 import argparse,hashlib,json,os,re,time
 from .access import session_gate
 from .experiment import ExperimentError
+
+CHECKPOINT_EVERY=100
 from .history_probe import _outside,load_probe_config
 from .history_reply_probe import ensure_reviewed_source,require_authenticated,AuthRequired
 from .max_browser import browser_session,message_key
@@ -122,7 +124,7 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
     report.update(first_anchor_passes=[],passes=[],comparison_rule=settings['comparison_rule'],sets_equal=None)
     persist=lambda:_json(root/'full-report.json',report)
     persist();diag=HistoryDiagnostics(directory);diag.menu_button=contract.menu_button
-    start=time.monotonic();deadline=start+budget_s;page=None;active=None;quote_key=None;quote_saved=False
+    start=time.monotonic();deadline=start+budget_s;page=None;active=None;quote_key=None;quote_saved=False;writes=0
     windows=[];last_keys={};failure=None;final=None
     try:
       with session_gate(profile_dir=browser_root,mode='maintenance',timeout=0):
@@ -132,22 +134,32 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
             nonlocal active
             active=store.start_run(scope,'browser',period);info['run_ids'].append(active);report['run_ids'].append(active)
             report['stage']=stage;_json(root/'trial.json',info);persist()
+        def recorded():
+            nonlocal writes
+            writes+=1;report['observations_saved']=writes
+            if writes%CHECKPOINT_EVERY==0:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise ExperimentError('collection_deadline')
+                proof=store.backup_to(directory/f'checkpoint-{writes}.sqlite3',timeout=min(30,remaining))
+                save(f'checkpoint-{writes}.json',asdict(proof))
         def window(data):
             keys=set(data['keys']);number=data['pass_number'];previous=last_keys.get(number,set());last_keys[number]=keys
             state=adapter._timeline().evaluate('n=>({top:n.scrollTop,height:n.clientHeight,extent:n.scrollHeight,busy:n.getAttribute("aria-busy"),cards:n.querySelectorAll(".messageWrapper").length})')
             windows.append({**data,'keys':[asdict(k) for k in data['keys']],'overlap':len(previous&keys),'layout':state,
                 'meaning':'observed_ID_overlap_not_complete_enumeration'})
             report['windows']=len(windows);save('windows.json',windows);persist()
-            if state['cards']>data['cards']:
-                unknown=adapter._timeline().locator('.messageWrapper').filter(has_not=page.locator('.bubble'))
-                save('unsupported-cards.json',{'count':unknown.count(),'matches':unknown.evaluate_all('ns=>ns.slice(0,5).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,6000)}))')})
+            unknown=adapter._timeline().evaluate('''(root,selector)=>{
+                const nodes=[...root.querySelectorAll('.messageWrapper')].filter(n=>!n.matches(selector));
+                return {count:nodes.length,matches:nodes.slice(0,5).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,6000)}))};
+            }''',adapter.contract.message)
+            if unknown['count']:
+                save('unsupported-cards.json',unknown)
                 raise ExperimentError('unclassified_message_card')
+            if not data['stable']:return
             if any(asdict(k)==settings['first_key'] for k in keys):
                 anchor=MessageKey(**settings['first_key']);anchor_time=_local(store.get_message(anchor),offset)
                 if any(_local(store.get_message(k),offset)<anchor_time for k in keys):
                     raise ExperimentError('user_first_anchor_time_conflict')
-                report['first_anchor_passes'].append(number);report['beginning_proven']=True
-                report['beginning_evidence']='user_first_ID_fresh_link_seen_in_traversal';persist()
                 return 'user_first_message_anchor_reached'
         with browser_session(browser_root/'browser-profile','https://web.max.ru',deadline=deadline) as page:
           try:
@@ -156,6 +168,7 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
             adapter=HistoryAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],deadline=deadline,
                 scroll_limit=scroll_limit,diagnostics=diag,ui_zone='Europe/Moscow',quiet_limit=quiet_limit,
                 transition_wait_ms=window_wait_ms,window_observer=window)
+            adapter.card_limit=max_messages
             nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),initial_transitions=1,save=lambda v:save('navigation.json',v))
             report['stage']='navigation';persist();nav.open(settings['entry_link']);adapter.deadline=deadline
             pass_sets=[];unique=set()
@@ -168,11 +181,12 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                     unique.add(observation.key)
                     if len(unique)>max_messages:raise ExperimentError('full_history_message_limit')
                     store.observe(active,observation.key.source_message_id,observation)
+                    recorded()
                     seen.add(observation.key);report['collected']=len(unique);report['last_saved_message']=observation.key.source_message_id;persist()
-                    if len(seen)%100==0:
-                        proof=store.backup_to(directory/f'checkpoint-{number}-{len(seen)}.sqlite3',timeout=30)
-                        save(f'checkpoint-{number}-{len(seen)}.json',asdict(proof))
                 report['passes'].append({'number':number,'count':len(seen),'stop':adapter.pass_stops.get(number),'newest_stop':getattr(adapter,'newest_stop',None)})
+                if adapter.pass_stops.get(number)=='user_first_message_anchor_reached':
+                    report['first_anchor_passes'].append(number);report['beginning_proven']=True
+                    report['beginning_evidence']='user_first_ID_fresh_link_seen_in_stable_traversal_window'
                 store.finish_run(active,'succeeded',coverage_status='unknown');active=None;pass_sets.append(seen);persist()
             report['sets_equal']=pass_sets[0]==pass_sets[1]
             save('pass-comparison.json',{'sets_equal':report['sets_equal'],'only_first':[asdict(k) for k in pass_sets[0]-pass_sets[1]],'only_second':[asdict(k) for k in pass_sets[1]-pass_sets[0]]})
@@ -187,17 +201,19 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 if not current.author_name:
                     result=ReplyAuthorResolver(adapter,save=lambda n,v:save(f'enrich-{index}-{n}',v)).resolve(key,text)
                     unknown=result.unknown_reason
-                    if result.author:store.observe(active,'author-'+key.source_message_id,MessageObservation(key,datetime.now(UTC),TextReading('absent'),result.author))
+                    if result.author:
+                        store.observe(active,'author-'+key.source_message_id,MessageObservation(key,datetime.now(UTC),TextReading('absent'),result.author));recorded()
                 quote_key=key
                 result=confirm_relation(adapter,key,text,guard=lambda:require_authenticated(page),save=lambda n,v:save(f'quote-{index}-{n}',v))
                 assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
                 state='failed' if result['state']=='unresolved' else result['state']
                 store.observe_reply(active,key.source_message_id,ReplyReading(key,datetime.now(UTC),state,result['source'],result['reason'] if state=='failed' else None,source_sha))
                 quote_saved=True
+                recorded()
                 outcomes.append({'message':key.source_message_id,'author_unknown_reason':unknown,'reply_state':state})
                 report['enriched']=index;save('enrichment.json',outcomes);persist()
             store.finish_run(active,'succeeded',coverage_status='unknown');active=None
-            report['status']='finished_bounded_unknown'
+            report['status']='processing_finished_pending_verification'
           except BaseException as error:
             if not _storage_uncertain(error):
                 if active is None:begin(report['stage'])
@@ -207,20 +223,29 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
             diag.failure(report['stage'],error);raise
         report['browser_closed']=True
     except BaseException as error:
-        failure=error;report.update(status='stopped',error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error),auth_required=isinstance(error,AuthRequired) or str(error)=='manual_auth_required')
+        failure=error;report.update(status='stopped',failed_stage=report['stage'],error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error),auth_required=isinstance(error,AuthRequired) or str(error)=='manual_auth_required')
         if page is not None:
             try:report['browser_closed']=page.is_closed()
             except BaseException:pass
     finally:
         report['elapsed_s']=time.monotonic()-start;persist()
-    if not report.get('storage_uncertain') and info['run_ids']:
-      with managed_open(info['storage_id'],profile_dir=root/'control') as store:
-        final=(snapshot(store,info['run_ids']),snapshot_relations(store,tuple(snapshot(store,info['run_ids'])['messages'])))
-        proof=store.backup_to(root/'final-verified.sqlite3',timeout=30);_json(root/'final-backup.json',asdict(proof))
-      with managed_open(info['storage_id'],profile_dir=root/'control') as store:
-        reopened=(snapshot(store,info['run_ids']),snapshot_relations(store,tuple(final[0]['messages'])))
-        if reopened!=final:raise ExperimentError('full_history_public_reopen_mismatch')
-      report['reopen_verified']=True;persist()
+    try:
+      if not report.get('storage_uncertain') and info['run_ids']:
+        report['stage']='final_backup_and_reopen';persist()
+        with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+          saved=snapshot(store,info['run_ids']);limit=max(1000,2*len(saved['messages']))
+          final=(saved,snapshot_relations(store,tuple(saved['messages']),max_nodes=limit))
+          proof=store.backup_to(root/'final-verified.sqlite3',timeout=30);_json(root/'final-backup.json',asdict(proof))
+        with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+          reopened=(snapshot(store,info['run_ids']),snapshot_relations(store,tuple(final[0]['messages']),max_nodes=limit))
+          if reopened!=final:raise ExperimentError('full_history_public_reopen_mismatch')
+        report['reopen_verified']=True
+        if failure is None:report.update(status='finished_bounded_unknown',stage='finished')
+        else:report['stage']=report['failed_stage']
+        persist()
+    except BaseException as error:
+        report.update(status='stopped',failed_stage='final_backup_and_reopen',error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error))
+        diag.failure('final_backup_and_reopen',error);persist()
     return report,final
 
 

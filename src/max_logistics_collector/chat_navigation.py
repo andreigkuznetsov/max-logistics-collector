@@ -68,7 +68,7 @@ class ChatNavigator:
         nodes=self.adapter._timeline().locator(self.adapter.contract.message).element_handles()
         selected=None
         try:
-            if len(nodes)>100:raise ExperimentError('navigation_card_limit')
+            if len(nodes)>getattr(self.adapter,'card_limit',100):raise ExperimentError('navigation_card_limit')
             for node in nodes:
                 self._remaining()
                 if node.evaluate('''(n,selector)=>{const r=n.getBoundingClientRect(),t=n.closest(selector).getBoundingClientRect();

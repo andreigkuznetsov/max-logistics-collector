@@ -584,7 +584,7 @@ class BrowserAdapter:
                 self._event('read_window',pass_number=number,window=step)
                 timeline=self._timeline()
                 batch_text=timeline.inner_text()
-                day=None;day_raw=None;oldest=None;window_keys=[];card_count=0;outside=0
+                day=None;day_raw=None;oldest=None;window_keys=[];card_count=0;outside=0;window_stable=False;stop=None
                 root=timeline.element_handle()
                 try:nodes=root.query_selector_all(f'{c.day}, {c.message}')
                 finally:root.dispose()
@@ -636,10 +636,20 @@ class BrowserAdapter:
                         if author is not None:author_evidence[key]=(author,fingerprint)
                         yield observation
                         if rescan:break
+                    if self.window_observer is not None and not rescan:
+                        def stable():
+                            return timeline.evaluate('''(root,v)=>{
+                                const current=[...root.querySelectorAll(v.selector)];
+                                return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i]);
+                            }''',{'selector':f'{c.day}, {c.message}','nodes':nodes}) and timeline.inner_text()==batch_text
+                        window_stable=stable()
+                        stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable})
+                        window_stable=window_stable and stable()
                 finally:
                     for node in nodes:node.dispose()
                 if self.window_observer is not None:
-                    stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside})
+                    if not window_stable:
+                        rescan=True;quiet=0;continue
                     if stop is not None:
                         if not isinstance(stop,str) or not stop:raise ExperimentError('invalid_window_stop')
                         self.pass_stops[number]=stop
