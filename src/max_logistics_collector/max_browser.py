@@ -180,7 +180,7 @@ def browser_session(profile, chat_url, *, deadline=None):
 class BrowserAdapter:
     def __init__(self, page, contract, scope, period, offset, *, clock=None, expected_title=None,
                  deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None,
-                 author_contract=None, quiet_limit=1, transition_wait_ms=None, window_observer=None):
+                 author_contract=None, quiet_limit=1, transition_wait_ms=None, window_observer=None, link_handler=None):
         if type(quiet_limit) is not int or not 1<=quiet_limit<=3:raise ExperimentError('invalid_quiet_limit')
         if transition_wait_ms is not None and (type(transition_wait_ms) is not int or not 100<=transition_wait_ms<=10000):raise ExperimentError('invalid_transition_wait')
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
@@ -196,6 +196,7 @@ class BrowserAdapter:
         self.author_contract=author_contract
         self.author_profile_opens=0;self.author_copy_count=0
         self.author_outcomes={}
+        self.link_handler=link_handler
         self.quiet_limit=quiet_limit;self.transition_wait_ms=transition_wait_ms;self.window_observer=window_observer
 
     def _transition_budget(self):
@@ -512,8 +513,10 @@ class BrowserAdapter:
                              self.contract.timeout_ms, deadline=deadline)
             check_target()
             remaining()
+            if self.link_handler is not None:self.link_handler.copied(node,key)
             return key
         except BaseException as error:
+            error.copy_failure_stage=stage
             if self.diagnostics is not None:
                 self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
@@ -599,13 +602,17 @@ class BrowserAdapter:
                             continue
                         if day is None:raise ExperimentError('day_separator_required')
                         card_count+=1
+                        if self.link_handler is not None and not self.link_handler.view(node):continue
                         fields=self._fields(node,day=day,day_raw=day_raw)
                         reading,local=self._message_time(node,day,fields[2],day_raw)
                         instant=local.replace(tzinfo=self.offset).astimezone(UTC)
                         if not self.period.requested_from<=instant<self.period.requested_to:
                             outside+=1;continue
                         if self._day_for(node)!=day:raise ExperimentError('message_day_context_changed')
-                        key=self._copy_key(node)
+                        try:key=self._copy_key(node)
+                        except Exception as error:
+                            if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
+                            continue
                         window_keys.append(key)
                         if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
                             raise ExperimentError('message_changed_during_link_copy')

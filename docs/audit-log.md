@@ -571,3 +571,14 @@ eeacf85b789ddcc7a1425585f773177bb2139afd; baseline/counter3(#37/#22/#45) и вс
 Main повторно получена из origin и остаётся eeacf85b789ddcc7a1425585f773177bb2139afd;
 учитываемые #37/#22/#45=3, открытые PR53/55/59/60 не считаются слитыми.
 История и счётчик не обнуляются, regular collection не принимается.
+
+## Preliminary local-link recovery (Issue61)
+
+Separate dependent branch from reviewed PR60; no merge or MAX execution.
+Main remains eeacf85b789ddcc7a1425585f773177bb2139afd.
+Baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49; counted working merges
+#37/#22/#45 = 3. Open53/55/59/60 and this change do not increment the count.
+History is preserved. A private sidecar and recovery state change requires
+independent feature review and a scoped early system-delta check before use.
+This does not reset the system audit counter or approve a release commit.
+Contract: [preliminary local-link recovery](preliminary-links.md).

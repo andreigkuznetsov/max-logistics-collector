@@ -23,6 +23,7 @@ from .storage import RequestedPeriod,MessageKey,MessageObservation,TextReading,R
 from .terminal_catalog import CatalogSource
 from .message_register import message_link,_local,export_trial
 from .reply_reporting import snapshot_relations
+from .preliminary_links import PreliminaryJournal,PreliminaryLinks
 
 
 class HistoryDiagnostics(ReplyDiagnostics):
@@ -169,6 +170,10 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 scroll_limit=scroll_limit,diagnostics=diag,ui_zone='Europe/Moscow',quiet_limit=quiet_limit,
                 transition_wait_ms=window_wait_ms,window_observer=window)
             adapter.card_limit=max_messages
+            def progress(value):
+                report.update(value);persist()
+            preliminary=PreliminaryLinks(adapter,PreliminaryJournal(root/'preliminary-messages.json'),store,lambda:active,save=progress)
+            adapter.link_handler=preliminary
             nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),initial_transitions=1,save=lambda v:save('navigation.json',v))
             report['stage']='navigation';persist();nav.open(settings['entry_link']);adapter.deadline=deadline
             pass_sets=[];unique=set()
@@ -221,6 +226,8 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                     store.observe_reply(active,'failure-'+quote_key.source_message_id,ReplyReading(quote_key,datetime.now(UTC),'failed',reason=type(error).__name__,source_sha=source_sha))
                 store.finish_run(active,'failed',error_code=type(error).__name__,coverage_status='unknown');active=None
             diag.failure(report['stage'],error);raise
+          finally:
+            if 'preliminary' in locals():preliminary.close()
         report['browser_closed']=True
     except BaseException as error:
         failure=error;report.update(status='stopped',failed_stage=report['stage'],error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error),auth_required=isinstance(error,AuthRequired) or str(error)=='manual_auth_required')
@@ -240,7 +247,7 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
           reopened=(snapshot(store,info['run_ids']),snapshot_relations(store,tuple(final[0]['messages']),max_nodes=limit))
           if reopened!=final:raise ExperimentError('full_history_public_reopen_mismatch')
         report['reopen_verified']=True
-        if failure is None:report.update(status='finished_bounded_unknown',stage='finished')
+        if failure is None:report.update(status='finished_with_preliminary_unknown' if report.get('preliminary_records') else 'finished_bounded_unknown',stage='finished')
         else:report['stage']=report['failed_stage']
         persist()
     except BaseException as error:
