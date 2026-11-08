@@ -45,6 +45,9 @@ def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll
     if scope.chat_id!=info['chat_id']:raise ExperimentError('reply_session_scope_mismatch')
     fields=('message','day','text','clock','author','menu_button','chat_title','context_target','context_media')
     contract=replace(contract,**{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f)) for f in fields if getattr(contract,f) is not None},timeline='.history .scrollListScrollable')
+    # Observed own media/caption structure; never a media block inside a quote.
+    own_body='.bubble > .bubbleContent:not(.bubbleContent .bubbleContent)'
+    contract=replace(contract,context_media=own_body+' > .media',context_target=own_body+' > .text')
     attempts=root/'reply-attempts';private_directory(attempts)
     past=[json.loads(p.read_text(encoding='utf-8')) for p in attempts.glob('*/report.json')]
     used=sum(bool(p.get('browser_launch_invoked')) for p in past)

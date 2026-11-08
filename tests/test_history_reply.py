@@ -97,6 +97,28 @@ def scenario(tmp_path,monkeypatch):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{document.querySelector('.history .link > button.mark').onclick=()=>{window.quoteClicks=(window.quoteClicks||0)+1;};});")
             if state.get('replace_source_on_menu'):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const source=document.querySelectorAll('.history .messageWrapper')[1],b=source.querySelector('.messageControls button'),old=b.onclick;b.onclick=()=>{old();if(document.querySelector('.bubble--highlighted')){source.replaceWith(source.cloneNode(true));window.sourceReplaced=true;}};});")
+            if state.get('media_controls_without_menu'):
+                context.add_init_script("""document.addEventListener('DOMContentLoaded',()=>{
+                  const card=document.querySelector('.history .messageWrapper'),body=card.querySelector('.bubbleContent');
+                  const media=document.createElement('div');media.className='media';media.innerHTML='<div class="grid"><button class="tile"><div class="image-placeholder"><img alt=""/></div></button></div>';body.prepend(media);
+                  card.querySelector('.messageControls button').onclick=()=>{window.menuClicks=(window.menuClicks||0)+1;};
+                  body.querySelector(':scope > .text').addEventListener('contextmenu',e=>{
+                    e.preventDefault();window.captionContextClicks=(window.captionContextClicks||0)+1;
+                    const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+                    b.onclick=async()=>{await navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/REPLY');b.remove()};document.body.append(b);
+                  });
+                });""")
+            if state.get('nested_media'):
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const m=document.createElement('div');m.className='media';document.querySelector('.history .link > button.mark > .text').append(m);});")
+            if state.get('source_caption_failure'):
+                context.add_init_script("""document.addEventListener('DOMContentLoaded',()=>{
+                  const card=document.querySelectorAll('.history .messageWrapper')[1],body=card.querySelector('.bubbleContent'),text=body.querySelector(':scope > .text');
+                  const media=document.createElement('div');media.className='media';body.prepend(media);
+                  const mode=MODE;
+                  if(mode==='missing')text.remove();
+                  if(mode==='ambiguous')body.append(text.cloneNode(true));
+                  if(mode==='replaced')text.addEventListener('contextmenu',e=>{e.preventDefault();card.replaceWith(card.cloneNode(true));window.sourceReplaced=true;});
+                });""".replace('MODE',json.dumps(state['source_caption_failure'])))
             page=context.new_page();page.goto('https://web.max.ru')
             state['page']=page
             if state.get('draft'):page.locator('[data-lexical-editor]').evaluate('n=>n.textContent="USER DRAFT"')
@@ -106,6 +128,7 @@ def scenario(tmp_path,monkeypatch):
                 state['draft_after']=page.locator('[data-lexical-editor]').text_content()
                 state['menu_clicks']=page.evaluate('()=>window.menuClicks||0')
                 state['source_replaced']=page.evaluate('()=>!!window.sourceReplaced')
+                state['caption_context_clicks']=page.evaluate('()=>window.captionContextClicks||0')
                 context.close();browser.close();state['closed']=True
     monkeypatch.setattr(probe,'browser_session',synthetic_browser)
     monkeypatch.setattr(probe,'ensure_reviewed_source',lambda sha:None)
@@ -233,6 +256,36 @@ def test_navigation_restored_draft_stops_before_any_menu_input(stored_scenario):
         session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
     assert state['closed'] and state['draft_after']=='USER DRAFT'
     assert state['menu_clicks']==0 and state['quote_clicks']==0
+
+
+def test_media_caption_reuses_native_context_and_full_fresh_identity(stored_scenario):
+    session,workspace,browser,sha,state,*_=stored_scenario
+    state['media_controls_without_menu']=True
+    directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90)
+    assert report['status']=='completed' and report['reopen_verified']
+    assert all(p['results']['confirmed']==1 for p in report['passes'])
+    assert state['caption_context_clicks']>0 and state['closed'] and not state['draft_after']
+
+
+def test_nested_quote_media_does_not_select_caption_strategy(stored_scenario):
+    session,workspace,browser,sha,state,*_=stored_scenario
+    state['nested_media']=True
+    directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90)
+    assert report['status']=='completed' and state['caption_context_clicks']==0
+
+
+@pytest.mark.parametrize('mode',['missing','ambiguous','replaced'])
+def test_native_media_target_caption_failure_stops_without_wrong_pair(stored_scenario,mode):
+    from max_logistics_collector.managed import managed_open
+    session,workspace,browser,sha,state,sid,base,baseline,keys=stored_scenario
+    state['source_caption_failure']=mode
+    with pytest.raises(Exception):
+        session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
+    assert state['closed'] and not state['draft_after']
+    with managed_open(sid,profile_dir=workspace/'control') as store:
+        rec=store.get_reply_relation(keys[0]);assert rec.current is None
+        assert rec.latest.reading.state=='failed'
+    if mode=='replaced':assert state['source_replaced']
 
 
 @pytest.mark.parametrize('failure',['missing_target','replace_source_on_menu'])
