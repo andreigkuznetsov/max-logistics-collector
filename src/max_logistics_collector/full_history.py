@@ -113,9 +113,11 @@ def prepare(root,browser_root,catalog_root,*,chat_id,chat_title,entry_link,first
     return root
 
 
-def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000,recovery_enabled=True,headless=False,pass_count=2,headless_control=None):
-    if not 30<=budget_s<=7200 or not 1<=scroll_limit<=200 or not 100<=window_wait_ms<=10000 or not 1<=quiet_limit<=3 or not 1<=max_messages<=10000:
+def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000,recovery_enabled=True,headless=False,pass_count=2,headless_control=None,operation_timeout_ms=None,navigation_budget_s=30,gate_budget_s=300):
+    if not 30<=budget_s<=7200 or not 1<=scroll_limit<=200 or not 100<=window_wait_ms<=30000 or not 1<=quiet_limit<=3 or not 1<=max_messages<=10000:
         raise ExperimentError('full_history_limits')
+    if operation_timeout_ms is not None and (type(operation_timeout_ms) is not int or not 100<=operation_timeout_ms<=30000):raise ExperimentError('full_history_operation_budget')
+    if not 10<=navigation_budget_s<=120 or not 30<=gate_budget_s<=900:raise ExperimentError('full_history_check_budgets')
     if headless and headless_control is None:raise ExperimentError('headless_control_required')
     if pass_count not in (1,2):raise ExperimentError('full_history_pass_count')
     if headless_control is not None and (not headless or not recovery_enabled):raise ExperimentError('headless_gate_requires_recovery')
@@ -131,11 +133,12 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
     fields=('message','day','text','clock','menu_button','chat_title','context_target','context_media')
     contract=replace(contract,**{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f)) for f in fields if getattr(contract,f) is not None},
         timeline='.history .scrollListScrollable',author=None,calendar_year=None,max_scrolls=scroll_limit)
+    if operation_timeout_ms is not None:contract=replace(contract,timeout_ms=operation_timeout_ms)
     period=RequestedPeriod(info['requested_from'],info['requested_to'])
     directory=root/'diagnostics';private_directory(directory,exclusive=True)
     save=lambda name,value:_json(directory/name,value)
     report={'source_sha':source_sha,'status':'prepared','stage':'admission','cutoff':period.requested_to.isoformat(),
-        'budget_s':budget_s,'scroll_limit':scroll_limit,'quiet_limit':quiet_limit,'window_wait_ms':window_wait_ms,
+        'budget_s':budget_s,'operation_timeout_ms':contract.timeout_ms,'navigation_budget_s':navigation_budget_s,'gate_budget_s':gate_budget_s,'scroll_limit':scroll_limit,'quiet_limit':quiet_limit,'window_wait_ms':window_wait_ms,
         'headless':headless,'planned_passes':pass_count,'recovery_enabled':recovery_enabled,'max_messages':max_messages,'collected':0,'enriched':0,'windows':0,'run_ids':[],'coverage':'unknown',
         'beginning_proven':False,'continuity_proven':False,'upper_boundary_proven':False,'browser_closed':False}
     report.update(first_anchor_passes=[],passes=[],comparison_rule=settings['comparison_rule'],sets_equal=None)
@@ -198,24 +201,25 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 scroll_limit=scroll_limit,diagnostics=diag,ui_zone='Europe/Moscow',quiet_limit=quiet_limit,
                 transition_wait_ms=window_wait_ms,window_observer=window)
             adapter.recovery_enabled=recovery_enabled
+            adapter.navigation_budget_s=navigation_budget_s
             adapter.card_limit=max_messages
             def progress(value):
                 report.update(value);persist()
             preliminary=PreliminaryLinks(adapter,PreliminaryJournal(root/'preliminary-messages.json'),store,lambda:active,save=progress)
             adapter.link_handler=preliminary
             nav_class=ChatNavigator if recovery_enabled else NoTextNavigation
-            nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),initial_transitions=1,save=lambda v:save('navigation.json',v))
+            nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),initial_transitions=1,save=lambda v:save('navigation.json',v))
             report['stage']='navigation';persist();nav.open(settings['entry_link']);adapter.deadline=deadline
             if headless_control is not None:
                 from .headless_gate import check
                 report['stage']='headless_gate';persist()
-                report['headless_check']=check(adapter,headless_control,save=save);persist()
-                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30))
+                report['headless_check']=check(adapter,headless_control,save=save,budget_s=gate_budget_s);persist()
+                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s))
                 nav.open(settings['entry_link']);adapter.deadline=deadline
             pass_sets=[];unique=set()
             for number in range(1,pass_count+1):
                 if number==2:
-                    nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save('second-navigation.json',v))
+                    nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),save=lambda v:save('second-navigation.json',v))
                     nav.open(settings['entry_link']);adapter.deadline=deadline
                 begin(f'collection_{number}');seen=set()
                 for observation in adapter.read_pass(number):
@@ -236,7 +240,7 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
             for index,key in enumerate(keys,1):
                 quote_key=None;quote_saved=False
                 adapter._budget();require_authenticated(page);assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
-                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save(f'enrich-navigation-{index}.json',v))
+                nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+navigation_budget_s),save=lambda v:save(f'enrich-navigation-{index}.json',v))
                 nav.open(message_link(key));adapter.deadline=deadline
                 current=store.get_message(key).current_version;text=current.text;unknown=None;target_confirmed=True
                 if not current.author_name:

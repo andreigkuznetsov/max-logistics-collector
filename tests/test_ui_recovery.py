@@ -521,3 +521,60 @@ def test_partial_copy_item_input_is_not_replayed(setup,monkeypatch):
             with pytest.raises(UIUnsafe,match='native_input_completion_unconfirmed'):adapter._copy_key(node)
         finally:node.dispose()
         assert len(calls)==1 and adapter.page.evaluate('window.sourceInputs')==1
+
+
+def test_measured_guard_latency_fits_explicit_operation_budget(setup,monkeypatch):
+    from dataclasses import replace
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);adapter.contract=replace(adapter.contract,timeout_ms=12000)
+        original=adapter._event;delayed=[];click_timeouts=[]
+        def event(stage,**data):
+            original(stage,**data)
+            if stage=='controls_click' and not delayed:
+                delayed.append(True);time.sleep(.65)
+        monkeypatch.setattr(adapter,'_event',event)
+        from playwright.sync_api import Locator
+        click=Locator.click
+        def measured(self,*args,**kwargs):
+            if self.evaluate('n=>n.matches(".messageControls button:not([aria-label])")'):click_timeouts.append(kwargs['timeout'])
+            return click(self,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',measured)
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        before_attempts=adapter.ui_operations.get('copy_link',{}).get('attempts',0)
+        started=time.monotonic()
+        try:key=adapter._copy_key(node)
+        finally:node.dispose()
+        assert key.source_message_id=='SOURCE' and delayed
+        assert click_timeouts and click_timeouts[0]>1000
+        assert adapter.ui_operations['copy_link']['attempts']-before_attempts==1
+        assert time.monotonic()-started<12
+
+
+def test_large_operation_budget_never_resets_shared_session_deadline(monkeypatch):
+    from max_logistics_collector import ui_recovery
+    now=[100.0];monkeypatch.setattr(ui_recovery,'time',SimpleNamespace(monotonic=lambda:now[0]))
+    adapter=Fake();adapter.deadline=100.15;calls=[]
+    def action():calls.append(1);now[0]+=.051;raise UIFieldUnavailable('delayed')
+    with pytest.raises(UIExhausted) as caught:
+        run_ui(adapter,'bounded',action,lambda wait:None,budget_ms=12000)
+    assert caught.value.attempts==3 and len(calls)==3
+    assert now[0]<100.16
+
+
+def test_explicit_check_budgets_propagate_to_gate_and_operations(setup,monkeypatch):
+    from max_logistics_collector import full_history as full
+    root,browser,sha,state=setup
+    from contextlib import contextmanager
+    native=full.browser_session;flags=[]
+    @contextmanager
+    def session(*args,**kwargs):
+        flags.append(kwargs.pop('headless',False))
+        with native(*args,**kwargs) as page:yield page
+    monkeypatch.setattr(full,'browser_session',session)
+    control={'reply_link':'https://max.ru/c/TEST-CHAT/REPLY','source_link':'https://max.ru/c/TEST-CHAT/SOURCE',
+             'text':'Reply own body','author':'Reply author','message_time':'2026-11-01T09:01'}
+    report,_=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100,
+        headless=True,pass_count=1,headless_control=control,operation_timeout_ms=12000,navigation_budget_s=90,gate_budget_s=600)
+    assert report['operation_timeout_ms']==12000 and report['navigation_budget_s']==90 and report['gate_budget_s']==600
+    assert report['status']=='stopped' and not report['run_ids'] and report['browser_closed']
+    assert report['headless'] and report['failed_stage']=='headless_gate' and flags==[True]

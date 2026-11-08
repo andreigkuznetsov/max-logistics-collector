@@ -192,3 +192,39 @@ Author verification after the per-input correction: 37 focused recovery cases
 passed, including partial input after a prior completed attempt, partial final
 attempt, and partial copy-item input. Independent exact-SHA re-review is required
 before the user-requested real retry; no later MAX launch has occurred yet.
+
+
+## Explicit check-budget revision after two real admission stops
+
+The user authorized a complete timing-budget revision and explicitly waived an
+additional independent review for THIS budget-only revision. Prior reviews remain
+scoped to their exact earlier SHA; this revision is not described as independently
+reviewed. Existing identity, native input, three-attempt and stop checks are retained.
+
+Measured evidence from the second real admission: a1500ms shared copy operation
+left42.42ms for a controls click after hover/safety guards, then expired after two
+attempts without native input. Thus the prior budget was inadequate for the full
+workflow, not proof of headless incompatibility. New explicit runtime settings:
+
+| Limit | Revised real-run value | Scope |
+| --- | --- | --- |
+| UI operation |12000ms | Common deadline for at most3 attempts, about4s first slice including guards/hover/menu/clipboard; not12s per retry |
+| Navigation |90s | URL/root/sidebar plus fresh full-ID confirmation; navigation calls bounded by this deadline |
+| Navigation transport/client readiness |30s /10s | Only the explicitly extended navigation profile; earlier default route caps remain unchanged |
+| Headless capability gate |600s | All gate stages together, also bounded by the session deadline |
+| History transition |15000ms | Up to3 movements share this transition budget |
+| Session |7200s | Browser admission, gate, traversal and enrichment; no reset by any retry |
+| Native final backup |30s | Existing administrative close/reopen handling |
+
+No action count, selector, parser, catalog or coverage rule changes. A local
+latency-injection test checks that safety overhead leaves a usable native-click
+budget; separate checks cover session-deadline clamping and full gate configuration.
+Private diagnostics continue to record actual attempts, errors and capture cost.
+No unbounded waits, silent headed fallback or force/JS click are introduced.
+
+Budget-revision checks: seven selected recovery/gate/deadline cases passed on
+the first run; two new harness assertions failed (aggregate attempt count included
+prior fixture navigation; synthetic session did not accept the headless keyword).
+Only the harness was corrected; both cases then passed. The latency case confirms
+one operation attempt with over1000ms available to native click after injected
+650ms guard delay. This is local/synthetic evidence, not a real headless result.

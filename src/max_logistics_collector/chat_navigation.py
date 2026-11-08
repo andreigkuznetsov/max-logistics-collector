@@ -27,12 +27,13 @@ class ChatNavigator:
         self.report={'stage':'navigation','confirmed':False,'transitions':initial_transitions,
                      'startup_transitions':initial_transitions,'actions':[]}
 
-    def _remaining(self,cap=1500):
+    def _remaining(self,cap=None):
         if getattr(self.adapter,'recovery_enabled',False):
             from .history_reply_probe import require_authenticated
             require_authenticated(self.page)
         left=int((self.deadline-time.monotonic())*1000)
         if left<=0:raise ExperimentError('navigation_deadline')
+        if cap is None:cap=self.adapter.contract.timeout_ms if getattr(self.adapter,'recovery_enabled',False) else 1500
         value=min(cap,left)
         if getattr(self.adapter,'recovery_enabled',False):
             from .ui_recovery import limit_ms
@@ -48,7 +49,7 @@ class ChatNavigator:
         validate_chat_url(url)
         self.report['transitions']+=1;self._event('goto')
         from playwright.sync_api import Error as BrowserError,TimeoutError as BrowserTimeout
-        try:self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(10000))
+        try:self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(30000 if getattr(self.adapter,'navigation_budget_s',30)>30 else 10000))
         except BrowserError as error:
             if self.page.is_closed():raise
             self.report.setdefault('navigation_errors',[]).append({'type':type(error).__name__,'call_log':str(error)})
@@ -58,7 +59,7 @@ class ChatNavigator:
         try:
             self.page.wait_for_function('s=>!!document.querySelector(s)',
                 arg='.scrollListScrollable,input[type="password"],input[type="tel"],'+self.adapter.contract.chat_title,
-                timeout=self._remaining(3000))
+                timeout=self._remaining(10000 if getattr(self.adapter,'navigation_budget_s',30)>30 else 3000))
         except BrowserTimeout:
             self._event('client_not_observed')  # Permitted fallback, not identity proof.
 

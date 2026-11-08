@@ -9,8 +9,9 @@ from .history_reply import confirm_relation
 from .history_reply_probe import require_authenticated
 from .max_browser import parse_day,message_key
 
-def check(adapter,control,*,save):
-    previous=adapter.deadline;adapter.deadline=min(previous,time.monotonic()+300)
+def check(adapter,control,*,save,budget_s=300):
+    if not 30<=budget_s<=900:raise UIUnsafe('headless_gate_budget')
+    previous=adapter.deadline;adapter.deadline=min(previous,time.monotonic()+budget_s)
     try:return _check(adapter,control,save=save)
     except BaseException as error:
         save('headless-error.json',{'status':'failed','error_type':type(error).__name__,'error':str(error)})
@@ -24,7 +25,7 @@ def _check(adapter,control,*,save):
     require_authenticated(adapter.page)
     stage('headless_navigation')
     deadline=adapter.deadline
-    nav=ChatNavigator(adapter,deadline=min(adapter.deadline,time.monotonic()+30),save=lambda d:save('headless-navigation.json',d))
+    nav=ChatNavigator(adapter,deadline=min(adapter.deadline,time.monotonic()+getattr(adapter,'navigation_budget_s',30)),save=lambda d:save('headless-navigation.json',d))
     nav.open(control['reply_link']);adapter.deadline=deadline
     report['chat_id_confirmed']=True
     resolver=ReplyAuthorResolver(adapter,save=lambda n,d:save('headless-'+n,d))
@@ -63,7 +64,7 @@ def _check(adapter,control,*,save):
     evidence['identity_limit']='Added content observation is not a stable message ID; own full-link capability is checked on the fixed control below.'
     report['history_loading']=evidence
     stage('headless_message_fields')
-    nav=ChatNavigator(adapter,deadline=min(adapter.deadline,time.monotonic()+30))
+    nav=ChatNavigator(adapter,deadline=min(adapter.deadline,time.monotonic()+getattr(adapter,'navigation_budget_s',30)))
     nav.open(control['reply_link']);adapter.deadline=deadline
     expected=message_key(control['reply_link'],adapter.contract.link_pattern,adapter.scope)
     node=resolver.find(expected,control['text'])
