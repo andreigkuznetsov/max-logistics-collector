@@ -70,6 +70,7 @@ def scenario(tmp_path,monkeypatch):
       c.dataset.key=keys[i];const controls=document.createElement('div');controls.className='messageControls';
       controls.innerHTML='<button><svg><use href="#icon_dots_vertical_mini"></use></svg></button>';c.prepend(controls);
       controls.querySelector('button').onclick=()=>{
+       window.menuClicks=(window.menuClicks||0)+1;
        const menu=document.createElement('div');const button=document.createElement('button');button.textContent='Скопировать ссылку на сообщение';
        button.onclick=async()=>{await navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/'+keys[i]);menu.remove()};menu.append(button);document.body.append(menu);
       };
@@ -90,6 +91,12 @@ def scenario(tmp_path,monkeypatch):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const n=document.querySelector('.history .link > button.mark');const old=n.onclick;n.onclick=()=>{old();document.querySelectorAll('.history .messageWrapper')[2].querySelector('.bubble').classList.add('bubble--highlighted');};});")
             if state.get('auth_after_quote'):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const n=document.querySelector('.history .link > button.mark');const old=n.onclick;n.onclick=()=>{old();const x=document.createElement('input');x.type='password';x.id='synthetic-auth';document.body.append(x);};});")
+            if state.get('draft_on_navigation'):
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{if(location.pathname.startsWith('/c/'))document.querySelector('[data-lexical-editor]').textContent='USER DRAFT';});")
+            if state.get('missing_target'):
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{document.querySelector('.history .link > button.mark').onclick=()=>{window.quoteClicks=(window.quoteClicks||0)+1;};});")
+            if state.get('replace_source_on_menu'):
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const source=document.querySelectorAll('.history .messageWrapper')[1],b=source.querySelector('.messageControls button'),old=b.onclick;b.onclick=()=>{old();if(document.querySelector('.bubble--highlighted')){source.replaceWith(source.cloneNode(true));window.sourceReplaced=true;}};});")
             page=context.new_page();page.goto('https://web.max.ru')
             state['page']=page
             if state.get('draft'):page.locator('[data-lexical-editor]').evaluate('n=>n.textContent="USER DRAFT"')
@@ -97,6 +104,8 @@ def scenario(tmp_path,monkeypatch):
             finally:
                 state['quote_clicks']=page.evaluate('()=>window.quoteClicks||0')
                 state['draft_after']=page.locator('[data-lexical-editor]').text_content()
+                state['menu_clicks']=page.evaluate('()=>window.menuClicks||0')
+                state['source_replaced']=page.evaluate('()=>!!window.sourceReplaced')
                 context.close();browser.close();state['closed']=True
     monkeypatch.setattr(probe,'browser_session',synthetic_browser)
     monkeypatch.setattr(probe,'ensure_reviewed_source',lambda sha:None)
@@ -175,7 +184,8 @@ def test_ambiguous_navigation_target_aborts_without_guess(scenario):
     assert not list(workspace.rglob('pairs.json'))
 
 
-def test_full_store_session_two_passes_native_ui_and_reopen(scenario,monkeypatch):
+@pytest.fixture
+def stored_scenario(scenario,monkeypatch):
     import json
     from datetime import datetime,UTC
     from max_logistics_collector import reply_session as session
@@ -197,6 +207,13 @@ def test_full_store_session_two_passes_native_ui_and_reopen(scenario,monkeypatch
     (workspace/'trial.json').write_text(json.dumps({'storage_id':sid,'run_ids':[run],'chat_id':'TEST-CHAT','requested_from':'2026-10-30T00:00:00+03:00','requested_to':'2026-11-03T00:00:00+03:00'}))
     monkeypatch.setattr(session,'browser_session',probe.browser_session)
     monkeypatch.setattr(session,'ensure_reviewed_source',lambda value:None)
+    return session,workspace,browser,sha,state,sid,run,baseline,keys
+
+
+def test_full_store_session_two_passes_native_ui_and_reopen(stored_scenario):
+    from max_logistics_collector.managed import managed_open
+    from max_logistics_collector.period_trial import snapshot
+    session,workspace,browser,sha,state,sid,run,baseline,keys=stored_scenario
     directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90)
     assert report['status']=='completed' and report['reopen_verified'] and report['browser_closed']
     assert len(report['passes'])==2
@@ -207,3 +224,43 @@ def test_full_store_session_two_passes_native_ui_and_reopen(scenario,monkeypatch
         assert snapshot(store,[run])==baseline
         assert store.get_reply_relation(keys[0]).current.source==keys[1]
     assert state['closed'] and not state['draft_after']
+
+
+def test_navigation_restored_draft_stops_before_any_menu_input(stored_scenario):
+    session,workspace,browser,sha,state,*_=stored_scenario
+    state['draft_on_navigation']=True
+    with pytest.raises(RuntimeError,match='user_editor_content_present'):
+        session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
+    assert state['closed'] and state['draft_after']=='USER DRAFT'
+    assert state['menu_clicks']==0 and state['quote_clicks']==0
+
+
+@pytest.mark.parametrize('failure',['missing_target','replace_source_on_menu'])
+def test_native_destination_failure_preserves_accepted_pair(stored_scenario,failure):
+    import json
+    from datetime import datetime,UTC
+    from max_logistics_collector.storage import ReplyReading,RunScope
+    from max_logistics_collector.managed import managed_open
+    from max_logistics_collector.period_trial import snapshot
+    session,workspace,browser,sha,state,sid,base,baseline,keys=stored_scenario
+    with managed_open(sid,profile_dir=workspace/'control') as store:
+        store.enable_reply_relations(workspace/'pre-failure-v3.sqlite3')
+        run=store.start_run(RunScope('max','max_link','TEST-CHAT'),'browser')
+        store.observe_reply(run,'prior',ReplyReading(keys[0],datetime.now(UTC),'confirmed',keys[1],source_sha=sha))
+        store.finish_run(run,'succeeded')
+        versions=store.list_reply_versions(keys[0])
+    state[failure]=True
+    with pytest.raises(Exception):
+        session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
+    assert state['closed'] and not state['draft_after']
+    if failure=='replace_source_on_menu':assert state['source_replaced']
+    with managed_open(sid,profile_dir=workspace/'control') as store:
+        rec=store.get_reply_relation(keys[0])
+        assert rec.current.source==keys[1] and rec.latest.reading.state=='failed'
+        assert store.list_reply_versions(keys[0])==versions
+        assert snapshot(store,[base])==baseline
+    reports=list((workspace/'reply-attempts').glob('*/report.json'))
+    result=json.loads(reports[0].read_text())
+    assert result['status']=='stopped' and result['browser_closed']
+    assert len(result['run_ids'])==1 and result['passes']==[]
+    assert list(reports[0].parent.glob('*failure*'))

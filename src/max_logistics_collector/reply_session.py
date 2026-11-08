@@ -27,6 +27,15 @@ from .reply_reporting import snapshot_relations
 from .experiment import ExperimentError
 
 
+class SafeReplyAdapter(QuoteProbeAdapter):
+    def _copy_key(self,node):
+        # Navigation may restore a draft that was absent on the previous screen.
+        # Guard the destination composer before the first native menu input.
+        require_authenticated(self.page)
+        assert_empty(self.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
+        return super()._copy_key(node)
+
+
 def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll_limit=28):
     if not 30<=budget_s<=600 or not 0<=scroll_limit<=28:raise ExperimentError('reply_session_limits')
     root=_outside(root);browser_root=_outside(browser_root)
@@ -71,7 +80,7 @@ def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll
             if page.evaluate(_AUTH_UI_JS):deadline=wait_manual_auth(page,deadline,report,save,directory)
             require_authenticated(page)
             state=page.evaluate(EDITOR_JS,DEFAULT_SETTINGS);assert_empty(state,configured=bool(state['global_editor_count']))
-            adapter=QuoteProbeAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],
+            adapter=SafeReplyAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],
                 deadline=deadline,scroll_limit=scroll_limit,diagnostics=diag)
             report['stage']='open_target_chat';save('report.json',report)
             nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save('initial-navigation.json',v),initial_transitions=1)
