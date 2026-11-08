@@ -54,6 +54,18 @@ Final native backup and public close/reopen comparison verify preserved data.
 A backup/reopen failure cannot leave a finished/verified result. Raw messages,
 HTML, profile, plans, diagnostics and exports stay private and outside Git.
 
+The manifest is checked again under the profile/Store locks before baseline
+creation; changes since admission reject the stale plan without overwriting them.
+Each committed new Run ID is retained in the private report before manifest
+publication. Final verification compares the entire manifest (including all Run
+IDs and period fields) both before and after public reopen. A failed manifest
+write cannot become verified merely because the SQLite rows survived. Recovery
+evidence retains the committed IDs and expected manifest; a recovery marker
+blocks another addressed attempt until explicit reconciliation. No automatic
+manifest repair or direct SQL is performed. Final backup remains available even
+when manifest verification fails. Reported action-phase and finalization times
+are separate; total elapsed time includes both, without extending UI actions.
+
 ## Service observations
 
 `service_events.classify_control` requires the observed presentation wrapper,
@@ -97,3 +109,11 @@ fixture was then made persistent across guide navigation with a presence
 assertion; that case and foreign-journal-scope rejection passed13.31s. No product
 budget was increased for test failures. The final reviewed source is verified
 independently; previous states are not relabeled as a final broad test rerun.
+
+Independent review of 0def01e found a reproducible manifest/Store consistency
+failure (R1) and incomplete elapsed-time accounting (R2). The correction rejects
+pre-lock manifest changes, preserves committed IDs on publication failure and
+requires full manifest equality across reopen; it adds three adversarial tests.
+Author validation after that correction: the two addressed/service modules,
+32 cases, passed in 130.63s. This is local synthetic validation, not a MAX run.
+The original negative review is retained; the corrected SHA needs re-review.

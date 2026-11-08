@@ -205,3 +205,72 @@ def test_foreign_preliminary_scope_stops_classification_without_guess(seeded):
     path.write_text(json.dumps({'records':{'legacy':{'scope':{'chat_id':'OTHER'},'state':'pending','journal_id':'legacy','failures':[]}}}))
     with pytest.raises(full.ExperimentError,match='historical_preliminary_chat_mismatch'):
         addressed.historical_controls(root)
+
+
+def test_manifest_write_failure_keeps_committed_run_unverified_and_blocks_retry(seeded,monkeypatch):
+    root,sha,state,plan,before,keys=seeded
+    original=addressed._json;failed=[]
+    def fail_once(path,value):
+        if Path(path)==root/'trial.json' and not failed:
+            failed.append(True);raise OSError('synthetic_manifest_write_failure')
+        return original(path,value)
+    monkeypatch.setattr(addressed,'_json',fail_once)
+    report,after=addressed.execute(root,plan,source_sha=sha,headless_control={},budget_s=120,operation_ms=6000)
+    assert failed and report['status']=='stopped' and not report['reopen_verified']
+    assert report['error']=='addressed_manifest_verification_mismatch'
+    disk=json.loads((root/'trial.json').read_text())
+    assert not set(report['run_ids']) & set(disk['run_ids'])
+    with managed_open(disk['storage_id'],profile_dir=root/'control') as store:
+        retained=snapshot(store,disk['run_ids']+report['run_ids'])
+    assert retained==after and retained['runs'][report['run_ids'][0]].status=='failed'
+    assert retained['messages']==before['messages']
+    folder=Path(report['report_file']).parent
+    assert (folder/'final-verified.sqlite3').exists()
+    assert json.loads((folder/'report.json').read_text())['run_ids']==report['run_ids']
+    recovery=json.loads((root/'addressed-recovery-required.json').read_text())
+    assert recovery['created_run_ids']==report['run_ids']
+    with pytest.raises(full.ExperimentError,match='addressed_manifest_recovery_required'):
+        addressed.execute(root,plan,source_sha=sha,headless_control={},budget_s=120)
+
+
+def test_manifest_added_before_gate_is_preserved_without_browser_or_write(seeded,monkeypatch):
+    root,sha,state,plan,before,keys=seeded;native=addressed.session_gate;added=[];browser_calls=[]
+    @contextmanager
+    def intervening(**kwargs):
+        with native(**kwargs):
+            info=json.loads((root/'trial.json').read_text())
+            scope=load_probe_config(Path(info['browser_workspace']))[2]
+            with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+                run=store.start_run(scope,'browser');store.finish_run(run,'succeeded',coverage_status='unknown')
+            info['run_ids'].append(run);added.append(run)
+            (root/'trial.json').write_text(json.dumps(info))
+            yield
+    monkeypatch.setattr(addressed,'session_gate',intervening)
+    monkeypatch.setattr(full,'browser_session',lambda *a,**k:browser_calls.append(1))
+    report,after=addressed.execute(root,plan,source_sha=sha,headless_control={},budget_s=120)
+    assert report['status']=='stopped' and report['error']=='addressed_manifest_changed_before_lock'
+    assert report['run_ids']==[] and not report['reopen_verified'] and after is None and not browser_calls
+    disk=json.loads((root/'trial.json').read_text())
+    assert disk['run_ids']==list(before['runs'])+added
+    with managed_open(disk['storage_id'],profile_dir=root/'control') as store:
+        retained=snapshot(store,disk['run_ids'])
+    assert retained['messages']==before['messages'] and retained['runs'][added[0]].status=='succeeded'
+
+
+def test_manifest_checked_again_after_reopen_and_elapsed_includes_finalization(seeded,monkeypatch):
+    import time
+    root,sha,state,plan,before,keys=seeded;native=addressed.snapshot;calls=[]
+    def mutate_after_second_snapshot(store,ids):
+        result=native(store,ids);calls.append(1)
+        if len(calls)==3:
+            # baseline, final snapshot, independent reopen snapshot
+            time.sleep(.025)
+            info=json.loads((root/'trial.json').read_text());info['requested_to']='2026-12-02T00:00:00+03:00'
+            (root/'trial.json').write_text(json.dumps(info))
+        return result
+    monkeypatch.setattr(addressed,'snapshot',mutate_after_second_snapshot)
+    report,after=addressed.execute(root,plan,source_sha=sha,headless_control={},budget_s=120,operation_ms=6000)
+    assert len(calls)==3 and report['status']=='stopped' and not report['reopen_verified']
+    assert report['error']=='addressed_manifest_verification_mismatch'
+    assert report['finalization_elapsed_s']>=.025
+    assert report['elapsed_s']==report['action_phase_elapsed_s']+report['finalization_elapsed_s']

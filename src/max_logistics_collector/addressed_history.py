@@ -99,6 +99,8 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
     full.ensure_reviewed_source(source_sha)
     root = full._outside(root); check_private(root)
     info = json.loads((root/'trial.json').read_text(encoding='utf-8'))
+    recovery_file = root/'addressed-recovery-required.json'
+    if recovery_file.exists(): raise ExperimentError('addressed_manifest_recovery_required')
     browser = Path(info['browser_workspace']); check_private(browser/'browser-profile')
     config, contract, scope, offset = load_probe_config(browser)
     if scope.chat_id != info['chat_id'] or config['chat_title'] != info['chat_title'] or info['ui_offset'] != '+03:00' or offset.utcoffset(None) != timedelta(hours=3):
@@ -126,6 +128,11 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
     try:
       with session_gate(profile_dir=browser, mode='maintenance', timeout=0):
        with managed_open(info['storage_id'], profile_dir=root/'control') as store:
+        # The initial read is only for admission/configuration. Never overwrite a
+        # manifest changed before these exclusive locks were acquired.
+        if json.loads((root/'trial.json').read_text(encoding='utf-8')) != info:
+            raise ExperimentError('addressed_manifest_changed_before_lock')
+        if recovery_file.exists(): raise ExperimentError('addressed_manifest_recovery_required')
         if Path(store.storage_identity()['active']['path']).resolve() != (root/'messages.sqlite3').resolve(): raise ExperimentError('addressed_active_path_mismatch')
         before=snapshot(store, info['run_ids'])
         if any(r.status=='running' for r in before['runs'].values()): raise ExperimentError('addressed_running_run')
@@ -136,8 +143,12 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
         report['historical_structure_counts']=dict(Counter(v['classification'].get('event_type','unknown') for v in controls));persist()
         def begin(stage, requested):
             nonlocal active
+            if json.loads((root/'trial.json').read_text(encoding='utf-8')) != info:
+                raise ExperimentError('addressed_manifest_changed_before_run')
             active=store.start_run(scope,'browser',requested);info['run_ids'].append(active);report['run_ids'].append(active)
-            report['stage']=stage;_json(root/'trial.json',info);persist()
+            # Keep the committed ID as recovery evidence before a manifest write
+            # can fail. No automatic repair or blind second write is attempted.
+            report['stage']=stage;persist();_json(root/'trial.json',info)
         def observed(observation):
             result=store.observe(active,observation.key.source_message_id,observation)
             report['saved_observations']=report.get('saved_observations',0)+1
@@ -231,7 +242,7 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
             try:report['browser_closed']=page.is_closed()
             except Exception:pass
     finally:
-        report['elapsed_s']=time.monotonic()-start
+        report['action_phase_elapsed_s']=time.monotonic()-start
         report['stop_reason']='overall_deadline' if time.monotonic()>=deadline else report.get('error')
         if 'adapter' in locals():report.update(copy_calls=adapter.copy_calls,ui_operations=getattr(adapter,'ui_operations',{}))
         persist()
@@ -239,12 +250,23 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
         if before is not None and not report.get('storage_uncertain'):
             with managed_open(info['storage_id'],profile_dir=root/'control') as store:
                 final=snapshot(store,info['run_ids']);proof=store.backup_to(folder/'final-verified.sqlite3',timeout=30);_json(folder/'final-backup.json',asdict(proof))
+                if json.loads((root/'trial.json').read_text(encoding='utf-8')) != info:
+                    raise ExperimentError('addressed_manifest_verification_mismatch')
             with managed_open(info['storage_id'],profile_dir=root/'control') as store:
                 if snapshot(store,info['run_ids'])!=final:raise ExperimentError('addressed_public_reopen_mismatch')
+                if json.loads((root/'trial.json').read_text(encoding='utf-8')) != info:
+                    raise ExperimentError('addressed_manifest_verification_mismatch')
             report.update(reopen_verified=True,before_count=len(before['messages']),after_count=len(final['messages']),added_messages=len(set(final['messages'])-set(before['messages'])))
             if failure is None:report.update(status='finished_addressed_unknown',stage='finished')
             persist()
     except BaseException as error:
-        report.update(status='stopped',stage='final_backup_and_reopen',error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error))
+        report.update(status='stopped',stage='final_backup_and_reopen',reopen_verified=False,error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error))
+        if report['run_ids']:
+            _json(recovery_file,{'reason':str(error),'report':str(folder/'report.json'),
+                'expected_manifest':info,'created_run_ids':report['run_ids']})
         diag.failure('final_backup_and_reopen',error);persist()
+    finally:
+        report['elapsed_s']=time.monotonic()-start
+        report['finalization_elapsed_s']=report['elapsed_s']-report['action_phase_elapsed_s']
+        persist()
     return report,final
