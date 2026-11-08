@@ -51,6 +51,12 @@ pending with an explicit reason. Durable payload persistence does not manufactur
 durable source identity. Cross-browser/restart reconciliation is deliberately
 unavailable without independent new identity evidence.
 
+Bind the journal to the verified managed storage ID, generation and pinned active
+file identity. Check this actual Store identity before every retry/promotion;
+matching local run IDs or scopes in another database are insufficient. Nonempty
+unbound legacy journals are refused, not silently adopted. Identity reads are
+detached and revoked after managed close.
+
 Persist the confirmed key, confirmation time and original run/event intent before
 public Store.observe. Its existing exact retry idempotency reconciles a committed
 write if the journal status update was interrupted; no browser input is needed

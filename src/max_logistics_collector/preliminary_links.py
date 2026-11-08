@@ -24,6 +24,18 @@ class PreliminaryJournal:
         else:
             self.data={'format':1,'records':{}};self.flush()
 
+    def bind(self,store):
+        identity=store.storage_identity()
+        previous=self.data.get('storage_identity')
+        if previous is None:
+            if self.data['records']:raise ExperimentError('unbound_preliminary_journal')
+            self.data['storage_identity']=identity;self.flush()
+        elif previous!=identity:raise ExperimentError('preliminary_storage_identity_mismatch')
+
+    def assert_store(self,store):
+        if self.data.get('storage_identity')!=store.storage_identity():
+            raise ExperimentError('preliminary_storage_identity_mismatch')
+
     def flush(self):
         _json(self.path,self.data)
 
@@ -37,6 +49,7 @@ class PreliminaryJournal:
         records[token]['failures'].append(reason);self.flush()
 
     def promote(self,token,key,store,run_id):
+        self.assert_store(store)
         record=self.data['records'][token]
         if asdict(key)|record['scope']!=asdict(key):
             raise ExperimentError('preliminary_scope_mismatch')
@@ -54,7 +67,10 @@ class PreliminaryJournal:
             AuthorReading(**record['author']) if record['author'] else None,
             MessageTimeReading(**record['message_time']))
         store.observe(record['run_id'],'preliminary-'+token,observation)
-        record['state']='resolved';self.flush()
+        record['state']='resolved'
+        try:self.flush()
+        except BaseException:
+            record['state']='promoting';raise
 
     def pending(self):
         return {k:v for k,v in self.data['records'].items() if v['state']!='resolved'}
@@ -64,6 +80,7 @@ class PreliminaryLinks:
     """Only exact live-node addressed retries; no text/time reacquisition."""
     def __init__(self,adapter,journal,store,run_id,*,save=lambda progress:None):
         self.adapter=adapter;self.journal=journal;self.store=store;self.run_id=run_id;self.save=save
+        journal.bind(store)
         self.owner=str(uuid4());self.bindings={};self.anchor=None;self.closed=False
         self.progress={'cards_viewed':0,'confirmed_messages':0,'preliminary_records':len(journal.pending()),'processing_errors':0}
         self.viewed=set();self.confirmed=set()
@@ -141,6 +158,7 @@ class PreliminaryLinks:
         return True
 
     def retry(self,token):
+        self.journal.assert_store(self.store)
         record=self.journal.data['records'][token]
         if record['state']=='resolved':return MessageKey(**record['key'])
         if record['state']=='promoting':

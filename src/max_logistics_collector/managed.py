@@ -46,6 +46,13 @@ class _ManagedStore(Store):
         if not self._active:
             raise StorageError('Managed Store is outside its lifetime')
 
+    def storage_identity(self):
+        """Detached identity of this verified, pinned managed storage session."""
+        self._check_active()
+        descriptor=self._owner._descriptor
+        return {'storage_id':descriptor.storage_id,'generation':descriptor.generation,
+                'active':asdict(descriptor.active)}
+
     def backup_to(self, staging_path, *, timeout=5.0):
         """Verified standalone copy using this session's already held gate."""
         self._check_active()

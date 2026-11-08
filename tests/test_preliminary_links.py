@@ -184,3 +184,91 @@ def test_unknown_native_click_outcome_is_not_locally_swallowed(setup,monkeypatch
         monkeypatch.setattr(adapter,'_copy_key',uncertain)
         with pytest.raises(BrowserTimeout):collect(adapter,store,run)
         assert not handler.journal.pending() and not store.list_run_observations(run)
+
+def test_promoting_journal_rejects_other_database_with_same_scope_and_run(setup,monkeypatch):
+    from max_logistics_collector.storage import open_store
+    from max_logistics_collector.managed import bootstrap_store
+    with local(setup) as (adapter,handler,store,run,root,progress):
+        collect(adapter,store,run);token=next(iter(handler.journal.pending()))
+        original=store.observe
+        def committed(*args):
+            original(*args);raise StorageError('synthetic_lost_commit_result')
+        monkeypatch.setattr(store,'observe',committed)
+        with pytest.raises(StorageError):handler.retry(token)
+        key=MessageKey(**handler.journal.data['records'][token]['key'])
+        other=root.parent/'other-storage';private_directory(other,exclusive=True)
+        with open_store(other/'messages.sqlite3',create=True):pass
+        descriptor=bootstrap_store(other/'messages.sqlite3',profile_dir=other/'control')
+        with managed_open(descriptor.storage_id,profile_dir=other/'control') as foreign:
+            foreign_run=foreign.start_run(adapter.scope,'browser',adapter.period)
+            assert foreign_run==run
+            with pytest.raises(Exception,match='storage_identity_mismatch'):
+                handler.journal.promote(token,key,foreign,foreign_run)
+            assert not foreign.list_run_observations(foreign_run)
+            assert handler.journal.data['records'][token]['state']=='promoting'
+            foreign.finish_run(foreign_run,'succeeded',coverage_status='unknown')
+        monkeypatch.setattr(store,'observe',original)
+        assert handler.retry(token)==key
+
+
+@pytest.mark.parametrize('field',['generation','active'])
+def test_changed_storage_generation_or_file_refuses_retry_before_input(setup,monkeypatch,field):
+    with local(setup) as (adapter,handler,store,run,root,progress):
+        collect(adapter,store,run);token=next(iter(handler.journal.pending()))
+        identity=store.storage_identity()
+        if field=='generation':identity[field]+=1
+        else:identity['active']['file_id']='changed'
+        monkeypatch.setattr(store,'storage_identity',lambda:identity)
+        before=adapter.page.evaluate('window.copiedCards.slice()')
+        with pytest.raises(Exception,match='storage_identity_mismatch'):handler.retry(token)
+        assert adapter.page.evaluate('window.copiedCards')==before
+
+
+def test_managed_identity_is_detached_and_revoked_after_close(setup):
+    root,browser,sha,state=setup
+    info=json.loads((root/'trial.json').read_text())
+    with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        identity=store.storage_identity()
+        assert identity['storage_id']==info['storage_id']
+        identity['active']['path']='mutated copy'
+        assert store.storage_identity()['active']['path']!='mutated copy'
+    with pytest.raises(StorageError):store.storage_identity()
+
+
+def test_legacy_unbound_nonempty_journal_is_not_silently_adopted(setup):
+    root,browser,sha,state=setup
+    info=json.loads((root/'trial.json').read_text())
+    path=root/'unbound-journal.json'
+    path.write_text(json.dumps({'format':1,'records':{'old':{'state':'promoting'}}}))
+    journal=PreliminaryJournal(path)
+    with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        with pytest.raises(Exception,match='unbound_preliminary_journal'):journal.bind(store)
+
+
+def test_journal_resolution_failure_keeps_reconcilable_intent(setup,monkeypatch):
+    with local(setup) as (adapter,handler,store,run,root,progress):
+        collect(adapter,store,run);token=next(iter(handler.journal.pending()))
+        original=handler.journal.flush
+        def fail_resolved():
+            if handler.journal.data['records'][token]['state']=='resolved':raise OSError('synthetic_resolution_flush')
+            return original()
+        monkeypatch.setattr(handler.journal,'flush',fail_resolved)
+        with pytest.raises(OSError):handler.retry(token)
+        assert handler.journal.data['records'][token]['state']=='promoting'
+        assert PreliminaryJournal(root/'preliminary.json').data['records'][token]['state']=='promoting'
+        before=adapter.page.evaluate('window.copiedCards.slice()')
+        monkeypatch.setattr(handler.journal,'flush',original)
+        key=handler.retry(token)
+        assert len(store.list_run_observations(run))==3 and len(store.list_versions(key))==1
+        assert adapter.page.evaluate('window.copiedCards')==before
+        assert not PreliminaryJournal(root/'preliminary.json').pending()
+
+
+def test_legacy_without_handler_still_stops_at_failed_middle_menu(setup):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    with local(setup) as (adapter,handler,store,run,root,progress):
+        adapter.link_handler=None
+        with pytest.raises(BrowserTimeout):collect(adapter,store,run)
+        assert len(store.list_run_observations(run))==1
+        assert adapter.page.evaluate('window.copiedCards')==['REPLY','SOURCE']
+        assert not handler.journal.pending()
