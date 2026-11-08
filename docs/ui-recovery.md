@@ -142,3 +142,16 @@ intermediate run and the first review's 23 cases are evidence of their earlier
 states, not claimed as rerun on this revision. Independent verification of the
 new exact commit is required before a real headless launch. The old five deadline
 failures retain unknown causes; successful local recovery does not resolve them.
+
+
+The second review (3d9e3c0) independently reproduced two further blockers: auth
+appearing between native menu-trigger and copy-item inputs, and a foreign quote
+highlight accepted after a pre-native timeout. That SHA also was not used in MAX.
+Copy now guards each sub-action; quote-marker acceptance requires completed native
+input on the pinned quote source. A real post-effect timeout still completes
+without replay. The negative reviews remain part of the evidence history.
+
+Author verification of the second revision: all 30 focused recovery cases passed,
+including auth-plus-menu, pre-input foreign highlight rejection, and quote
+timeout-after-native-effect without replay. The previous 27+2 and reviewer runs
+remain scoped to 3d9e3c0; they are not relabeled as runs of this revision.

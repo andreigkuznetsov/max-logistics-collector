@@ -439,7 +439,14 @@ class BrowserAdapter:
             nonlocal stage
             stage = name
             self._event(name)
-            return callback()
+            if self.recovery_enabled:
+                from .history_reply_probe import require_authenticated
+                from .reply_author import ReplyAuthorResolver
+                require_authenticated(self.page);ReplyAuthorResolver(self).safe();check_target()
+            result=callback()
+            if self.recovery_enabled:
+                require_authenticated(self.page);ReplyAuthorResolver(self).safe()
+            return result
         timeline = self._timeline()
         marked = node.evaluate('''(node, token) => {
             if (!node.isConnected || node.hasAttribute('data-e1-copy-target')) return false;

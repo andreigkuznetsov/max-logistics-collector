@@ -94,6 +94,9 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                             if not isinstance(error,TimeoutError):raise
                     count=adapter._timeline().locator(adapter.contract.message).filter(has=page.locator(TARGET_BUBBLE)).count()
                     if count>1:raise UITargetLost('quote_destination_ambiguous',1)
+                    if count==1 and not input_evidence.confirmed():
+                        from .ui_recovery import UIUnsafe
+                        raise UIUnsafe('quote_destination_not_owned_native_input')
                     return True if count==1 else None
                 try:run_ui(adapter,'quote_transition',action,probe,lambda error:(input_evidence.require_retry_safe(),guard(),resolver.safe()))
                 finally:input_evidence.close()

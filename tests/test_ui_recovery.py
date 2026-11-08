@@ -363,3 +363,54 @@ def test_unconfirmed_author_lookup_does_not_add_store_observation(setup,monkeypa
         assert not store.list_run_observations(enriched)
         assert all(value['result']=='unconfirmed' for value in outcomes)
         assert before=={key:store.get_message(key) for key in keys}
+
+
+def test_auth_appearing_with_open_menu_blocks_copy_item_input(setup):
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter)
+        adapter.page.evaluate("""()=>{
+          window.copiedAfterAuth=0;
+          document.addEventListener('click',e=>{
+            if(e.target.closest('.messageControls button:not([aria-label])')){
+              const p=document.createElement('input');p.type='password';document.body.append(p);
+            }
+            if(e.target.closest('[role=menu] button'))window.copiedAfterAuth++;
+          },true);
+        }""")
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:
+            with pytest.raises(Exception,match='manual_auth'):adapter._copy_key(node)
+        finally:node.dispose()
+        assert adapter.page.evaluate('window.copiedAfterAuth')==0
+        assert adapter.page.evaluate('window.sourceInputs')==1
+
+
+def test_foreign_quote_highlight_after_pre_input_timeout_is_rejected(setup,monkeypatch):
+    from playwright.sync_api import ElementHandle,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);original=ElementHandle.click
+        adapter.page.evaluate("()=>{window.nativeQuoteInputs=0;document.querySelector('.history button.mark').onclick=()=>window.nativeQuoteInputs++;}")
+        def click(self,*args,**kwargs):
+            if self.evaluate('n=>n.matches("button.mark")'):
+                adapter.page.evaluate("()=>{document.querySelectorAll('.history .messageWrapper')[2].querySelector('.bubble').classList.add('bubble--highlighted');}")
+                raise TimeoutError('before native quote input')
+            return original(self,*args,**kwargs)
+        monkeypatch.setattr(ElementHandle,'click',click)
+        with pytest.raises(UIUnsafe,match='quote_destination_not_owned_native_input'):
+            confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',guard=lambda:None)
+        assert adapter.page.evaluate('window.nativeQuoteInputs')==0
+
+
+def test_quote_timeout_after_native_effect_is_not_replayed(setup,monkeypatch):
+    from playwright.sync_api import ElementHandle,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);original=ElementHandle.click;calls=[]
+        def click(self,*args,**kwargs):
+            quote=self.evaluate('n=>n.matches("button.mark")')
+            result=original(self,*args,**kwargs)
+            if quote:calls.append(1);raise TimeoutError('after native quote effect')
+            return result
+        monkeypatch.setattr(ElementHandle,'click',click)
+        reading=confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',guard=lambda:None)
+        assert reading['state']=='confirmed' and reading['source'].source_message_id=='SOURCE'
+        assert len(calls)==1
