@@ -556,3 +556,18 @@ eeacf85b789ddcc7a1425585f773177bb2139afd; baseline/counter3(#37/#22/#45) и вс
 Новые orchestration states, границы и взаимодействие браузера/Store/отчёта требуют
 независимого feature review и досрочной системной delta-проверки до реального
 исполнения. План не считается завершённой проверкой и не сбрасывает историю.
+
+## Итог первой проверки полного обхода
+
+Независимые проверяющие `/root/full_history_feature_review` и
+`/root/full_history_system_delta` завершили перепроверку runtime SHA
+`0c34d1061641ee8cb701b858d41be060a578a2a5` (completed, удаления не заявляется).
+Полные отчёты: [feature](https://github.com/andreigkuznetsov/max-logistics-collector/pull/60#pullrequestreview-5817191579),
+[system delta](https://github.com/andreigkuznetsov/max-logistics-collector/pull/60#pullrequestreview-5817191531).
+Первые отрицательные раунды сохранены, новые результаты не подменяют прежние.
+Это ограниченная delta к зависимому PR59, не аудит будущего merge/release commit.
+Реальный запуск остановлен в первом проходе, частичные данные и reopen сохранены;
+подробности/границы — [full-history](full-history.md#фактический-первый-запуск).
+Main повторно получена из origin и остаётся eeacf85b789ddcc7a1425585f773177bb2139afd;
+учитываемые #37/#22/#45=3, открытые PR53/55/59/60 не считаются слитыми.
+История и счётчик не обнуляются, regular collection не принимается.
