@@ -36,7 +36,7 @@ class SafeReplyAdapter(QuoteProbeAdapter):
         return super()._copy_key(node)
 
 
-def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll_limit=28):
+def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll_limit=28,priority_ids=()):
     if not 30<=budget_s<=600 or not 0<=scroll_limit<=28:raise ExperimentError('reply_session_limits')
     root=_outside(root);browser_root=_outside(browser_root)
     check_private(root);check_private(browser_root/'browser-profile');ensure_reviewed_source(source_sha)
@@ -45,9 +45,6 @@ def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll
     if scope.chat_id!=info['chat_id']:raise ExperimentError('reply_session_scope_mismatch')
     fields=('message','day','text','clock','author','menu_button','chat_title','context_target','context_media')
     contract=replace(contract,**{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f)) for f in fields if getattr(contract,f) is not None},timeline='.history .scrollListScrollable')
-    # Observed own media/caption structure; never a media block inside a quote.
-    own_body='.bubble > .bubbleContent:not(.bubbleContent .bubbleContent)'
-    contract=replace(contract,context_media=own_body+' > .media',context_target=own_body+' > .text')
     attempts=root/'reply-attempts';private_directory(attempts)
     past=[json.loads(p.read_text(encoding='utf-8')) for p in attempts.glob('*/report.json')]
     used=sum(bool(p.get('browser_launch_invoked')) for p in past)
@@ -70,6 +67,12 @@ def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll
         keys=sorted((k for k,m in baseline['messages'].items() if period.requested_from<=_local(m,offset)<period.requested_to),
                     key=lambda k:(_local(baseline['messages'][k],offset),k.source_message_id))
         if len(keys)!=expected_count:raise ExperimentError('reply_expected_set_count_changed')
+        if (not isinstance(priority_ids,(tuple,list)) or any(not isinstance(v,str) for v in priority_ids) or
+            len(priority_ids)!=len(set(priority_ids)) or
+            any(v not in {k.source_message_id for k in keys} for v in priority_ids)):
+            raise ExperimentError('reply_priority_not_existing_unique_set')
+        rank={value:index for index,value in enumerate(priority_ids)}
+        keys.sort(key=lambda k:rank.get(k.source_message_id,len(rank)))
         if any(baseline['messages'][k].current_version.text is None for k in keys):raise ExperimentError('reply_saved_text_unavailable')
         before=snapshot_relations(store,keys)
         save('baseline.json',{'keys':[asdict(k) for k in keys],'main_counts':{'messages':len(baseline['messages']),'observations':sum(map(len,baseline['observations'].values())),'versions':sum(map(len,baseline['versions'].values()))},
@@ -142,10 +145,11 @@ def main(argv=None):
     parser=_Parser(allow_abbrev=False)
     parser.add_argument('--root',type=Path,required=True);parser.add_argument('--browser-root',type=Path,required=True)
     parser.add_argument('--source-sha',required=True)
+    parser.add_argument('--prioritize-message',action='append',default=[])
     try:
         args=parser.parse_args(argv)
         if os.environ.get('DEBUG') or os.environ.get('PWDEBUG'):raise ExperimentError('debug_logging_forbidden')
-        directory,report=execute(args.root,args.browser_root,source_sha=args.source_sha)
+        directory,report=execute(args.root,args.browser_root,source_sha=args.source_sha,priority_ids=tuple(args.prioritize_message))
         print(json.dumps({'status':report['status'],'passes':len(report['passes']),'reopen':report.get('reopen_verified',False)}));return 0
     except (Exception,KeyboardInterrupt,BaseExceptionGroup):
         print(json.dumps({'status':'stopped','code':'reply_session_stopped'}));return 1

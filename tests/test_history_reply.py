@@ -249,6 +249,25 @@ def test_full_store_session_two_passes_native_ui_and_reopen(stored_scenario):
     assert state['closed'] and not state['draft_after']
 
 
+def test_explicit_priority_changes_order_not_set_or_two_pass_results(stored_scenario):
+    import json
+    session,workspace,browser,sha,state,*_=stored_scenario
+    directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90,priority_ids=('REPLY','SOURCE'))
+    assert report['status']=='completed' and report['reopen_verified']
+    for number in (1,2):
+        rows=json.loads((directory/f'pass-{number}-outcomes.json').read_text())
+        assert [r['key'] for r in rows]==['REPLY','SOURCE','DUPLICATE']
+        assert rows[0]['source']=='SOURCE'
+
+
+@pytest.mark.parametrize('ids',[('MISSING',),('REPLY','REPLY'),None,(['REPLY'],)])
+def test_priority_cannot_drop_or_duplicate_set_or_start_browser(stored_scenario,ids):
+    session,workspace,browser,sha,state,*_=stored_scenario
+    with pytest.raises(Exception,match='reply_priority_not_existing_unique_set'):
+        session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30,priority_ids=ids)
+    assert 'page' not in state
+
+
 def test_navigation_restored_draft_stops_before_any_menu_input(stored_scenario):
     session,workspace,browser,sha,state,*_=stored_scenario
     state['draft_on_navigation']=True
@@ -260,6 +279,7 @@ def test_navigation_restored_draft_stops_before_any_menu_input(stored_scenario):
 
 def test_media_caption_reuses_native_context_and_full_fresh_identity(stored_scenario):
     session,workspace,browser,sha,state,*_=stored_scenario
+    configure_synthetic_media_contract(browser)
     state['media_controls_without_menu']=True
     directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90)
     assert report['status']=='completed' and report['reopen_verified']
@@ -269,6 +289,7 @@ def test_media_caption_reuses_native_context_and_full_fresh_identity(stored_scen
 
 def test_nested_quote_media_does_not_select_caption_strategy(stored_scenario):
     session,workspace,browser,sha,state,*_=stored_scenario
+    configure_synthetic_media_contract(browser)
     state['nested_media']=True
     directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90)
     assert report['status']=='completed' and state['caption_context_clicks']==0
@@ -278,6 +299,7 @@ def test_nested_quote_media_does_not_select_caption_strategy(stored_scenario):
 def test_native_media_target_caption_failure_stops_without_wrong_pair(stored_scenario,mode):
     from max_logistics_collector.managed import managed_open
     session,workspace,browser,sha,state,sid,base,baseline,keys=stored_scenario
+    configure_synthetic_media_contract(browser)
     state['source_caption_failure']=mode
     with pytest.raises(Exception):
         session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
@@ -286,6 +308,15 @@ def test_native_media_target_caption_failure_stops_without_wrong_pair(stored_sce
         rec=store.get_reply_relation(keys[0]);assert rec.current is None
         assert rec.latest.reading.state=='failed'
     if mode=='replaced':assert state['source_replaced']
+
+
+def configure_synthetic_media_contract(browser):
+    """Optional existing adapter strategy, never edit the real profile config."""
+    import json
+    path=browser/'dom-contract.json';contract=json.loads(path.read_text())
+    own='.bubble > .bubbleContent:not(.bubbleContent .bubbleContent)'
+    contract.update(context_media=own+' > .media',context_target=own+' > .text')
+    path.write_text(json.dumps(contract))
 
 
 @pytest.mark.parametrize('failure',['missing_target','replace_source_on_menu'])
