@@ -155,3 +155,27 @@ Author verification of the second revision: all 30 focused recovery cases passed
 including auth-plus-menu, pre-input foreign highlight rejection, and quote
 timeout-after-native-effect without replay. The previous 27+2 and reviewer runs
 remain scoped to 3d9e3c0; they are not relabeled as runs of this revision.
+
+
+## First real headless admission result
+
+The first real launch on abcbfeb stopped in initial navigation, before the gate
+and before any collection run or message write. The first copy attempt exhausted
+its slice before native controls input; native event evidence was empty. A Python
+pre-call flag nevertheless marked input started, so restoration rejected a retry
+as copy_native_input_state_unconfirmed. This is a confirmed false-stop defect,
+not evidence that headless MAX is incompatible, and not a Playwright click timeout.
+Browser closed normally; protected source DB hashes/metadata were unchanged.
+The user requested a local correction, independent review and one headless retry.
+
+Copy ownership now uses actual pointer input evidence for both controls and
+context paths. Calling the wrapper or failing a guard/deadline before click cannot
+claim input. A recorded partial input still stops; no blind replay is permitted.
+Budgets are unchanged. Full real-run materials remain private; coverage is unknown.
+
+Local correction checks: 32 focused cases passed, then two added context-input
+(before-native timeout / after-native-effect timeout) cases passed separately.
+The same pre-native regression executed with the previous abcbfeb copy method
+failed as expected with copy_native_input_state_unconfirmed; the current method
+passes and actual partial-input failure still stops. This isolates the new false
+flag defect and does not explain the five historical deadline failures.

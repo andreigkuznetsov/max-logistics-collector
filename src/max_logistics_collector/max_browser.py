@@ -483,10 +483,6 @@ class BrowserAdapter:
                 raise ExperimentError('message_target_not_unique')
 
         interaction = None
-        input_state={'started':False,'completed':False}
-        def native(callback):
-            input_state['started']=True
-            result=callback();input_state['completed']=True;return result
         media_context = False
         use_controls = bool(self.contract.menu_button)
 
@@ -496,7 +492,7 @@ class BrowserAdapter:
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
             # Never reuse an action left by a prior, uncertain menu opening.
             opened=any(item.nth(i).is_visible() for i in range(item.count()))
-            owned=self.recovery_enabled and (input_state['started'] or (interaction is not None and interaction.evaluate('s=>s.inputStarted')))
+            owned=self.recovery_enabled and (interaction is not None and interaction.evaluate('s=>s.inputStarted'))
             if opened and not owned:raise ExperimentError('copy_menu_already_open')
             for attempt in range(0 if opened else (1 if self.recovery_enabled else 3)):
                 check_target()
@@ -515,11 +511,11 @@ class BrowserAdapter:
                             if hit is None:
                                 raise ExperimentError('context_target_not_unique')
                             check_target()
-                            native(lambda:action('context_click', lambda: hit.click(button='right', timeout=remaining())))
+                            action('context_click', lambda: hit.click(button='right', timeout=remaining()))
                         finally:
                             region.dispose()
                     else:
-                        native(lambda:action('context_click', lambda: hit.click(button='right', timeout=remaining())))
+                        action('context_click', lambda: hit.click(button='right', timeout=remaining()))
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
@@ -543,7 +539,7 @@ class BrowserAdapter:
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
-                    native(lambda:action('controls_click', lambda: buttons.click(timeout=attempt_remaining())))
+                    action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_controls_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
@@ -582,23 +578,22 @@ class BrowserAdapter:
                 media_context=node.evaluate('(n,s)=>n.querySelector(s)!==null',self.contract.context_media)
                 if media_context:use_controls=False
             self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
-            if use_controls:
-                interaction = node.evaluate_handle('''(node, selector) => {
-                    const state = {inputStarted: false,inputCompleted:false};
-                    const input = event => {
-                        const button = event.target instanceof Element && event.target.closest(selector);
-                        if (button && node.contains(button)){state.inputStarted=true;if(event.type==='click'||event.type==='pointerup')state.inputCompleted=true;}
-                    };
-                    node.addEventListener('pointerdown', input, true);
-                    node.addEventListener('pointerup', input, true);
-                    node.addEventListener('click', input, true);
-                    state.stop = () => {
-                        node.removeEventListener('pointerdown', input, true);
-                        node.removeEventListener('pointerup', input, true);
-                        node.removeEventListener('click', input, true);
-                    };
-                    return state;
-                }''', self.contract.menu_button)
+            interaction = node.evaluate_handle('''(node, selector) => {
+                const state = {inputStarted: false,inputCompleted:false};
+                const input = event => {
+                    const button = event.target instanceof Element && (selector ? event.target.closest(selector) : event.target);
+                    if (button && node.contains(button)){state.inputStarted=true;if(event.type==='click'||event.type==='pointerup')state.inputCompleted=true;}
+                };
+                node.addEventListener('pointerdown', input, true);
+                node.addEventListener('pointerup', input, true);
+                node.addEventListener('click', input, true);
+                state.stop = () => {
+                    node.removeEventListener('pointerdown', input, true);
+                    node.removeEventListener('pointerup', input, true);
+                    node.removeEventListener('click', input, true);
+                };
+                return state;
+            }''', self.contract.menu_button if use_controls else None)
             runner=None
             if self.recovery_enabled:
                 from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost
@@ -611,8 +606,8 @@ class BrowserAdapter:
                     item=self.page.get_by_text('Скопировать ссылку на сообщение',exact=True)
                     menus=self.page.locator('[role="menu"]')
                     visible=[menus.nth(i) for i in range(menus.count()) if menus.nth(i).is_visible()]
-                    owned=input_state['started'] or (interaction is not None and interaction.evaluate('s=>s.inputStarted'))
-                    completed=input_state['completed'] or (interaction is not None and interaction.evaluate('s=>s.inputCompleted'))
+                    owned=interaction is not None and interaction.evaluate('s=>s.inputStarted')
+                    completed=interaction is not None and interaction.evaluate('s=>s.inputCompleted')
                     if owned and not completed:raise UIUnsafe('copy_native_input_state_unconfirmed')
                     if visible and not owned:raise UIUnsafe('copy_foreign_menu')
                     if len(visible)>1:raise UIUnsafe('copy_menu_not_unique')
@@ -641,8 +636,8 @@ class BrowserAdapter:
         except BaseException as error:
             error.copy_failure_stage=stage
             if self.recovery_enabled:
-                error.copy_owned_input=input_state['started']
-                error.copy_input_completed=input_state['completed']
+                error.copy_owned_input=False
+                error.copy_input_completed=False
                 if interaction is not None:
                     try:
                         error.copy_owned_input=interaction.evaluate('s=>s.inputStarted')

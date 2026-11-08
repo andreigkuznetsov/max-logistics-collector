@@ -414,3 +414,72 @@ def test_quote_timeout_after_native_effect_is_not_replayed(setup,monkeypatch):
         reading=confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',guard=lambda:None)
         assert reading['state']=='confirmed' and reading['source'].source_message_id=='SOURCE'
         assert len(calls)==1
+
+
+def test_pre_native_deadline_does_not_mark_click_started_or_block_retry(setup,monkeypatch):
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);original=adapter._event;failed=[]
+        def event(stage,**data):
+            original(stage,**data)
+            if stage=='controls_click' and not failed:
+                assert adapter.page.evaluate('window.sourceInputs')==0
+                failed.append(True)
+                raise UIFieldUnavailable('ui_attempt_deadline')
+        monkeypatch.setattr(adapter,'_event',event)
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:key=adapter._copy_key(node)
+        finally:node.dispose()
+        assert key.source_message_id=='SOURCE' and failed
+        assert adapter.page.evaluate('window.sourceInputs')==1
+        assert 2<=adapter.ui_operations['copy_link']['attempts']<=3
+
+
+def test_actual_partial_native_input_still_stops_before_retry(setup,monkeypatch):
+    from playwright.sync_api import Locator,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);original=Locator.click;partial=[]
+        def click(self,*args,**kwargs):
+            if self.evaluate('n=>n.matches(".messageControls button:not([aria-label])")'):
+                partial.append(True);self.dispatch_event('pointerdown')
+                raise TimeoutError('after pointerdown, before completion')
+            return original(self,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',click)
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:
+            with pytest.raises(UIUnsafe,match='copy_native_input_state_unconfirmed'):adapter._copy_key(node)
+        finally:node.dispose()
+        assert len(partial)==1 and adapter.page.evaluate('window.sourceInputs')==0
+
+
+@pytest.mark.parametrize('when',['before','after'])
+def test_context_input_uses_native_evidence_for_retry_and_resume(setup,monkeypatch,when):
+    from dataclasses import replace
+    from playwright.sync_api import Locator,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter)
+        adapter.contract=replace(adapter.contract,menu_button=None,context_target=None,context_media=None)
+        adapter.page.evaluate(r"""()=>{
+          window.contextInputs=0;
+          document.querySelectorAll('.history .messageWrapper')[1].oncontextmenu=e=>{
+            e.preventDefault();window.contextInputs++;
+            const m=document.createElement('div');m.role='menu';
+            const b=document.createElement('button');
+            b.textContent='\u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435';
+            b.onclick=async()=>{await navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/SOURCE');m.remove();};
+            m.append(b);document.body.append(m);
+          };
+        }""")
+        original=Locator.click;failed=[]
+        def click(self,*args,**kwargs):
+            if kwargs.get('button')=='right' and not failed:
+                failed.append(True)
+                if when=='after':original(self,*args,**kwargs)
+                raise TimeoutError('injected '+when+' native context input')
+            return original(self,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',click)
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:key=adapter._copy_key(node)
+        finally:node.dispose()
+        assert key.source_message_id=='SOURCE' and failed
+        assert adapter.page.evaluate('window.contextInputs')==1
+        assert 2<=adapter.ui_operations['copy_link']['attempts']<=3
