@@ -344,3 +344,28 @@ an existing partial-save/global-stop regression. Before that frontier delta,
 26 continuation-boundary and existing full-history cases passed. Results are
 kept scoped to those source states; no broad final rerun or new independent
 review is claimed. Real continuation remains a separate authorized experiment.
+
+
+The first explicit continuation on3a0237d again passed the real headless gate,
+then stopped after86.43 seconds at frontier_reading_changed_during_link. The
+selected native menu and Copy Link actions completed; the post-copy OR check
+failed. Existing evidence does not distinguish loss of connection, changed day
+context, or changed fields. No particular cause (rerender, author or date) is
+established. The same Store retained219 unique messages/219 versions, with220
+observations after one overlapping sample. Public reopen and verified backups
+passed; browser closed; protected sources and original attempt artifacts matched.
+No complete history or author/quote enrichment is claimed.
+
+The follow-up delta preserves each post-copy comparison separately, exact before/
+after text-state, own-header and raw clock (also ASCII Unicode representation),
+day context, freshly copied canonical key, and a minimal DOM fragment. Evidence
+is written privately before the existing unsafe stop closes the browser. A failed
+reading or unavailable DOM is recorded explicitly. No mismatch is accepted, no
+retry/input is added, and no budget is increased. A synthetic changed-text case
+verified that the exact failed condition and payload exist while the browser is
+still open, followed by normal close and public reopen (1 passed15.71s). It does
+not prove which condition failed in MAX. Further real action awaits the user's
+answer, as requested for a new headless blocker.
+
+The affected positive older-frontier/full-period/reuse/reopen scenario also passed
+on this diagnostic delta (1 passed23.66s). No unrelated passed suites were rerun.

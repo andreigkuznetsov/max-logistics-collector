@@ -136,3 +136,35 @@ def test_resume_reply_metadata_uses_full_scope_not_two_equal_passes():
            '\u041e \u0432\u044b\u0433\u0440\u0443\u0437\u043a\u0435':[('key','value')]}
     annotate_history(fresh,report)
     assert '\u043d\u0435 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d' in dict(fresh['\u041e \u0432\u044b\u0433\u0440\u0443\u0437\u043a\u0435'])['\u0421\u0440\u0430\u0432\u043d\u0435\u043d\u0438\u0435 \u043f\u0440\u043e\u0445\u043e\u0434\u043e\u0432']
+
+
+def test_resume_mismatch_preserves_exact_comparison_before_browser_close(setup,monkeypatch):
+    root,browser,sha,state=setup
+    p=root/'full-scope.json';settings=json.loads(p.read_text());settings['first_key']['source_message_id']='OLDER';p.write_text(json.dumps(settings))
+    full.execute(root,source_sha=sha,recovery_enabled=False,pass_count=1,budget_s=90,scroll_limit=12,window_wait_ms=100)
+    cutoff=datetime.fromisoformat(json.loads((root/'trial.json').read_text())['requested_to'])
+    native=full.HistoryAdapter._copy_key;verify=full.HistoryAdapter._verify_frontier_reading;captured=[]
+    def changed(self,node):
+        key=native(self,node)
+        if self.period.requested_to<cutoff:
+            node.evaluate("n=>n.querySelector('.bubbleContent > .text').textContent+=' changed'")
+        return key
+    def check(self,*args):
+        try:return verify(self,*args)
+        except Exception:
+            files=list(self.diagnostics.directory.glob('frontier-comparison-*.json'))
+            assert len(files)==1 and not self.page.is_closed()
+            captured.append(json.loads(files[0].read_text()))
+            raise
+    monkeypatch.setattr(full.HistoryAdapter,'_copy_key',changed)
+    monkeypatch.setattr(full.HistoryAdapter,'_verify_frontier_reading',check)
+    report,data=full.execute(root,source_sha=sha,recovery_enabled=False,pass_count=1,budget_s=90,scroll_limit=12,window_wait_ms=100,resume=True)
+    assert report['status']=='stopped' and report['error']=='frontier_reading_changed_during_link'
+    assert report['browser_closed'] and report['reopen_verified'] and report['collected']==3
+    assert len(captured)==1
+    evidence=captured[0];assert evidence['checks']=={'connected':True,'same_day':True,'same_fields':False}
+    before=evidence['before']['fields'];after=evidence['after']['fields']
+    assert after['text']['value']==before['text']['value']+' changed'
+    assert before['raw_clock_ascii']==after['raw_clock_ascii']
+    assert evidence['key']['source_message_id']=='SOURCE'
+    assert evidence['dom']['html'] and evidence['before']['day']==evidence['after']['day']

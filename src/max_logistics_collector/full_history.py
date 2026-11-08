@@ -91,8 +91,7 @@ class HistoryAdapter(SafeReplyAdapter):
                         except Exception as error:
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
                             continue
-                        if not node.evaluate('n=>n.isConnected') or self._day_for(node)!=day or self._fields(node,day=day)!=fields:
-                            raise UIUnsafe('frontier_reading_changed_during_link')
+                        self._verify_frontier_reading(node,key,fields,day)
                         if self.link_handler is not None:self.link_handler.accepted(node,key)
                         if key not in sampled:
                             sampled.add(key)
@@ -112,6 +111,32 @@ class HistoryAdapter(SafeReplyAdapter):
             if self._timeline().inner_text()==before:
                 self._scroll_window(self._timeline())
         raise UIUnsafe('frontier_loading_step_limit')
+
+    def _verify_frontier_reading(self,node,key,fields,day):
+        """Preserve exact comparison evidence before a mismatch closes the browser."""
+        from .ui_recovery import UIUnsafe
+        def payload(value):
+            return {'text':asdict(value[0]),'own_header':value[1],'raw_clock':value[2],
+                'raw_clock_ascii':ascii(value[2])}
+        evidence={'stage':'frontier_post_copy_comparison','key':asdict(key),
+            'before':{'day':day.isoformat(),'fields':payload(fields)}}
+        connected=node.evaluate('n=>n.isConnected');after_day=None;after_fields=None
+        evidence['connected']=connected
+        if connected:
+            try:
+                after_day=self._day_for(node);after_fields=self._fields(node,day=day)
+            except Exception as error:
+                evidence['reading_error']={'type':type(error).__name__,'message':str(error)}
+        evidence['after']={'day':after_day.isoformat() if after_day is not None else None,
+            'fields':payload(after_fields) if after_fields is not None else None}
+        evidence['checks']={'connected':connected,'same_day':after_day==day,
+            'same_fields':after_fields==fields}
+        if all(evidence['checks'].values()):return
+        if self.diagnostics is not None:
+            try:evidence['dom']=node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,12000)})')
+            except Exception as error:evidence['dom_error']=type(error).__name__+': '+str(error)
+            _json(self.diagnostics.directory/('frontier-comparison-'+str(uuid4())+'.json'),evidence)
+        raise UIUnsafe('frontier_reading_changed_during_link')
 
     def _copy_key(self,node):
         require_authenticated(self.page)
