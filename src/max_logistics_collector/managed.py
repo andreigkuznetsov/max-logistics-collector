@@ -64,6 +64,10 @@ class _ManagedStore(Store):
         """Explicit v2→v3 extension; never automatic on open/import/report."""
         return self._verified_migration(backup_path, self._enable_terminal_catalog, timeout=timeout)
 
+    def enable_reply_relations(self,backup_path,*,timeout=30.0):
+        """Explicit additive v3→v4, after verified/reopened native backup."""
+        return self._verified_migration(backup_path,self._enable_reply_relations,timeout=timeout)
+
     def _verified_migration(self, backup_path, migrate, *, timeout):
         self._check_active()
         from .backup import _Deadline, _owned_connection

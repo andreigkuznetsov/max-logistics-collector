@@ -173,7 +173,13 @@ def workbook_for(sheets, generated_at):
         widths.update({'Сообщения':[7,16,16,25,72,54,36,66,28],
             'Рейсы':[15,54,28,28,18,18,30,30,30,18,30,30,30,18,65],
             'Требуют проверки':[15,54,28,85]})
-    for table_name,(name,rows) in zip(('MessagesTable','FlightCandidatesTable','ReviewQueueTable','ExportMetadata'),sheets.items()):
+    widths.update({'Ответы':[20,26,65,54,28,16,16,26,70,54,30,36],'Связи':[54,24,54,24,32,46,45,20,20,20,45,54]})
+    if len(sheets['Сообщения'][0])==11:
+        widths['Сообщения']=[7,16,16,25,72,54,36,66,38,54,32]
+        widths['Рейсы']=[15,54,28,28,18,18,30,30,30,18,30,30,30,18,65,32]
+    table_names={'Сообщения':'MessagesTable','Рейсы':'FlightCandidatesTable','Требуют проверки':'ReviewQueueTable','О выгрузке':'ExportMetadata','Ответы':'RepliesTable','Связи':'RelationsDiagnostics'}
+    for name,rows in sheets.items():
+        table_name=table_names[name]
         ws=wb.create_sheet(name);ws.sheet_view.showGridLines=False;ws.freeze_panes='C2' if name=='Сообщения' else 'A2'
         for i,row in enumerate(rows,1):
             for j,value in enumerate(row,1):
@@ -181,7 +187,7 @@ def workbook_for(sheets, generated_at):
                 cell.font=Font(name='Calibri',size=11,color='172B4D')
                 cell.alignment=Alignment(vertical='top',wrap_text=True)
                 if isinstance(value,date):cell.number_format='yyyy-mm-dd'
-                if isinstance(value,time):cell.number_format='hh:mm:ss' if name=='Сообщения' and (rows[i-1][-1]=='second' or value.second or value.microsecond) else 'hh:mm'
+                if isinstance(value,time):cell.number_format='hh:mm:ss' if (name=='Сообщения' and rows[i-1][-1]=='second') or value.second or value.microsecond else 'hh:mm'
                 if isinstance(value,str) and value.startswith('https://max.ru/c/'):
                     cell.hyperlink=value;cell.font=Font(name='Calibri',size=11,color='0563C1',underline='single')
             if i==1:
@@ -248,7 +254,7 @@ def write_register(sheets, output, *, generated_at):
     return output
 
 
-def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, manual_authors=False, diagnostics_output=None):
+def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, manual_authors=False, diagnostics_output=None, with_replies=False, formatting_accepted=False):
     """Reuse the explicit existing run manifest, managed owner and public snapshot.
 
     Registration metadata is checked only to bind the exact input path. All
@@ -265,6 +271,10 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
         catalog_imports=store.list_terminal_imports()
         saved=snapshot(store,info['run_ids'])
         if saved!=snapshot(store,info['run_ids']):raise RegisterError('source_snapshot_changed')
+        if with_replies:
+            from .reply_reporting import snapshot_relations
+            relation_bundle=snapshot_relations(store,tuple(saved['messages']))
+            if relation_bundle!=snapshot_relations(store,tuple(saved['messages'])):raise RegisterError('reply_snapshot_changed')
     if before!=source_state():raise RegisterError('source_file_changed')
     generated_at=datetime.now(UTC)
     sheets,stats=build_register(saved,RunScope('max','max_link',info['chat_id']),
@@ -274,7 +284,15 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
         terminal_codes={r.code for r in terminals} if terminals else None)
     sheets['О выгрузке'].append(('Импорты справочника',json.dumps(catalog_imports,ensure_ascii=False)))
     from .business_register import business_register
+    if with_replies:
+        from .reply_reporting import project_replies,add_business_replies
+        period=RequestedPeriod(info['requested_from'],info['requested_to']);offset=parse_offset(info['ui_offset'])
+        sheets,reply_stats,reply_context=project_replies(sheets,saved,relation_bundle,offset=offset,period=period,terminal_codes={r.code for r in terminals} if terminals else None)
+        stats.update(reply_stats)
     business=business_register(sheets,terminals)
+    if with_replies:business=add_business_replies(business,reply_context,offset=offset,period=period)
+    if formatting_accepted:
+        business['О выгрузке'].append(('Приёмка оформления','Четыре правки оформления приняты пользователем; не приёмка связей или полноты периода'))
     output=Path(output)
     diagnostics_output=Path(diagnostics_output) if diagnostics_output is not None else output.with_name(output.stem+'_diagnostics.xlsx')
     if output.resolve()==diagnostics_output.resolve() or output.exists() or diagnostics_output.exists():
@@ -295,11 +313,12 @@ def main(argv=None):
     parser.add_argument('--trial-root',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--diagnostics-output',type=Path)
     parser.add_argument('--ui-zone',required=True);parser.add_argument('--expected-count',type=int,required=True)
+    parser.add_argument('--with-replies',action='store_true');parser.add_argument('--formatting-accepted',action='store_true')
     parser.add_argument('--manual-set-accepted',action='store_true');parser.add_argument('--manual-authors-accepted',action='store_true')
     try:
         args=parser.parse_args(argv)
         path,stats,_=export_trial(args.trial_root,args.output,ui_zone=args.ui_zone,expected_count=args.expected_count,
-            manual_set=args.manual_set_accepted,manual_authors=args.manual_authors_accepted,diagnostics_output=args.diagnostics_output)
+            manual_set=args.manual_set_accepted,manual_authors=args.manual_authors_accepted,diagnostics_output=args.diagnostics_output,with_replies=args.with_replies,formatting_accepted=args.formatting_accepted)
         print(json.dumps({'status':'exported','path':str(path),**stats},ensure_ascii=True));return 0
     except (Exception,KeyboardInterrupt,BaseExceptionGroup):
         print(json.dumps({'status':'failed','code':'message_register_failed'}));return 1

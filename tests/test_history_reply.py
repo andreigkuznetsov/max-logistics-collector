@@ -173,3 +173,37 @@ def test_ambiguous_navigation_target_aborts_without_guess(scenario):
         probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='pair')
     assert state['closed']
     assert not list(workspace.rglob('pairs.json'))
+
+
+def test_full_store_session_two_passes_native_ui_and_reopen(scenario,monkeypatch):
+    import json
+    from datetime import datetime,UTC
+    from max_logistics_collector import reply_session as session
+    from max_logistics_collector.storage import open_store,RunScope,MessageKey,MessageObservation,TextReading,AuthorReading,MessageTimeReading
+    from max_logistics_collector.managed import bootstrap_store,managed_open
+    from max_logistics_collector.period_trial import snapshot
+    probe,workspace,browser,sha,state=scenario
+    keys=[MessageKey('max','max_link','TEST-CHAT',v) for v in ('REPLY','SOURCE','DUPLICATE')]
+    texts=['Reply own body','Forwarded own body','Reply own body']
+    db=workspace/'messages.sqlite3'
+    with open_store(db,create=True) as store:
+        run=store.start_run(RunScope('max','max_link','TEST-CHAT'),'browser')
+        for i,(key,text) in enumerate(zip(keys,texts)):
+            store.observe(run,str(i),MessageObservation(key,datetime(2026,11,8,tzinfo=UTC),TextReading('complete',text),AuthorReading('Test author','message_header'),MessageTimeReading('09:00','2026-11-01T09:00','minute',None)))
+        store.finish_run(run,'succeeded');baseline=snapshot(store,[run])
+    sid=bootstrap_store(db,profile_dir=workspace/'control').storage_id
+    with managed_open(sid,profile_dir=workspace/'control') as store:
+        store.enable_reply_authors(workspace/'v1.sqlite3');store.enable_terminal_catalog(workspace/'v2.sqlite3')
+    (workspace/'trial.json').write_text(json.dumps({'storage_id':sid,'run_ids':[run],'chat_id':'TEST-CHAT','requested_from':'2026-10-30T00:00:00+03:00','requested_to':'2026-11-03T00:00:00+03:00'}))
+    monkeypatch.setattr(session,'browser_session',probe.browser_session)
+    monkeypatch.setattr(session,'ensure_reviewed_source',lambda value:None)
+    directory,report=session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=90)
+    assert report['status']=='completed' and report['reopen_verified'] and report['browser_closed']
+    assert len(report['passes'])==2
+    assert [p['relation_observations'] for p in report['passes']]==[3,6]
+    assert [p['relation_versions'] for p in report['passes']]==[3,3]
+    assert all(p['results']=={'confirmed':1,'no_quote_checked':2,'failed':0} for p in report['passes'])
+    with managed_open(sid,profile_dir=workspace/'control') as store:
+        assert snapshot(store,[run])==baseline
+        assert store.get_reply_relation(keys[0]).current.source==keys[1]
+    assert state['closed'] and not state['draft_after']
