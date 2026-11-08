@@ -30,7 +30,8 @@ Short attempt timeouts are restored before unrelated diagnostics or teardown.
 ## Effects, ownership and safe state
 
 Before another input, inspect auth, selected chat, pinned card and composer.
-Native pointerdown/up/click evidence distinguishes an unstarted input from a
+Authentication is checked before/after every operation action and probe, including
+auth appearing during Reply/close. Native pointerdown/up/click evidence distinguishes an unstarted input from a
 completed one; incomplete native input without an observed effect is unsafe.
 Do not retry blindly, use force or dispatch JavaScript clicks.
 
@@ -38,7 +39,7 @@ A menu can be resumed only when it belongs to the same pinned copy operation.
 An owned menu with no usable copy item can be dismissed with native Escape,
 followed by safe-state checks. Foreign/ambiguous UI is not dismissed by guessing.
 Reply-panel ownership requires a freshly confirmed source message before input,
-native input on that card and the expected panel quote; nested name wrappers do
+completed native input on that card, a pinned panel object and the expected panel quote; nested name wrappers do
 not create another author. Closing validates quote/name and the owned panel.
 
 Card replacement or loss never selects a lookalike by text/time/position. New
@@ -123,3 +124,21 @@ failed close, auth/storage, unconfirmed fields/unsupported card, delayed history
 gate failure without collection and passed gate followed by one pass/reopen.
 These tests are not MAX compatibility or manual acceptance. Independent feature
 and early state-management system-delta review are required on the runtime SHA.
+
+
+## Review fixes before real use
+
+The first feature review of 681ce06 found two blocking defects: a matching reply
+panel could be adopted without completed native input, and authentication appearing
+during Reply could allow another input. That SHA was not used in real MAX.
+The revised path requires native source input and a pinned panel object; auth is
+checked at every action/effect probe. Lookup failure leaves identity unconfirmed,
+does not write a presence observation and does not repeat lookup for a quote.
+Other independently confirmed records remain processable after safe restoration.
+
+Author checks of the revised state: 27 focused recovery cases passed, plus two
+affected author persistence/repeat/public-reopen cases passed. The earlier 211-case
+intermediate run and the first review's 23 cases are evidence of their earlier
+states, not claimed as rerun on this revision. Independent verification of the
+new exact commit is required before a real headless launch. The old five deadline
+failures retain unknown causes; successful local recovery does not resolve them.

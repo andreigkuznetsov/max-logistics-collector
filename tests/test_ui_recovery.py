@@ -301,3 +301,65 @@ def test_clipboard_seed_timeout_after_effect_does_not_write_again(setup,monkeypa
         finally:node.dispose()
         assert key.source_message_id=='SOURCE' and len(seeds)==1
         assert adapter.page.evaluate('window.sourceInputs')==1
+
+def test_matching_foreign_reply_panel_without_native_input_is_not_adopted(setup,monkeypatch):
+    from playwright.sync_api import ElementHandle,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);original=ElementHandle.click
+        def click(self,*args,**kwargs):
+            if self.evaluate('n=>!!n.closest(".messageControls")'):
+                adapter.page.evaluate(r"""()=>{
+                  const p=document.querySelector('[data-testid=composer] .action');
+                  p.querySelector('.title').textContent='\u041e\u0442\u0432\u0435\u0442 \u0434\u043b\u044f Foreign author';
+                  p.querySelector('.content').textContent='Reply own body';p.style.display='';
+                }""")
+                raise TimeoutError('before any native input')
+            return original(self,*args,**kwargs)
+        monkeypatch.setattr(ElementHandle,'click',click)
+        with pytest.raises(UIUnsafe,match='not_owned_native_input'):
+            ReplyAuthorResolver(adapter).resolve(MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',force_panel=True)
+        assert adapter.page.evaluate('window.replyInputs')==0 and adapter.page.evaluate('window.closeInputs')==0
+        assert adapter.page.locator('[data-testid=composer] .action').is_visible()
+
+def test_auth_appearing_during_reply_blocks_the_next_attempt(setup):
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter)
+        adapter.page.evaluate(r"""()=>{
+          window.blockedReplies=0;
+          document.addEventListener('click',e=>{
+            if(!e.target.closest('.messageControls button[aria-label]'))return;
+            e.stopImmediatePropagation();window.blockedReplies++;
+            const p=document.createElement('input');p.type='password';document.body.append(p);
+          },true);
+        }""")
+        with pytest.raises(Exception,match='manual_auth'):
+            ReplyAuthorResolver(adapter).resolve(MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',force_panel=True)
+        assert adapter.page.evaluate('window.blockedReplies')==1
+        assert adapter.page.evaluate('window.replyInputs')==0 and adapter.page.evaluate('window.closeInputs')==0
+
+
+def test_unavailable_lookup_is_local_and_does_not_claim_confirmation(setup,monkeypatch):
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter)
+        def unavailable(*args,**kwargs):raise UIExhausted('history_scroll',3)
+        monkeypatch.setattr(adapter,'_scroll_window',unavailable)
+        reading=ReplyAuthorResolver(adapter).resolve(MessageKey('max','max_link','TEST-CHAT','MISSING'),'Missing body')
+        assert reading.author is None and not reading.target_confirmed
+        assert reading.unknown_reason=='message_lookup_attempts_exhausted'
+        assert adapter.page.evaluate('window.replyInputs')==0
+        reading=ReplyAuthorResolver(adapter).resolve(MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',force_panel=True)
+        assert reading.author.name=='Panel author' and reading.target_confirmed
+        assert adapter.page.evaluate('window.closeInputs')==1
+
+
+def test_unconfirmed_author_lookup_does_not_add_store_observation(setup,monkeypatch):
+    from max_logistics_collector.author_enrichment import enrich_pass
+    from max_logistics_collector.reply_author import AuthorResult
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);keys=collect(adapter,store,run)
+        before={key:store.get_message(key) for key in keys}
+        monkeypatch.setattr(ReplyAuthorResolver,'resolve',lambda *args,**kwargs:AuthorResult(None,'lookup_unconfirmed',False))
+        enriched,outcomes=enrich_pass(store,adapter,keys)
+        assert not store.list_run_observations(enriched)
+        assert all(value['result']=='unconfirmed' for value in outcomes)
+        assert before=={key:store.get_message(key) for key in keys}

@@ -238,14 +238,14 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 adapter._budget();require_authenticated(page);assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
                 nav=nav_class(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save(f'enrich-navigation-{index}.json',v))
                 nav.open(message_link(key));adapter.deadline=deadline
-                current=store.get_message(key).current_version;text=current.text;unknown=None
+                current=store.get_message(key).current_version;text=current.text;unknown=None;target_confirmed=True
                 if not current.author_name:
                     result=ReplyAuthorResolver(adapter,save=lambda n,v:save(f'enrich-{index}-{n}',v)).resolve(key,text)
-                    unknown=result.unknown_reason
+                    unknown=result.unknown_reason;target_confirmed=result.target_confirmed
                     if result.author:
                         store.observe(active,'author-'+key.source_message_id,MessageObservation(key,datetime.now(UTC),TextReading('absent'),result.author));recorded()
                 quote_key=key
-                result=confirm_relation(adapter,key,text,guard=lambda:require_authenticated(page),save=lambda n,v:save(f'quote-{index}-{n}',v))
+                result=confirm_relation(adapter,key,text,guard=lambda:require_authenticated(page),save=lambda n,v:save(f'quote-{index}-{n}',v)) if target_confirmed else {'state':'unresolved','source':None,'reason':'message_identity_not_confirmed_after_author_lookup'}
                 assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
                 state='failed' if result['state']=='unresolved' else result['state']
                 store.observe_reply(active,key.source_message_id,ReplyReading(key,datetime.now(UTC),state,result['source'],result['reason'] if state=='failed' else None,source_sha))

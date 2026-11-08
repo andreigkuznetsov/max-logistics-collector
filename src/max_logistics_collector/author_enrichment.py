@@ -35,9 +35,9 @@ def enrich_pass(store, adapter, keys, *, save=lambda name,value:None, run_starte
             current=originals[key]
             reading=resolver.resolve(key,current.current_version.text)
             observation=MessageObservation(key,adapter.clock(),TextReading('absent'),reading.author)
-            result=store.observe(run,'author-'+str(index),observation)
+            result=store.observe(run,'author-'+str(index),observation) if reading.target_confirmed else None
             value={'source_message_id':key.source_message_id,'origin':reading.author.origin if reading.author else None,
-                'unknown_reason':reading.unknown_reason,'result':result.result,'conflicts':list(result.conflicts)}
+                'unknown_reason':reading.unknown_reason,'result':result.result if result is not None else 'unconfirmed','conflicts':list(result.conflicts) if result is not None else []}
             outcomes.append(value);save('author-outcomes.json',outcomes)
         store.finish_run(run,'succeeded',coverage_status='unknown')
     except BaseException as error:

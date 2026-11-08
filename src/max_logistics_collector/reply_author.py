@@ -10,6 +10,7 @@ from .private_diagnostics import _AUTH_UI_JS
 class AuthorResult:
     author: AuthorReading | None
     unknown_reason: str | None = None
+    target_confirmed: bool = True
 
 
 class ReplyAuthorResolver:
@@ -18,6 +19,9 @@ class ReplyAuthorResolver:
         self.settings=dict(DEFAULT_SETTINGS); self.inputs=0
 
     def chat(self):
+        if getattr(self.a,'recovery_enabled',False):
+            from .history_reply_probe import require_authenticated
+            require_authenticated(self.page)
         self.a._timeline()
         if not self.a.expected_title or not self.a.contract.chat_title:
             raise ExperimentError('reply_chat_contract_required')
@@ -95,7 +99,11 @@ class ReplyAuthorResolver:
                     if candidate==key:selected.append(node)
                 self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
                     'key':key.source_message_id,'matches':[n.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,4000)})') for n in selected[:8]]})
-                if len(selected)>1:raise ExperimentError('author_target_ambiguous')
+                if len(selected)>1:
+                    if getattr(self.a,'recovery_enabled',False):
+                        from .ui_recovery import UITargetLost
+                        raise UITargetLost('message_lookup_ambiguous',1)
+                    raise ExperimentError('author_target_ambiguous')
                 if selected:keep=selected[0];return keep
             finally:
                 for node in nodes:
@@ -103,9 +111,9 @@ class ReplyAuthorResolver:
             # Existing navigation/scroll machinery, bounded by the adapter's
             # shared wall and scroll budgets. No history-completeness inference.
             if getattr(self.a,'recovery_enabled',False):
-                from .ui_recovery import UIExhausted,UIUnsafe
+                from .ui_recovery import UIExhausted
                 try:self.a._scroll_window(timeline,newest=False)
-                except UIExhausted as error:raise UIUnsafe('history_lookup_progress_unconfirmed') from error
+                except UIExhausted as error:raise UIExhausted('message_lookup',error.attempts,error) from error
                 continue
             before=timeline.inner_text();self.a._scroll(timeline,newest=False)
             self.page.wait_for_function('v=>document.querySelector(v.s)?.innerText!==v.before',
@@ -196,8 +204,8 @@ class ReplyAuthorResolver:
         finally:
             if node is not None:node.dispose()
 
-    def close(self,panel,*,expected_quote,expected_name=None):
-        if getattr(self.a,'recovery_enabled',False):return self._close_recovering(panel,expected_quote=expected_quote,expected_name=expected_name)
+    def close(self,panel,*,expected_quote,expected_name=None,expected_panel=None):
+        if getattr(self.a,'recovery_enabled',False):return self._close_recovering(panel,expected_quote=expected_quote,expected_name=expected_name,expected_panel=expected_panel)
         self.active()
         if panel.count()!=1:raise ExperimentError('reply_panel_not_unique')
         quote=panel.locator(':scope > .content')
@@ -216,23 +224,32 @@ class ReplyAuthorResolver:
 
     def _resolve_recovering(self,key,text,force_panel=False):
         from .ui_recovery import run_ui,UIExhausted,UIUnsafe,UITargetLost,UIFieldUnavailable
-        node=None;owned=False;input_evidence=None
+        node=None;owned=False;native_owned=False;input_evidence=None;panel_identity=None;identity_confirmed=False
         panel=self.page.locator(self.settings['composer']).locator(self.settings['panel'])
         def panel_probe(wait_ms=0):
+            nonlocal native_owned,panel_identity
             if wait_ms:
                 try:panel.wait_for(state='visible',timeout=max(1,wait_ms))
                 except Exception as error:
                     from playwright.sync_api import TimeoutError
                     if not isinstance(error,TimeoutError):raise
             if not panel.count() or not panel.is_visible():return None
-            if not owned:raise UIUnsafe('reply_panel_not_owned')
+            if input_evidence is not None:native_owned=input_evidence.confirmed()
+            if not owned or not native_owned:raise UIUnsafe('reply_panel_not_owned_native_input')
+            current=panel.element_handle()
+            if panel_identity is None:panel_identity=current
+            else:
+                try:
+                    if not panel_identity.evaluate('(n,current)=>n.isConnected&&n===current',current):
+                        raise UIUnsafe('reply_panel_identity_changed')
+                finally:current.dispose()
             self.active()
             quote=panel.locator(':scope > .content')
             if quote.count()!=1 or (quote.text_content() or '').strip()!=text.strip():
                 raise UIUnsafe('reply_panel_association_lost')
             return True
         try:
-            self.safe();node=self.find(key,text)
+            self.safe();node=self.find(key,text);identity_confirmed=True
             header={}
             def read_header():header['name']=self.own_header(node)
             run_ui(self.a,'author_header',read_header,lambda wait:header if 'name' in header else None,lambda error:self.safe())
@@ -276,22 +293,26 @@ class ReplyAuthorResolver:
                     self.page.wait_for_timeout(min(25,max(1,(end-time.monotonic())*1000)))
             reading=run_ui(self.a,'author_read',lambda:None,name_probe,lambda error:panel_probe())
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
-            self.close(panel,expected_quote=text,expected_name=reading['name'])
+            self.close(panel,expected_quote=text,expected_name=reading['name'],expected_panel=panel_identity)
             owned=False
             return AuthorResult(AuthorReading(reading['name'],'reply_panel'))
         except UIExhausted as error:
             # Keep text/link; only close a panel proven to be ours.
             if owned and panel.count() and panel.is_visible():
-                panel_probe();self.close(panel,expected_quote=text)
+                panel_probe();self.close(panel,expected_quote=text,expected_panel=panel_identity)
+            from .ui_recovery import restore_after_error
+            restore_after_error(self.a,error)
             self.safe()
             self.save('author-unfinished.json',{'operation':error.operation,'attempts':error.attempts,'reason':str(error)})
-            return AuthorResult(None,str(error))
+            confirmed=identity_confirmed and not isinstance(error,UITargetLost) and not error.operation.startswith('copy_link')
+            return AuthorResult(None,str(error),confirmed)
         finally:
             if input_evidence is not None:input_evidence.close()
+            if panel_identity is not None:panel_identity.dispose()
             if node is not None:node.dispose()
 
 
-    def _close_recovering(self,panel,*,expected_quote,expected_name=None):
+    def _close_recovering(self,panel,*,expected_quote,expected_name=None,expected_panel=None):
         from .ui_recovery import run_ui,UIUnsafe,UIFieldUnavailable,UIExhausted,InputEvidence
         def probe(wait_ms=0):
             if wait_ms:
@@ -301,6 +322,12 @@ class ReplyAuthorResolver:
                     if not isinstance(error,TimeoutError):raise
             if not panel.count() or not panel.is_visible():
                 self.safe();return True
+            if expected_panel is not None:
+                current=panel.element_handle()
+                try:
+                    if not expected_panel.evaluate('(n,current)=>n.isConnected&&n===current',current):
+                        raise UIUnsafe('reply_panel_identity_changed')
+                finally:current.dispose()
             self.active()
             quote=panel.locator(':scope > .content')
             if quote.count()!=1 or (quote.text_content() or '').strip()!=expected_quote.strip():

@@ -28,6 +28,9 @@ class ChatNavigator:
                      'startup_transitions':initial_transitions,'actions':[]}
 
     def _remaining(self,cap=1500):
+        if getattr(self.adapter,'recovery_enabled',False):
+            from .history_reply_probe import require_authenticated
+            require_authenticated(self.page)
         left=int((self.deadline-time.monotonic())*1000)
         if left<=0:raise ExperimentError('navigation_deadline')
         value=min(cap,left)

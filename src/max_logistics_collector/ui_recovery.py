@@ -37,12 +37,21 @@ def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,b
     action has no private retry loop; nested run_ui executes one shot within the
     parent attempt, never another three-attempt loop. Storage/auth are not caught.
     """
+    def auth():
+        page=getattr(adapter,'page',None)
+        if page is not None and hasattr(page,'evaluate'):
+            from .history_reply_probe import require_authenticated
+            require_authenticated(page)
+    def observe(wait_ms):
+        auth();result=probe(wait_ms);auth();return result
+    def perform():
+        auth();action();auth()
     parent=_active.get()
     if parent is not None:
-        result=probe(0)
+        result=observe(0)
         if result is not None:return result
-        action()
-        result=probe(max(0,limit_ms(10**9)))
+        perform()
+        result=observe(max(0,limit_ms(10**9)))
         if result is None:raise UIFieldUnavailable(name+'_effect_unconfirmed')
         return result
     cap=adapter._budget() if budget_ms is None else budget_ms
@@ -56,15 +65,15 @@ def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,b
             state['slice']=time.monotonic()+(end-time.monotonic())/(4-number)
             adapter._event('ui_attempt',operation=name,operation_id=state['id'],attempt=number,max_attempts=3)
             try:
-                result=probe(0)
+                result=observe(0)
                 if result is not None:return result
-                action()
+                perform()
             except BaseException as error:
                 if not recoverable(error):raise
                 last=error
                 adapter._event('ui_attempt_error',operation=name,operation_id=state['id'],attempt=number,error_type=type(error).__name__,call_log=str(error))
             # Inspect effect even when action returned a timeout.
-            try:result=probe(max(0,(state['slice']-time.monotonic())*1000))
+            try:result=observe(max(0,(state['slice']-time.monotonic())*1000))
             except BaseException as error:
                 if not recoverable(error):raise
                 last=error;result=None
@@ -117,6 +126,9 @@ class InputEvidence:
                 stop:()=>{for(const t of ['pointerdown','pointerup','click'])n.removeEventListener(t,take,true);}};
         }""",selector)
     def begin(self):self.handle.evaluate('v=>v.reset()')
+    def confirmed(self):
+        state=self.handle.evaluate('v=>v.state')
+        return bool(state['started'] and state['completed'])
     def require_retry_safe(self):
         state=self.handle.evaluate('v=>v.state')
         if state['started'] and not state['completed']:raise UIUnsafe('native_input_completion_unconfirmed')
