@@ -177,6 +177,9 @@ def workbook_for(sheets, generated_at):
     if len(sheets['Сообщения'][0])==11:
         widths['Сообщения']=[7,16,16,25,72,54,36,66,38,54,32]
         widths['Рейсы']=[15,54,28,28,18,18,30,30,30,18,30,30,30,18,65,32]
+    if 'Ответы на сообщение' in sheets['Сообщения'][0]:
+        widths['Сообщения']=[7,16,16,25,72,54,66,85,54]
+        widths['Рейсы']=[15,54,28,28,18,18,30,30,30,18,30,30,30,18,65,32]
     table_names={'Сообщения':'MessagesTable','Рейсы':'FlightCandidatesTable','Требуют проверки':'ReviewQueueTable','О выгрузке':'ExportMetadata','Ответы':'RepliesTable','Связи':'RelationsDiagnostics'}
     for name,rows in sheets.items():
         table_name=table_names[name]

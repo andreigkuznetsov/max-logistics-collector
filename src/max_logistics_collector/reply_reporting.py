@@ -12,6 +12,8 @@ EXTRA_REASONS={
 }
 REASONS.update(EXTRA_REASONS)
 
+INCOMPLETE_REPLIES='Ответы проверены не полностью. Повторите проверку в приложении'
+
 
 def snapshot_relations(store,keys):
     queue=list(keys);records={};observations={};versions={};contexts={};runs={}
@@ -113,16 +115,28 @@ def project_replies(diagnostic,saved,bundle,*,offset,period,terminal_codes):
 
 def add_business_replies(business,context,*,offset,period):
     edges=context['edges'];roots=context['roots'];keys=context['keys'];messages=context['messages']
-    direct=Counter(edges[k] for k in keys if k in edges)
+    incoming={}
+    for key in keys:
+        if key in edges:incoming.setdefault(edges[key],[]).append(key)
     inherited=Counter()
     for key in keys:
         current=key;visited={key}
         while current in edges and edges[current] not in visited:
             current=edges[current];visited.add(current);inherited[current]+=1
-    header=business['Сообщения'][0]
-    business['Сообщения']=[(*header,'Ответ на сообщение','Ответы в проверенном наборе'),
-       *(tuple(context['states'][key] if i==8 else value for i,value in enumerate(row))+
-         (message_link(edges[key]) if key in edges else None,direct[key] if context['complete'] else 'Проверка не завершена')
+    def replies_for(key):
+        replies=incoming.get(key,[])
+        texts=[messages[k].current_version.text for k in replies]
+        texts=[text if text is not None else 'Текст ответа недоступен' for text in texts]
+        links=[message_link(k) for k in replies]
+        def blocks(values):
+            return values[0] if len(values)==1 else '\n\n'.join(f'{i}. {value}' for i,value in enumerate(values,1))
+        text=blocks(texts) if replies else 'Ответа нет'
+        if not context['complete']:
+            text=text+'\n\n'+INCOMPLETE_REPLIES if replies else INCOMPLETE_REPLIES
+        return text,blocks(links) if replies else '—'
+    retained=(0,1,2,3,4,5,7)
+    business['Сообщения']=[(*(business['Сообщения'][0][i] for i in retained),'Ответы на сообщение','Ссылка на ответ'),
+       *(tuple(row[i] for i in retained)+replies_for(key)
          for key,row in zip(keys,business['Сообщения'][1:]))]
     business['Рейсы']=[(*business['Рейсы'][0],'Ответы в проверенном наборе (цепочка)'),
         *(tuple(row)+(inherited[keys[row[0]-1]] if context['complete'] else 'Проверка не завершена',) for row in business['Рейсы'][1:])]
@@ -141,5 +155,8 @@ def add_business_replies(business,context,*,offset,period):
         business['Ответы'].append((source_day,source.current_version.author_name if source else None,source.current_version.text if source else 'Контекст не получен; недоступность не означает удаление',
             message_link(target),context['unique_flight'](target),local.date(),local.time().replace(tzinfo=None),reply.author_name,reply.text,message_link(key),
             context['unique_flight'](roots[key]) if roots.get(key) else None,label))
-    business['О выгрузке']=[(r[0],'Классификация нарушений, редактор и регулярные отчёты; связи ограничены проверенным набором' if r[0]=='Не реализовано' else r[1]) for r in business['О выгрузке']]
+    business['О выгрузке']=[('Сообщений с завершённой проверкой связи' if r[0]=='Проверено связей' else r[0],
+        'Классификация нарушений, редактор и регулярные отчёты; связи ограничены проверенным набором' if r[0]=='Не реализовано' else
+        f'Наличие ответов оценивается в пределах выбранного набора из {len(keys)} сообщений; ответы вне него не проверялись' if r[0]=='Область подсчёта ответов' else r[1]) for r in business['О выгрузке']]
+    business['О выгрузке'].append(('Повторная проверка в приложении','Кнопка повторной проверки в приложении пока не реализована и недоступна'))
     return business

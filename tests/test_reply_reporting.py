@@ -9,6 +9,7 @@ from max_logistics_collector.private_files import private_directory
 from max_logistics_collector.terminal_catalog import Terminal,CatalogSource
 from max_logistics_collector.message_register import export_trial
 from max_logistics_collector.period_trial import snapshot
+from max_logistics_collector.reply_reporting import INCOMPLETE_REPLIES
 
 SCOPE=RunScope('max','max_link','TEST');T=datetime(2026,11,8,12,tzinfo=UTC)
 def key(value):return MessageKey('max','max_link','TEST',value)
@@ -61,7 +62,9 @@ def test_native_pairs_details_chain_flight_reply_and_repeat_reopen(tmp_path):
     assert any(r[9].endswith('/C') and r[3].endswith('/B') for r in rows)
     assert any(r[8]=='=Reply\nbody' for r in rows)
     msgs={r[0]:r for r in sheets['Сообщения'][1:]}
-    assert msgs[1][-1]==2 and msgs[2][-1]==1
+    assert msgs[1][-2]=='1. =Reply\nbody\n\n2. Same body'
+    assert msgs[1][-1]=='1. https://max.ru/c/TEST/B\n\n2. https://max.ru/c/TEST/D'
+    assert msgs[2][-2]=='0411AAAB012' and msgs[2][-1].endswith('/C')
     flights={r[0]:r for r in sheets['Рейсы'][1:]}
     assert flights[1][-1]==3 # B,D direct and C through B, each once.
     assert any('исходного сообщения нет однозначно' in str(r) for r in sheets['Требуют проверки'][1:]) is False
@@ -90,7 +93,10 @@ def test_unknown_failed_and_preserved_confirmed_do_not_produce_false_zero(tmp_pa
     observe(root,sid,['B'],{},failed=['B'])
     _,stats,sheets=export(root,out)
     assert stats['reply_confirmed']==1 and stats['reply_failed']==1 and stats['reply_unchecked']==4
-    assert all(r[-1]=='Проверка не завершена' for r in sheets['Сообщения'][1:])
+    assert all(INCOMPLETE_REPLIES in r[-2] for r in sheets['Сообщения'][1:])
+    assert sheets['Сообщения'][1][-2]=='=Reply\nbody\n\n'+INCOMPLETE_REPLIES
+    assert sheets['Сообщения'][1][-1].endswith('/B')
+    assert all(r[-1]=='—' for r in sheets['Сообщения'][2:])
     assert len(sheets['Ответы'])==2
     assert all('Ответов нет' not in str(r) for rows in sheets.values() for r in rows)
 
@@ -113,3 +119,50 @@ def test_link_to_no_flight_keeps_review_and_cycles_are_bounded(tmp_path):
     assert any('Цикл' in str(row) for row in sheets['Требуют проверки'][1:])
     assert not stats['reply_count_complete']
     assert all(r[-1]=='Проверка не завершена' for r in sheets['Рейсы'][1:])
+
+
+@pytest.mark.parametrize('links,complete,expected_text,expected_link',[
+    ({'B':'A'},True,'=Reply\nbody','https://max.ru/c/TEST/B'),
+    ({'B':'A','C':'A'},True,'1. =Reply\nbody\n\n2. 0411AAAB012','1. https://max.ru/c/TEST/B\n\n2. https://max.ru/c/TEST/C'),
+    ({},True,'Ответа нет','—'),
+    ({'B':'A'},False,'=Reply\nbody\n\n'+INCOMPLETE_REPLIES,'https://max.ru/c/TEST/B'),
+    ({'B':'A','C':'A'},False,'1. =Reply\nbody\n\n2. 0411AAAB012\n\n'+INCOMPLETE_REPLIES,'1. https://max.ru/c/TEST/B\n\n2. https://max.ru/c/TEST/C'),
+    ({},False,INCOMPLETE_REPLIES,'—'),
+],ids=['one','several','complete-none','partial-found','partial-several','partial-none'])
+def test_user_incoming_reply_blocks_and_readonly_roundtrip(tmp_path,links,complete,expected_text,expected_link):
+    import hashlib
+    root,sid,baseline,out,base,ids=seed(tmp_path)
+    observe(root,sid,ids if complete else list(links) if links else ['A'],links)
+    with managed_open(sid,profile_dir=root/'control') as store:
+        prior={ident:(store.get_reply_relation(key(ident)),store.list_reply_observations(key(ident)),store.list_reply_versions(key(ident))) for ident in ids}
+    db=root/'messages.sqlite3';unchanged=(hashlib.sha256(db.read_bytes()).hexdigest(),db.stat().st_mtime_ns)
+    path,stats,sheets=export(root,out)
+    headers=sheets['Сообщения'][0]
+    assert headers==('№','Дата сообщения','Время сообщения','Автор','Исходный текст (собственный)','Ссылка','Причина ручной проверки','Ответы на сообщение','Ссылка на ответ')
+    rows=sheets['Сообщения'][1:]
+    assert len(rows)==len({row[0] for row in rows})==5
+    assert rows[0][-2:]==(expected_text,expected_link)
+    assert stats['reply_count_complete']==complete
+    assert len(sheets['Ответы'])==len(links)+1
+    for index,ident in enumerate(ids):
+        record=baseline['messages'][key(ident)].current_version
+        assert rows[index][3]==record.author_name and rows[index][4]==record.text
+        assert rows[index][5]=='https://max.ru/c/TEST/'+ident
+        date_time=datetime.fromisoformat(record.message_time_value)
+        assert rows[index][1:3]==(date_time.date(),date_time.time())
+    assert all(row[-2]==('Ответа нет' if complete else INCOMPLETE_REPLIES) and row[-1]=='—' for row in rows[1:])
+    metadata=dict(sheets['О выгрузке'][1:])
+    assert 'Проверено связей' not in metadata
+    assert metadata['Сообщений с завершённой проверкой связи']==(5 if complete else len(links) if links else 1)
+    assert 'пределах выбранного набора из 5' in metadata['Область подсчёта ответов']
+    assert metadata['Повторная проверка в приложении']=='Кнопка повторной проверки в приложении пока не реализована и недоступна'
+    wb=load_workbook(path,data_only=False)
+    assert wb['Сообщения']['H2'].value==expected_text and wb['Сообщения']['I2'].value==expected_link
+    assert wb['Сообщения']['H2'].data_type=='s'
+    if len(links)==1:assert wb['Сообщения']['I2'].hyperlink.target==expected_link
+    assert wb['Рейсы'].max_column==16 and wb['Сообщения'].max_column==9
+    wb.close()
+    with managed_open(sid,profile_dir=root/'control') as store:
+        assert snapshot(store,[base])==baseline
+        assert prior=={ident:(store.get_reply_relation(key(ident)),store.list_reply_observations(key(ident)),store.list_reply_versions(key(ident))) for ident in ids}
+    assert unchanged==(hashlib.sha256(db.read_bytes()).hexdigest(),db.stat().st_mtime_ns)
