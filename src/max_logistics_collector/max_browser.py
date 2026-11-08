@@ -215,7 +215,7 @@ class BrowserAdapter:
                  deadline=None, scroll_limit=None, diagnostics=None, require_period_guide=False, ui_zone=None,
                  author_contract=None, quiet_limit=1, transition_wait_ms=None, window_observer=None, link_handler=None, recovery_enabled=False):
         if type(quiet_limit) is not int or not 1<=quiet_limit<=3:raise ExperimentError('invalid_quiet_limit')
-        if transition_wait_ms is not None and (type(transition_wait_ms) is not int or not 100<=transition_wait_ms<=10000):raise ExperimentError('invalid_transition_wait')
+        if transition_wait_ms is not None and (type(transition_wait_ms) is not int or not 100<=transition_wait_ms<=30000):raise ExperimentError('invalid_transition_wait')
         self.page, self.contract, self.scope, self.period = page, contract, scope, period
         self.offset = offset
         self.clock = clock or (lambda: datetime.now(UTC))

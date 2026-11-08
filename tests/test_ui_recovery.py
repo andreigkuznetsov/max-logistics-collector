@@ -573,8 +573,16 @@ def test_explicit_check_budgets_propagate_to_gate_and_operations(setup,monkeypat
     monkeypatch.setattr(full,'browser_session',session)
     control={'reply_link':'https://max.ru/c/TEST-CHAT/REPLY','source_link':'https://max.ru/c/TEST-CHAT/SOURCE',
              'text':'Reply own body','author':'Reply author','message_time':'2026-11-01T09:01'}
-    report,_=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=100,
+    report,_=full.execute(root,source_sha=sha,budget_s=90,scroll_limit=12,window_wait_ms=15000,
         headless=True,pass_count=1,headless_control=control,operation_timeout_ms=12000,navigation_budget_s=90,gate_budget_s=600)
     assert report['operation_timeout_ms']==12000 and report['navigation_budget_s']==90 and report['gate_budget_s']==600
     assert report['status']=='stopped' and not report['run_ids'] and report['browser_closed']
     assert report['headless'] and report['failed_stage']=='headless_gate' and flags==[True]
+
+
+def test_extended_transition_budget_is_admitted_and_session_bounded():
+    from max_logistics_collector.max_browser import BrowserAdapter
+    a=BrowserAdapter(None,SimpleNamespace(timeout_ms=12000),None,None,None,transition_wait_ms=15000)
+    assert a._transition_budget()==15000
+    a.deadline=time.monotonic()+.05
+    assert 0<a._transition_budget()<=50

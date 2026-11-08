@@ -228,3 +228,17 @@ prior fixture navigation; synthetic session did not accept the headless keyword)
 Only the harness was corrected; both cases then passed. The latency case confirms
 one operation attempt with over1000ms available to native click after injected
 650ms guard delay. This is local/synthetic evidence, not a real headless result.
+
+
+The next real launch on62365dc stopped before navigation because the adapter's
+inner transition_wait validator still capped10000ms while orchestration accepted
+the new15000ms. This was a missed configuration constraint, not MAX behavior.
+The browser closed, no messages were written, and a failed admission run was
+preserved in the separate Store with public reopen/backup. Protected DBs remained
+unchanged. The inner validator is now consistent with the outer30000ms ceiling.
+The propagation test now uses the actual15000ms runtime setting rather than the
+old100ms fixture wait, so this mismatch is covered before another launch.
+
+Both targeted checks of the corrected inner limit passed: actual runtime-budget
+propagation through headless admission/gate and transition clamping to the shared
+session deadline. No additional independent review was run, per user instruction.
