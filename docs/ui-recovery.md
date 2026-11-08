@@ -242,3 +242,50 @@ old100ms fixture wait, so this mismatch is covered before another launch.
 Both targeted checks of the corrected inner limit passed: actual runtime-budget
 propagation through headless admission/gate and transition clamping to the shared
 session deadline. No additional independent review was run, per user instruction.
+
+
+## Operation-local permission for the observed menu dialog
+
+A separate user-authorized diagnostic on3b45cad established: zero dialogs/menus
+before native controls input; afterward exactly one dialog containing one menu,
+with its exact id in the clicked button's aria-controls and aria-expanded=true.
+The dialog is a popover=manual, not an author profile. The previous blanket
+composer guard rejected it before Copy Link. Raw DOM/native evidence remains
+private; the repository fixture is minimal and sanitized (including the observed
+nonbreaking space in the Copy Link label), with no generated class suffixes.
+
+CopyDialogGuard grants a permission only inside the current copy operation.
+The physical card/token/scope must remain unique; completed native events identify
+the actual trigger. Its aria-haspopup/expanded/controls must identify one visible
+manual dialog with one visible menu. Dialog, menu and trigger objects are pinned
+and revalidated in the same synchronous snapshot as the unchanged composer guard.
+A matching id on a replacement object is insufficient. Additional dialogs remain
+foreign; missing/changed identity, partial input, auth, draft and attachment guards
+remain stops. Context-click dialogs without an explicit observed trigger relation
+are not granted this exception. No global dialog allowlist is introduced.
+
+An already owned open popup can resume after a native-effect timeout. A new
+trigger cannot reset ownership while that popup remains open. Normal completion
+or local exhaustion closes only a proven own popup with one native Escape and
+verifies closure; this safety cleanup uses remaining session time, never starts
+new copy attempts or resets their common deadline. Failure to close safely stops.
+Permission handles are disposed at the operation boundary. General editor/reply
+checks and other operations still reject visible external dialogs.
+
+The user approved this exact fix; the earlier instruction not to run additional
+review remains in effect for this continuation. No independent review of this
+new dialog-permission delta is claimed. Local tests are not a real MAX acceptance
+or an explanation of the five historical deadline failures. No real run is part
+of implementing this fix, and coverage remains unknown.
+
+
+Validation sequence for this correction: initial11 own-dialog cases passed; then
+56 combined own-dialog/recovery cases passed. After final menu scoping/closure
+refinements,16 targeted dialog cases passed. A new equal-label-in-message case
+exposed an existing global-text false open-menu detection; detection was limited
+to actual menu descendants and the affected six label/effect/context-resume cases
+passed. Earlier broader results are not relabeled as final-source reruns.
+The final permission also requires the associated menu to be the only visible
+menu and scopes Copy Link to its descendants, excluding equal chat text.
+The general EDITOR_JS and assert_empty remain unchanged; no global state bypass
+or guessed author/message relationship is introduced.

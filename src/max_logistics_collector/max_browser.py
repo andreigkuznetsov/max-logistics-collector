@@ -435,19 +435,24 @@ class BrowserAdapter:
         token = str(uuid4())
         deadline = time.monotonic() + self._budget() / 1000
         stage = 'target_binding'
+        copy_guard = None
+        def safe_copy():
+            if copy_guard is not None:return copy_guard.safe()
+            from .reply_author import ReplyAuthorResolver
+            return ReplyAuthorResolver(self).safe()
         def action(name, callback):
             nonlocal stage
             stage = name
             self._event(name)
             if self.recovery_enabled:
                 from .history_reply_probe import require_authenticated
-                from .reply_author import ReplyAuthorResolver
-                require_authenticated(self.page);ReplyAuthorResolver(self).safe();check_target()
+                require_authenticated(self.page);safe_copy();check_target()
                 if name in ('controls_click','context_click'):
-                    interaction.evaluate('s=>{s.inputStarted=false;s.inputCompleted=false;}')
+                    copy_guard.reset()
+                    interaction.evaluate('s=>{s.inputStarted=false;s.inputCompleted=false;s.trigger=null;}')
             result=callback()
             if self.recovery_enabled:
-                require_authenticated(self.page);ReplyAuthorResolver(self).safe()
+                require_authenticated(self.page);safe_copy()
             return result
         timeline = self._timeline()
         marked = node.evaluate('''(node, token) => {
@@ -494,7 +499,10 @@ class BrowserAdapter:
             check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
             # Never reuse an action left by a prior, uncertain menu opening.
-            opened=any(item.nth(i).is_visible() for i in range(item.count()))
+            opened_items=item
+            if self.recovery_enabled:
+                opened_items=item.and_(self.page.get_by_role('menu').locator('*'))
+            opened=any(opened_items.nth(i).is_visible() for i in range(opened_items.count()))
             owned=self.recovery_enabled and (interaction is not None and interaction.evaluate('s=>s.inputStarted'))
             if opened and not owned:raise ExperimentError('copy_menu_already_open')
             for attempt in range(0 if opened else (1 if self.recovery_enabled else 3)):
@@ -567,7 +575,9 @@ class BrowserAdapter:
             else:
                 if not opened:raise ExperimentError('menu_rerender_limit')
             check_target()
+            if copy_guard is not None:item=copy_guard.item(item)
             action('copy_action_visible', lambda: item.wait_for(state='visible', timeout=remaining()))
+            if copy_guard is not None:item=copy_guard.item(item)
             if item.count() != 1:
                 raise ExperimentError('copy_action_not_unique')
             if self.recovery_enabled:
@@ -588,10 +598,14 @@ class BrowserAdapter:
                 if media_context:use_controls=False
             self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
             interaction = node.evaluate_handle('''(node, selector) => {
-                const state = {inputStarted: false,inputCompleted:false};
+                const state = {inputStarted: false,inputCompleted:false,trigger:null};
                 const input = event => {
                     const button = event.target instanceof Element && (selector ? event.target.closest(selector) : event.target);
-                    if (button && node.contains(button)){state.inputStarted=true;if(event.type==='click'||event.type==='pointerup')state.inputCompleted=true;}
+                    if (button && node.contains(button)){
+                        state.inputStarted=true;
+                        if(event.type==='pointerdown')state.trigger=button;
+                        if((event.type==='click'||event.type==='pointerup')&&state.trigger===button)state.inputCompleted=true;
+                    }
                 };
                 node.addEventListener('pointerdown', input, true);
                 node.addEventListener('pointerup', input, true);
@@ -606,14 +620,15 @@ class BrowserAdapter:
             runner=None
             if self.recovery_enabled:
                 from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost,UIExhausted
-                from .reply_author import ReplyAuthorResolver
                 from .history_reply_probe import require_authenticated
+                from .copy_dialog import CopyDialogGuard
+                copy_guard=CopyDialogGuard(self,node,token,interaction,self.contract.menu_button if use_controls else None)
                 def require_current_input_safe():
                     if copy_input is not None:copy_input.require_retry_safe()
                     state=interaction.evaluate('s=>({started:s.inputStarted,completed:s.inputCompleted})')
                     if state['started'] and not state['completed']:raise UIUnsafe('copy_native_input_state_unconfirmed')
                 def restore(error):
-                    require_authenticated(self.page);ReplyAuthorResolver(self).safe();require_current_input_safe()
+                    require_authenticated(self.page);safe_copy();require_current_input_safe()
                     try:check_target()
                     except ExperimentError as lost:raise UITargetLost('copy_link_target',1,lost) from lost
                     item=self.page.get_by_text('Скопировать ссылку на сообщение',exact=True)
@@ -627,7 +642,7 @@ class BrowserAdapter:
                     if visible and not any(item.nth(i).is_visible() for i in range(item.count())):
                         self._budget();self.page.keyboard.press('Escape')
                         if visible[0].is_visible():raise UIUnsafe('copy_menu_recovery_failed')
-                    ReplyAuthorResolver(self).safe()
+                    safe_copy()
                 def once(action):
                     try:action()
                     except ExperimentError as error:
@@ -646,9 +661,11 @@ class BrowserAdapter:
             except Exception as error:
                 # The final attempt has no restoration callback. A partial last
                 # input is still globally unsafe, never a local exhausted field.
-                if self.recovery_enabled and isinstance(error,UIExhausted):require_current_input_safe()
+                if self.recovery_enabled and isinstance(error,UIExhausted):
+                    require_current_input_safe();copy_guard.finish()
                 raise
             check_target()
+            if copy_guard is not None:copy_guard.finish()
             if not self.recovery_enabled:remaining()
             if self.link_handler is not None:self.link_handler.copied(node,key)
             return key
@@ -667,6 +684,7 @@ class BrowserAdapter:
             raise
         finally:
             if copy_input is not None:copy_input.close()
+            if copy_guard is not None:copy_guard.close()
             if interaction is not None:
                 try:
                     interaction.evaluate('state => state.stop()')
