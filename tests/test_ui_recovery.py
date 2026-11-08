@@ -483,3 +483,41 @@ def test_context_input_uses_native_evidence_for_retry_and_resume(setup,monkeypat
         assert key.source_message_id=='SOURCE' and failed
         assert adapter.page.evaluate('window.contextInputs')==1
         assert 2<=adapter.ui_operations['copy_link']['attempts']<=3
+
+
+@pytest.mark.parametrize('partial_attempt',[2,3])
+def test_prior_completed_input_cannot_mask_later_partial_input(setup,monkeypatch,partial_attempt):
+    from playwright.sync_api import Locator,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter,failures=partial_attempt-1);original=Locator.click;calls=[]
+        def click(self,*args,**kwargs):
+            if self.evaluate('n=>n.matches(".messageControls button:not([aria-label])")'):
+                calls.append(1)
+                if len(calls)==partial_attempt:
+                    self.dispatch_event('pointerdown')
+                    raise TimeoutError('partial later controls input')
+            return original(self,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',click)
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:
+            with pytest.raises(UIUnsafe,match='copy_native_input_state_unconfirmed'):adapter._copy_key(node)
+        finally:node.dispose()
+        assert len(calls)==partial_attempt
+        assert adapter.page.evaluate('window.sourceInputs')==partial_attempt-1
+
+
+def test_partial_copy_item_input_is_not_replayed(setup,monkeypatch):
+    from playwright.sync_api import Locator,TimeoutError
+    with local(setup,recovery=True) as (adapter,handler,store,run,root,progress):
+        install(adapter);original=Locator.click;calls=[]
+        def click(self,*args,**kwargs):
+            if self.evaluate('n=>!!n.closest("[role=menu]")'):
+                calls.append(1);self.dispatch_event('pointerdown')
+                raise TimeoutError('partial copy item input')
+            return original(self,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',click)
+        node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:
+            with pytest.raises(UIUnsafe,match='native_input_completion_unconfirmed'):adapter._copy_key(node)
+        finally:node.dispose()
+        assert len(calls)==1 and adapter.page.evaluate('window.sourceInputs')==1

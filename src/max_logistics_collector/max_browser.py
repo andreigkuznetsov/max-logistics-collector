@@ -443,6 +443,8 @@ class BrowserAdapter:
                 from .history_reply_probe import require_authenticated
                 from .reply_author import ReplyAuthorResolver
                 require_authenticated(self.page);ReplyAuthorResolver(self).safe();check_target()
+                if name in ('controls_click','context_click'):
+                    interaction.evaluate('s=>{s.inputStarted=false;s.inputCompleted=false;}')
             result=callback()
             if self.recovery_enabled:
                 require_authenticated(self.page);ReplyAuthorResolver(self).safe()
@@ -483,11 +485,12 @@ class BrowserAdapter:
                 raise ExperimentError('message_target_not_unique')
 
         interaction = None
+        copy_input = None
         media_context = False
         use_controls = bool(self.contract.menu_button)
 
         def copy():
-            nonlocal stage
+            nonlocal stage,copy_input
             check_target()
             item = self.page.get_by_text('Скопировать ссылку на сообщение', exact=True)
             # Never reuse an action left by a prior, uncertain menu opening.
@@ -567,6 +570,12 @@ class BrowserAdapter:
             action('copy_action_visible', lambda: item.wait_for(state='visible', timeout=remaining()))
             if item.count() != 1:
                 raise ExperimentError('copy_action_not_unique')
+            if self.recovery_enabled:
+                from .ui_recovery import InputEvidence
+                if copy_input is not None:copy_input.close()
+                item_node=item.element_handle()
+                try:copy_input=InputEvidence(item_node,'*')
+                finally:item_node.dispose()
             action('copy_action_click', lambda: item.click(timeout=remaining()))
             stage = 'clipboard_freshness'
             check_target()
@@ -596,11 +605,15 @@ class BrowserAdapter:
             }''', self.contract.menu_button if use_controls else None)
             runner=None
             if self.recovery_enabled:
-                from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost
+                from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost,UIExhausted
                 from .reply_author import ReplyAuthorResolver
                 from .history_reply_probe import require_authenticated
+                def require_current_input_safe():
+                    if copy_input is not None:copy_input.require_retry_safe()
+                    state=interaction.evaluate('s=>({started:s.inputStarted,completed:s.inputCompleted})')
+                    if state['started'] and not state['completed']:raise UIUnsafe('copy_native_input_state_unconfirmed')
                 def restore(error):
-                    require_authenticated(self.page);ReplyAuthorResolver(self).safe()
+                    require_authenticated(self.page);ReplyAuthorResolver(self).safe();require_current_input_safe()
                     try:check_target()
                     except ExperimentError as lost:raise UITargetLost('copy_link_target',1,lost) from lost
                     item=self.page.get_by_text('Скопировать ссылку на сообщение',exact=True)
@@ -626,9 +639,15 @@ class BrowserAdapter:
                 runner=lambda action,probe:run_ui(self,'copy_link',lambda:once(action),probe,restore,deadline=deadline)
             options={'deadline':deadline}
             if runner is not None:options['runner']=runner
-            key = fresh_link(self.page, copy,
-                             lambda link: message_key(link, self.contract.link_pattern, self.scope),
-                             self.contract.timeout_ms, **options)
+            try:
+                key = fresh_link(self.page, copy,
+                                 lambda link: message_key(link, self.contract.link_pattern, self.scope),
+                                 self.contract.timeout_ms, **options)
+            except Exception as error:
+                # The final attempt has no restoration callback. A partial last
+                # input is still globally unsafe, never a local exhausted field.
+                if self.recovery_enabled and isinstance(error,UIExhausted):require_current_input_safe()
+                raise
             check_target()
             if not self.recovery_enabled:remaining()
             if self.link_handler is not None:self.link_handler.copied(node,key)
@@ -647,6 +666,7 @@ class BrowserAdapter:
                 self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
         finally:
+            if copy_input is not None:copy_input.close()
             if interaction is not None:
                 try:
                     interaction.evaluate('state => state.stop()')

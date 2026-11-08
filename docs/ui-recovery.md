@@ -179,3 +179,16 @@ The same pre-native regression executed with the previous abcbfeb copy method
 failed as expected with copy_native_input_state_unconfirmed; the current method
 passes and actual partial-input failure still stops. This isolates the new false
 flag defect and does not explain the five historical deadline failures.
+
+
+The subsequent feature review of 25e8d7b reproduced a separate blocking case:
+completion from an earlier attempt could mask partial input in a later attempt.
+No real retry used that SHA. Current trigger flags now reset for each new input
+without claiming input before its native events. An owned open menu resumes
+without resetting its ownership. Copy-item input has separate event evidence;
+a partial last attempt is globally unsafe even without a recovery callback.
+
+Author verification after the per-input correction: 37 focused recovery cases
+passed, including partial input after a prior completed attempt, partial final
+attempt, and partial copy-item input. Independent exact-SHA re-review is required
+before the user-requested real retry; no later MAX launch has occurred yet.
