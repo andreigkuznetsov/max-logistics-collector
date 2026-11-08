@@ -593,3 +593,13 @@ State-aware attempts, input ownership and the headless/traversal gate require
 independent feature review and early scoped system delta before real use.
 No future merge/release commit is accepted by this preparation.
 Contract: [UI recovery and headless gate](ui-recovery.md).
+
+
+## Addressed continuation within Issue63
+
+Main remains eeacf85b789ddcc7a1425585f773177bb2139afd after fetch. General audit
+baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49; counted working merges remain
+#37/#22/#45 = 3. No merge or counter reset. The addressed state/sidecar delta
+requires independent feature and early scoped state-management review on its
+final SHA. It is not a new general/release audit. Contract:
+[addressed history](addressed-history.md).

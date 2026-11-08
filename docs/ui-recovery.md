@@ -394,3 +394,10 @@ author attribution/history change, changed text stop, different nonempty author
 stop, including exact private evidence before browser close and public reopen.
 Additional independent review remains waived. Another real continuation awaits
 the user answer to the blocker question; no implicit repeat is authorized.
+
+
+## Addressed completion
+
+The next bounded step uses the [addressed history contract](addressed-history.md).
+No mass author/relation work or new full traversal is included. New code receives
+independent review on its exact final commit before the authorized real run.

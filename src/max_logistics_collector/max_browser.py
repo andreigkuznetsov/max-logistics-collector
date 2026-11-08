@@ -758,13 +758,22 @@ class BrowserAdapter:
                 break  # Quiet DOM is not proof of reaching the true newest message.
         else:self.newest_stop='window_limit_not_newest_proof'
 
-    def read_pass(self, number):
+    def _confirm_message_reading(self,node,key,fields,day,day_raw):
+        if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
+            if self.recovery_enabled:
+                from .ui_recovery import UITargetLost
+                raise UITargetLost('copy_link_reading_changed',1)
+            raise ExperimentError('message_changed_during_link_copy')
+        return fields
+
+    def read_pass(self, number, *, prepare_newest=True):
         from playwright.sync_api import TimeoutError as BrowserTimeout
         from .author_resolution import AuthorResolver
         c = self.contract
         self.page.set_default_timeout(c.timeout_ms)
         timeline = self._timeline()
-        self._seek_newest(timeline)
+        if type(prepare_newest) is not bool:raise ExperimentError('invalid_newest_preparation_flag')
+        if prepare_newest:self._seek_newest(timeline)
         seen = {}; seen_fields = {}; author_evidence = {}
         quiet=0
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
@@ -792,6 +801,9 @@ class BrowserAdapter:
                             continue
                         if day is None:raise ExperimentError('day_separator_required')
                         card_count+=1
+                        if not prepare_newest and (day<self.period.requested_from.astimezone(self.offset).date()
+                                or day>self.period.requested_to.astimezone(self.offset).date()):
+                            outside+=1;continue  # Cached remote days are not an addressed extraction target.
                         if self.link_handler is not None and not self.link_handler.view(node):continue
                         if self.recovery_enabled:
                             from .ui_recovery import UIExhausted
@@ -811,11 +823,7 @@ class BrowserAdapter:
                         if self.link_handler is not None and not self.link_handler.before_link(node,fields,reading):continue
                         try:
                             key=self._copy_key(node)
-                            if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
-                                if self.recovery_enabled:
-                                    from .ui_recovery import UITargetLost
-                                    raise UITargetLost('copy_link_reading_changed',1)
-                                raise ExperimentError('message_changed_during_link_copy')
+                            fields=self._confirm_message_reading(node,key,fields,day,day_raw)
                         except Exception as error:
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
                             if self.recovery_enabled and not node.evaluate('n=>n.isConnected'):
