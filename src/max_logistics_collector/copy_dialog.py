@@ -36,7 +36,7 @@ COPY_EDITOR_JS="""a=>{
 class CopyDialogGuard:
     def __init__(self,adapter,card,token,input_state,selector):
         self.a=adapter;self.card=card;self.token=token;self.input=input_state;self.selector=selector;self.owned=False
-        self.recovery=copy_recovery_budget(adapter)
+        self.recovery=copy_recovery_budget(adapter);self.close_started=False
         self.binding=adapter.page.evaluate_handle('()=>({dialog:null,menu:null,trigger:null})')
     def safe(self):
         ReplyAuthorResolver(self.a).chat()
@@ -54,25 +54,29 @@ class CopyDialogGuard:
         # A new trigger is permitted only after the previous popup is closed.
         if self.safe():raise UIUnsafe('copy_menu_must_close_before_new_input')
         self.binding.evaluate('b=>{b.dialog=null;b.menu=null;b.trigger=null;}')
+        self.close_started=False
     def finish(self):
-        from playwright.sync_api import TimeoutError
+        from playwright.sync_api import Error
         # Keep the physical trigger/menu/card binding until recovery is verified.
         # An exhausted attempt slice cannot consume this separate shared pool.
         with self.recovery.use():
             if not self.safe():return
+            if self.close_started:raise UIUnsafe('copy_owned_dialog_close_unconfirmed')
             self.a._event('copy_owned_recovery_start',remaining_ms=self.recovery.left*1000)
             try:
                 # Keyboard.press has no timeout argument. Check the shared
                 # recovery/session time immediately before native input.
                 self.a._budget()
                 if not self.safe():return
-                self.a._budget();self.a.page.keyboard.press('Escape')
+                self.a._budget();self.close_started=True
+                self.a.page.keyboard.press('Escape')
                 self.a.page.wait_for_function("""b=>{const n=b.dialog;if(!n?.isConnected)return true;
                     const r=n.getBoundingClientRect(),s=getComputedStyle(n);
                     return !r.width||!r.height||s.display==='none'||s.visibility==='hidden';}""",
                     arg=self.binding,timeout=self.a._budget())
-            except TimeoutError as error:
-                # A completed close may return a timeout. Inspect, never replay.
+            except Error as error:
+                # Any native transport error can have an unknown result. A
+                # proven closed dialog is accepted; otherwise stop, never replay.
                 if self.safe():raise UIUnsafe('copy_owned_dialog_close_unconfirmed') from error
             if self.safe():raise UIUnsafe('copy_owned_dialog_close_unconfirmed')
             self.a._event('copy_owned_recovery_confirmed',empty_editor=True,chat_guard=True)

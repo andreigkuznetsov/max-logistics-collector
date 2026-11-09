@@ -275,7 +275,10 @@ checks and other operations still reject visible external dialogs.
 ### Cleanup time after an expired copy attempt
 
 The saved continuation on d8929d1 failed inside nested `copy_link` while the
-owning `message_lookup` attempt slice had expired. The same slice was consulted
+owning `message_lookup` attempt slice had expired. Event timestamps show that
+this was attempt three, about 30.24 seconds after the operation began; its slice
+coincided with the operation end. Thus both had expired, while the session had
+about 426 seconds left. The same slice/operation limit was consulted
 by `CopyDialogGuard.finish` before Escape, so no close input was sent. The
 overall session still had time. This is evidence about this particular cleanup
 failure, not an explanation of other historical timeouts or why that slice was
@@ -292,7 +295,10 @@ it never grants ownership or starts another operation/attempt loop.
 The live card/trigger/menu/dialog binding remains available through cleanup.
 Before native Escape the unchanged ownership, authentication, selected-chat,
 card-scope and empty-composer guards are rechecked. Escape is sent once to a
-proven current-operation dialog; a close timeout is inspected, not replayed.
+proven current-operation dialog; every Playwright error, including a non-timeout
+transport error, is reconciled against actual closure and never blindly replayed.
+The close-started latch resets only after the old dialog is confirmed closed
+and a new trigger operation resets its binding; the cleanup pool is not reset.
 Closure, the chat guard and safe editor are rechecked before disposing binding.
 A foreign dialog, lost binding, partial input or unconfirmed closure stops the
 session. No shape-only adoption or generic dialog dismissal is allowed.
@@ -310,11 +316,15 @@ native inputs. They distinguish successful same-operation retry, three-attempt
 local exhaustion followed by another card, failed closure, a foreign dialog and
 session expiry. These are not real MAX acceptance or historical root-cause proof.
 
-The user approved this exact fix; the earlier instruction not to run additional
-review remains in effect for this continuation. No independent review of this
-new dialog-permission delta is claimed. Local tests are not a real MAX acceptance
-or an explanation of the five historical deadline failures. No real run is part
-of implementing this fix, and coverage remains unknown.
+### Historical evidence for the original dialog-permission correction
+
+For the original dialog-permission correction the user approved the fix and
+waived additional independent review at that time; no independent review of that
+original delta was claimed. This historical waiver does not apply to the later
+cleanup-budget correction above, which requires independent review before MAX.
+Those local tests were not real MAX acceptance or an explanation of the five
+historical deadline failures. No real run was part of implementing that original
+correction, and coverage remained unknown.
 
 
 Validation sequence for this correction: initial11 own-dialog cases passed; then

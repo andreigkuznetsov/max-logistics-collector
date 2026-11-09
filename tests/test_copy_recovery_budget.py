@@ -123,3 +123,51 @@ def test_recovery_is_capped_by_original_session_deadline(monkeypatch):
     clock[0]=10.6
     with pytest.raises(ExperimentError,match='collection_deadline'):
         with pool.use():pytest.fail('no input after session deadline')
+
+
+@pytest.mark.parametrize('completed',[False,True])
+def test_escape_transport_error_never_replays_uncertain_input(setup,monkeypatch,completed):
+    # Regression identified independently by /root/copy_recovery_review.
+    from playwright.sync_api import Keyboard,Error
+    with local(setup,recovery=True) as (a,*rest):
+        owned_menu(a,'keep_open' if completed else 'missing_item')
+        original=Keyboard.press;presses=[]
+        def press(self,key,*args,**kwargs):
+            if key=='Escape':
+                presses.append(key)
+                if completed:original(self,key,*args,**kwargs)
+                raise Error('synthetic unknown native close result')
+            return original(self,key,*args,**kwargs)
+        monkeypatch.setattr(Keyboard,'press',press)
+        if completed:assert copy_source(a).source_message_id=='SOURCE'
+        else:
+            with pytest.raises(ui.UIUnsafe,match='copy_owned_dialog_close_unconfirmed'):copy_source(a)
+        assert presses==['Escape']
+        assert a.page.evaluate('window.sourceInputs')==1
+        assert a.page.evaluate('window.ownedDialogCloses')==int(completed)
+
+
+def test_expired_operation_with_live_session_recovers_then_next_card(setup,monkeypatch):
+    # This waits for the real operation end, not just a modified attempt slice.
+    with local(setup,recovery=True) as (a,*rest):
+        owned_menu(a);original=a._event;waited=[]
+        def event(stage,**values):
+            original(stage,**values)
+            if stage=='copy_action_visible' and not waited:
+                end=ui._active.get()['deadline']
+                assert end<a.deadline
+                time.sleep(max(0,end-time.monotonic())+.02)
+                waited.append(True)
+        monkeypatch.setattr(a,'_event',event)
+        with pytest.raises(ui.UIExhausted) as caught:
+            ui.run_ui(a,'message_lookup',lambda:copy_source(a),lambda wait:None,
+                lambda error:ReplyAuthorResolver(a).safe(),budget_ms=2500)
+        assert waited and caught.value.attempts==1
+        assert a.page.evaluate('window.sourceInputs')==1
+        assert a.page.evaluate('window.copyItemInputs')==0
+        assert a.page.evaluate('window.ownedDialogCloses')==1
+        assert a.page.locator('[role=dialog]').count()==0
+        ReplyAuthorResolver(a).safe()
+        node=a.page.locator('.history .messageWrapper').nth(0).element_handle()
+        try:assert a._copy_key(node).source_message_id=='REPLY'
+        finally:node.dispose()
