@@ -134,6 +134,37 @@ def test_unsafe_state_stops_without_returning_name(setup,mode):
             a.page.evaluate('s=>{document.querySelector(s).classList.add("chatTitle");}',a.contract.chat_title)
         with pytest.raises(Exception):ReplyAuthorResolver(a).resolve(key,None,expected_time=clock)
         assert a.page.evaluate('window.replyInputs')==1
+        if mode=='close_error':assert a.page.evaluate('window.closeInputs')==1
+
+
+def test_partial_close_input_is_not_replayed_in_cleanup(setup,monkeypatch):
+    from playwright.sync_api import TimeoutError
+    from max_logistics_collector import reply_causality as causal
+    with local(setup,recovery=True) as (a,*rest):
+        key,clock=prepare(a);native=causal.click_quote;calls=[]
+        def partial(adapter,button,**kwargs):
+            if 'close' in (button.get_attribute('class') or '').split():
+                calls.append(1);button.hover();adapter.page.mouse.down()
+                raise TimeoutError('native close outcome unknown')
+            return native(adapter,button,**kwargs)
+        monkeypatch.setattr(causal,'click_quote',partial)
+        with pytest.raises(UIUnsafe):ReplyAuthorResolver(a).resolve(key,None,expected_time=clock)
+        assert len(calls)==1
+        assert a.page.locator('[data-testid=composer] .action').count()==1
+
+
+def test_zero_close_input_does_not_reset_three_attempts_in_cleanup(setup,monkeypatch):
+    from playwright.sync_api import TimeoutError
+    from max_logistics_collector import reply_causality as causal
+    with local(setup,recovery=True) as (a,*rest):
+        key,clock=prepare(a);native=causal.click_quote;calls=[]
+        def absent(adapter,button,**kwargs):
+            if 'close' in (button.get_attribute('class') or '').split():
+                calls.append(1);raise TimeoutError('no close input')
+            return native(adapter,button,**kwargs)
+        monkeypatch.setattr(causal,'click_quote',absent)
+        with pytest.raises(UIUnsafe):ReplyAuthorResolver(a).resolve(key,None,expected_time=clock)
+        assert len(calls)==3 and a.page.evaluate('window.closeInputs')==0
 
 
 def test_missing_name_closes_and_next_message_succeeds(setup):

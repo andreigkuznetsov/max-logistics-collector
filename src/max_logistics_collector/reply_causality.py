@@ -15,7 +15,7 @@ WATCH_JS=r'''(card,v)=>{
  const roots=[...document.querySelectorAll(v.composer)];
  if(roots.length!==1)throw Error('causal_composer_not_unique');
  const composer=roots[0],button=v.button;
- const state={events:[],card_lost:false,button_lost:false,foreign_input:false,
+ const state={events:[],close_events:[],card_lost:false,button_lost:false,foreign_input:false,
    premature_panel:false,panel_changed:false,panel_count:0,started:false,completed:false};
  let panel=null,close=null,confirming=false;
  const check=()=>{
@@ -52,6 +52,7 @@ WATCH_JS=r'''(card,v)=>{
    if(!e.isTrusted||confirming)return;
    const reply=button.contains(e.target),closing=close&&close.contains(e.target);
    if(!reply&&!closing)state.foreign_input=true;
+   if(closing)state.close_events.push(e.type);
    if(reply){
      if(!card.isConnected||!button.isConnected||!card.contains(button))state.button_lost=true;
      state.events.push(e.type);
@@ -71,7 +72,7 @@ def resolve_textless(resolver,key,node):
     from .reply_author import AuthorResult
     from .storage import AuthorReading
     r=resolver;a=r.a;page=r.page;watch=None;button=None;panel_id=None
-    proof={};reading=None;failure=None;closed=False
+    proof={};reading=None;failure=None;closed=False;close_invoked=False
     panel=page.locator(r.settings['composer']).locator(r.settings['panel'])
     cleanup=copy_recovery_budget(a)
     snapshot=r._lookup_clock(node)
@@ -101,7 +102,11 @@ def resolve_textless(resolver,key,node):
         return value
 
     def close_owned():
-        nonlocal closed
+        nonlocal closed,close_invoked
+        # Cleanup must not create a second close operation/reset its attempt
+        # allowance after a normal close has already run or become uncertain.
+        if close_invoked:raise UIUnsafe('reply_causal_close_not_restarted')
+        close_invoked=True
         active(card=False)
         buttons=panel_id.query_selector_all(r.settings['close'])
         try:
@@ -124,7 +129,8 @@ def resolve_textless(resolver,key,node):
                     r.safe();return True
                 active(card=False);return None
             def restore(error):
-                if close_proof.get('completed'):raise UIUnsafe('reply_causal_completed_close_not_replayed')
+                if close_proof.get('completed') or state(card=False)['close_events']:
+                    raise UIUnsafe('reply_causal_completed_close_not_replayed')
                 active(card=False)
             run_ui(a,'reply_causal_close',action,probe,restore);closed=True
         finally:

@@ -23,7 +23,9 @@ application defect returning an indistinguishable wrong author.
 
 The existing operation budget and shared maximum of three attempts apply. A
 started/completed but unconfirmed input is not replayed. Read-only name probes
-may repeat. Target loss permits closing only the still-proven owned panel;
+may repeat. Close-input evidence and the close operation's attempt allowance
+survive exception cleanup: cleanup cannot restart an exhausted or uncertain
+close. Target loss permits closing only the still-proven owned panel;
 ownership, chat or editor ambiguity stops the run. Bounded cleanup uses the
 existing recovery-time primitive inside the session deadline. There is no
 force-click, JS-click, timeout increase or preview navigation.
