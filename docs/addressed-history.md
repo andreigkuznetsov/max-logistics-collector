@@ -117,3 +117,55 @@ requires full manifest equality across reopen; it adds three adversarial tests.
 Author validation after that correction: the two addressed/service modules,
 32 cases, passed in 130.63s. This is local synthetic validation, not a MAX run.
 The original negative review is retained; the corrected SHA needs re-review.
+## Exact-message navigation after the first addressed run
+
+The first real addressed run on8789e21 passed its headless gate, confirmed both
+September-seam anchor IDs and added8messages (796to804). It then exhausted the
+12-scroll cap while looking up the first August entry: zero matching keys among
+109cards. Both August windows and the three known candidates remained unchecked.
+The persisted processing label still named the completed seam; the traceback
+identified subsequent entry lookup. Final native backup/public reopen passed,
+old data/journals remained, and the intermediate804-message workbook was checked.
+Coverage remains unknown. No old preliminary UUID was promoted.
+
+Saved navigation showed client_not_observed followed by root/sidebar fallback.
+`ChatNavigator.open()` only promises a confirmed chat, not the guide message.
+A separate unauthenticated HTTP inspection returned404 for the public guide;
+this does not prove the reason for the earlier browser result. The current
+public web-client route dictionary explicitly contains
+`/c/[chatId]/[messageId]/[[commentId]]`. These static observations justify trying
+the same canonical path on web.max.ru; they do not prove its live behavior.
+
+The addressed-only `open_message(link,text)` uses that observed client route.
+Ordinary `open()` and its sidebar fallback remain unchanged. The exact-message
+method does not fall back to root/sidebar or scan older history. It uses the
+existing resolver with `allow_scroll=False`; text only narrows candidates, each
+must yield its own fresh full key, including duplicate texts. Missing/delayed
+cards share a three-attempt lookup operation and deadline; DOM change merely
+schedules another lookup and never confirms identity. Unknown input, lost target,
+foreign chat/UI and authentication remain fatal. Transport status/final URL,
+exact candidate counts, attributes and minimal context are private diagnostics.
+No route, URL, text, timestamp or highlight alone is accepted as a message ID.
+
+A safely unavailable entry leaves its window unconfirmed. Continuing to another
+window/candidate requires existing UI restoration and fresh known-card chat
+reconfirmation. No Store Run is created for an unconfirmed window entry. The
+report sets the navigation stage before each transition so a pre-entry stop is
+not mislabeled as the prior completed window. Budgets remain1800seconds,
+80copy calls,12scrolls including gate and30seconds per operation, not reset on
+lookup retries. The next real plan excludes the checked seam and uses baseline804;
+only remaining August windows and known candidates are eligible. Legacy
+association remains unconfirmed regardless of successful current-key lookup.
+Navigation-delta author checks: initial6-case series had1pass/5fail; four failures
+were missing diagnostics in the new test adapter, and safe continuation required
+a fresh current-chat confirmation instead of reusing a pre-navigation anchor.
+After these corrections the six new cases passed38.38s. The affected addressed,
+ordinary-chat navigation, native quote-pair and Reply-author/reopen regressions
+then passed29cases149.26s. Unchanged classifier tests were not rerun. The old
+chat-only route failure is reproduced locally with a public404/root-latest window;
+the corrected method confirms the exact fresh key with zero history scrolls.
+A static route dictionary and these synthetic results do not replace the next
+bounded real check. Main remains eeacf85b789ddcc7a1425585f773177bb2139afd;
+audit baseline/count remain c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and
+#37/#22/#45=3, with no merge or audit reset. Independent exact-SHA re-review is
+required before real use of this navigation delta.

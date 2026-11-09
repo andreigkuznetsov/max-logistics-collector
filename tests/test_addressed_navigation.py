@@ -1,0 +1,120 @@
+"""Opt-in exact-message route: local HTTP/DOM only, never MAX or real profiles."""
+from dataclasses import replace
+from contextlib import contextmanager
+from datetime import timedelta
+import json,time
+import pytest
+from tests.test_addressed_history import seeded,setup,scenario
+from max_logistics_collector import addressed_history as addressed,full_history as full
+from max_logistics_collector.chat_navigation import ChatNavigator
+from max_logistics_collector.history_probe import load_probe_config
+from max_logistics_collector.reply_author import ReplyAuthorResolver
+from max_logistics_collector.ui_recovery import UIExhausted
+from max_logistics_collector.message_register import message_link
+
+@contextmanager
+def client(seeded,monkeypatch,script=''):
+    root,sha,state,plan,before,keys=seeded
+    info=json.loads((root/'trial.json').read_text());browser=full.Path(info['browser_workspace'])
+    config,contract,scope,offset=load_probe_config(browser)
+    contract=replace(contract,timeout_ms=3000,author=None)
+    from max_logistics_collector.private_files import private_directory
+    directory=root/'navigation-unit-diagnostics';private_directory(directory,exclusive=True)
+    diag=full.HistoryDiagnostics(directory);diag.menu_button=contract.menu_button
+    end=time.monotonic()+30
+    with full.browser_session(browser/'browser-profile','https://web.max.ru',deadline=end,headless=True) as page:
+        page.route('https://max.ru/c/**',lambda route:route.fulfill(status=404,body='<h1>Public link landing</h1>'))
+        if script:page.context.add_init_script(script)
+        a=addressed.AddressedAdapter(page,contract,scope,full.RequestedPeriod(info['requested_from'],info['requested_to']),offset,
+            expected_title=config['chat_title'],deadline=end,scroll_limit=12,diagnostics=diag)
+        a.recovery_enabled=True;a.copy_calls=0;a.copy_limit=80
+        def forbidden(*args,**kwargs):raise RuntimeError('old_full_scan_forbidden')
+        monkeypatch.setattr(a,'_scroll_window',forbidden)
+        yield page,a,keys
+
+
+def test_old_chat_only_fallback_would_scan_but_client_message_route_does_not(seeded,monkeypatch):
+    # Same behavior as the observed failed navigation: public route is not the
+    # client, root opens a valid chat at a different window.
+    script="""document.addEventListener('DOMContentLoaded',()=>{
+      if(location.pathname==='/')for(const n of document.querySelectorAll('.history .messageWrapper'))
+        if(n.dataset.key!=='REPLY')n.remove();
+    });"""
+    with client(seeded,monkeypatch,script) as (page,a,keys):
+        old=ChatNavigator(a,deadline=time.monotonic()+15)
+        result=old.open(message_link(keys['SOURCE']))
+        assert result['confirmed'] and result['fresh_message_id']=='REPLY'
+        assert result['transport'][0]['status']==404
+        with pytest.raises(RuntimeError,match='old_full_scan_forbidden'):
+            ReplyAuthorResolver(a).find(keys['SOURCE'],'Forwarded own body')
+        new=ChatNavigator(a,deadline=time.monotonic()+10)
+        result=new.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert result['confirmed'] and result['message_confirmed'] and result['fresh_message_id']=='SOURCE'
+        assert result['transitions']==1 and result['transport'][0]['requested_url']=='https://web.max.ru/c/TEST-CHAT/SOURCE'
+        assert 'open_unique_exact_title' not in result['actions'] and a.scrolls==0
+
+
+def test_missing_target_stops_three_attempts_without_root_fallback_or_scroll(seeded,monkeypatch):
+    script="""document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelectorAll('.history .messageWrapper')[1].remove();
+    });"""
+    with client(seeded,monkeypatch,script) as (page,a,keys):
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(UIExhausted) as caught:nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert caught.value.operation=='message_lookup' and caught.value.attempts==3
+        assert not nav.report['confirmed'] and nav.report['transitions']==1 and a.scrolls==0
+        evidence=nav.report['lookup']
+        assert evidence['card_count']==2 and evidence['matched_key_count']==0 and evidence['text_candidate_count']==0
+        assert 'scrollListScrollable' in evidence['context'] and evidence['text_candidates']==[]
+        assert a.copy_calls==0
+
+
+def test_delayed_target_reuses_same_deadline_and_retries_without_scroll(seeded,monkeypatch):
+    script="""document.addEventListener('DOMContentLoaded',()=>{
+      const n=document.querySelectorAll('.history .messageWrapper')[1],p=n.parentElement,next=n.nextSibling;
+      n.remove();setTimeout(()=>p.insertBefore(n,next),600);
+    });"""
+    with client(seeded,monkeypatch,script) as (page,a,keys):
+        events=[];a._event=lambda stage,**values:events.append((stage,values))
+        nav=ChatNavigator(a,deadline=time.monotonic()+10);end=nav.deadline
+        result=nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert result['message_confirmed'] and result['fresh_message_id']=='SOURCE'
+        assert nav.deadline==end and a.scrolls==0
+        attempts=[v for stage,v in events if stage=='ui_attempt' and v['operation']=='message_lookup']
+        assert 2<=len(attempts)<=3 and len({v['operation_id'] for v in attempts})==1
+
+
+def test_equal_text_different_keys_never_selects_first_card(seeded,monkeypatch):
+    with client(seeded,monkeypatch) as (page,a,keys):
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        result=nav.open_message(message_link(keys['DUPLICATE']),'Reply own body')
+        assert result['fresh_message_id']=='DUPLICATE' and result['message_confirmed']
+        assert nav.report['lookup']['text_candidate_count']==2 and nav.report['lookup']['matched_key_count']==1
+        assert len(nav.report['lookup']['text_candidates'])==2 and a.copy_calls==2 and a.scrolls==0
+
+
+def test_wrong_chat_fresh_link_is_fatal_without_second_attempt(seeded,monkeypatch):
+    script="""document.addEventListener('DOMContentLoaded',()=>{
+      const old=navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText=v=>old(v.replace('/TEST-CHAT/','/OTHER-CHAT/'));
+    });"""
+    with client(seeded,monkeypatch,script) as (page,a,keys):
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(full.ExperimentError,match='link_identity_mismatch'):
+            nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert not nav.report['confirmed'] and a.copy_calls==1 and a.scrolls==0
+
+
+def test_unavailable_entry_keeps_window_unconfirmed_then_next_window_succeeds(seeded,monkeypatch):
+    root,sha,state,plan,before,keys=seeded;native=ChatNavigator.open_message;calls=[]
+    plan['windows'].append({**plan['windows'][0],'name':'second'})
+    def missing_once(self,link,text):
+        calls.append(link)
+        if len(calls)==1:raise UIExhausted('message_lookup',3)
+        return native(self,link,text)
+    monkeypatch.setattr(ChatNavigator,'open_message',missing_once)
+    report,after=addressed.execute(root,plan,source_sha=sha,headless_control={},budget_s=120,operation_ms=6000)
+    assert report['status']=='finished_addressed_unknown' and report['reopen_verified']
+    assert report['windows'][0]['status']=='unconfirmed' and report['windows'][0]['stop']=='entry_not_confirmed'
+    assert report['windows'][1]['status']=='checked_local_window' and len(report['run_ids'])==2
+    assert len(after['messages'])==3 and all(after['versions'][k]==v for k,v in before['versions'].items())

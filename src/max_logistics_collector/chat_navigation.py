@@ -6,6 +6,7 @@ Selectors for the sidebar come from observed MAX structure, not message content.
 from dataclasses import dataclass
 import re
 import time
+from urllib.parse import urlsplit, urlunsplit
 
 from .experiment import ExperimentError
 from .max_browser import message_key,validate_chat_url
@@ -49,7 +50,10 @@ class ChatNavigator:
         validate_chat_url(url)
         self.report['transitions']+=1;self._event('goto')
         from playwright.sync_api import Error as BrowserError,TimeoutError as BrowserTimeout
-        try:self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(30000 if getattr(self.adapter,'navigation_budget_s',30)>30 else 10000))
+        try:
+            response=self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(30000 if getattr(self.adapter,'navigation_budget_s',30)>30 else 10000))
+            self.report.setdefault('transport',[]).append({'requested_url':url,'final_url':self.page.url,'status':response.status if response is not None else None})
+            self.save(self.report)
         except BrowserError as error:
             if self.page.is_closed():raise
             self.report.setdefault('navigation_errors',[]).append({'type':type(error).__name__,'call_log':str(error)})
@@ -184,3 +188,53 @@ class ChatNavigator:
         message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
         self._goto(link)
         return self._confirm()
+
+    def open_message(self,link,text):
+        """Address one canonical key, never fall back to a latest-chat traversal.
+
+        The observed client route is /c/[chatId]/[messageId]. Its existence or
+        the page URL is not identity evidence: the selected DOM card must still
+        produce its own fresh full key. Ordinary open() keeps its chat contract.
+        """
+        from .reply_author import ReplyAuthorResolver
+        from .ui_recovery import run_ui,restore_after_error
+        expected=message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
+        self.report['message_confirmed']=False
+        parts=urlsplit(link)
+        if parts.hostname=='max.ru':
+            if not re.fullmatch(r'/c/[^/]+/[^/]+',parts.path) or parts.query or parts.fragment:
+                raise ExperimentError('navigation_message_route_unsupported')
+            link=urlunsplit(('https','web.max.ru',parts.path,'',''))
+        self._goto(link)
+        header=self.page.locator(self.adapter.contract.chat_title).filter(
+            has_text=re.compile('^'+re.escape(self.adapter.expected_title)+'$'))
+        header.wait_for(state='visible',timeout=self._remaining())
+        if not self._target_title():raise ExperimentError('navigation_target_title_missing')
+        self.adapter.deadline=self.deadline
+        resolver=ReplyAuthorResolver(self.adapter,save=lambda name,value:self._lookup_evidence(name,value))
+        found=None;previous=None
+        def action():
+            nonlocal found,previous
+            try:found=resolver.find(expected,text,allow_scroll=False)
+            finally:previous=self.adapter._timeline().inner_html()
+        def probe(wait_ms=0):
+            if found is not None:return found
+            if wait_ms and previous is not None:
+                from playwright.sync_api import TimeoutError
+                try:self.page.wait_for_function('v=>document.querySelector(v.selector)?.innerHTML!==v.html',
+                    arg={'selector':self.adapter.contract.timeline,'html':previous},timeout=self._remaining(max(1,int(wait_ms))))
+                except TimeoutError:pass
+            return None
+        try:
+            run_ui(self.adapter,'message_lookup',action,probe,
+                lambda error:(restore_after_error(self.adapter,error),resolver.safe()),deadline=self.deadline)
+            resolver.safe()
+            self.report.update(confirmed=True,message_confirmed=True,stage='message_confirmed',fresh_message_id=expected.source_message_id)
+            self._event('fresh_exact_message_link_confirmed')
+            return self.report
+        finally:
+            if found is not None:found.dispose()
+
+    def _lookup_evidence(self,name,value):
+        # Existing lookup diagnostics contain count/attributes/minimal DOM.
+        self.report['lookup']=value;self.report['lookup_stage']=name;self.save(self.report)

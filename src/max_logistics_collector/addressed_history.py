@@ -191,10 +191,16 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
             report['headless_check']=check(adapter,headless_control,save=save,budget_s=min(600,budget_s));persist()
             resolver=ReplyAuthorResolver(adapter,save=save)
             for number,(name,requested,required,entry) in enumerate(windows,1):
+                report['stage']='navigate_'+name;persist()
                 adapter.period=requested
                 nav=ChatNavigator(adapter,deadline=min(deadline,time.monotonic()+90),save=lambda v:save('navigation-'+name+'.json',v))
-                nav.open(message_link(entry));adapter.deadline=deadline
-                node=resolver.find(entry,store.get_message(entry).current_version.text);node.dispose()
+                try:nav.open_message(message_link(entry),store.get_message(entry).current_version.text)
+                except Exception as error:
+                    from .ui_recovery import UIExhausted,UITargetLost,restore_after_error
+                    if not isinstance(error,UIExhausted) or isinstance(error,UITargetLost) or error.operation!='message_lookup':raise
+                    adapter.deadline=deadline;restore_after_error(adapter,error);resolver.safe();nav._confirm();preliminary.guard(None)
+                    report['windows'].append({'name':name,'status':'unconfirmed','stop':'entry_not_confirmed','reason':str(error),'anchors_confirmed':False});persist();continue
+                adapter.deadline=deadline
                 pending_before=set(preliminary.journal.pending())
                 begin('window_'+name,requested)
                 for observation in adapter.read_pass(number,prepare_newest=False):observed(observation)
@@ -205,12 +211,13 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
                 report['windows'].append({'name':name,'status':'checked_local_window' if checked else 'unconfirmed','stop':stop,'anchors_confirmed':stop=='addressed_anchors_checked','new_preliminary_count':len(new_pending),'anchors':[asdict(k) for k in required]});persist()
             if candidates:begin('known_candidates',period)
             for key,legacy_ref in candidates:
+                report['stage']='navigate_known_candidate';persist()
                 adapter.period=period
                 nav=ChatNavigator(adapter,deadline=min(deadline,time.monotonic()+90),save=lambda v:save('candidate-navigation.json',v))
-                nav.open(message_link(key));adapter.deadline=deadline
                 node=None
                 try:
-                    node=resolver.find(key,store.get_message(key).current_version.text)
+                    nav.open_message(message_link(key),store.get_message(key).current_version.text);adapter.deadline=deadline
+                    node=resolver.find(key,store.get_message(key).current_version.text,allow_scroll=False)
                     day=adapter._day_for(node);fields,reading,local=adapter._read_card_recovering(node,day,day.isoformat())
                     try:fresh=adapter._copy_key(node)
                     except Exception as error:
@@ -224,7 +231,8 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
                     from .ui_recovery import UIExhausted, UITargetLost, restore_after_error
                     if not isinstance(error,UIExhausted) or isinstance(error,UITargetLost):raise
                     if error.operation!='message_lookup' and not error.operation.startswith('copy_link'):raise
-                    restore_after_error(adapter,error);preliminary.guard(None)
+                    adapter.deadline=deadline
+                    restore_after_error(adapter,error);resolver.safe();nav._confirm();preliminary.guard(None)
                     report['candidate_checks'].append({'key':asdict(key),'legacy_ref':legacy_ref,'status':'current_target_not_confirmed','reason':str(error),'legacy_association':'unconfirmed'});persist()
                 finally:
                     if node is not None:node.dispose()

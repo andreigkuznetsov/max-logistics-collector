@@ -76,12 +76,12 @@ class ReplyAuthorResolver:
         finally:
             for element in elements:element.dispose()
 
-    def find(self,key,text):
+    def find(self,key,text,*,allow_scroll=True):
         """Text narrows work only; each matching card must yield its full fresh key."""
         while True:
             self.safe();self.a._budget()
             timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
-            selected=[];keep=None
+            selected=[];keep=None;text_candidates=[]
             try:
                 if len(nodes)>getattr(self.a,'card_limit',100):raise ExperimentError('author_card_limit')
                 for node in nodes:
@@ -93,11 +93,14 @@ class ReplyAuthorResolver:
                     finally:
                         for value in matches:value.dispose()
                     if text is not None and self.text(node)!=text:continue
+                    text_candidates.append(node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,3000)})') if len(text_candidates)<8 else None)
                     candidate=self.a._copy_key(node)
                     if not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
                         raise ExperimentError('author_target_changed')
                     if candidate==key:selected.append(node)
                 self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
+                    'text_candidate_count':len(text_candidates),'text_candidates':text_candidates[:8],
+                    'context':timeline.evaluate('n=>n.outerHTML.slice(0,4000)') if not selected else None,
                     'key':key.source_message_id,'matches':[n.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,4000)})') for n in selected[:8]]})
                 if len(selected)>1:
                     if getattr(self.a,'recovery_enabled',False):
@@ -108,6 +111,9 @@ class ReplyAuthorResolver:
             finally:
                 for node in nodes:
                     if node is not keep:node.dispose()
+            if not allow_scroll:
+                from .ui_recovery import UIExhausted
+                raise UIExhausted('message_lookup',1)
             # Existing navigation/scroll machinery, bounded by the adapter's
             # shared wall and scroll budgets. No history-completeness inference.
             if getattr(self.a,'recovery_enabled',False):
