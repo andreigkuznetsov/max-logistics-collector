@@ -190,3 +190,77 @@ def test_nested_copy_timeout_after_fresh_effect_is_not_replayed(seeded,monkeypat
         nav=ChatNavigator(a,deadline=time.monotonic()+10)
         assert nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')['message_confirmed']
         assert copies==[1] and a.copy_calls==1 and page.evaluate('window.menuClicks')==1
+def test_fresh_effect_does_not_hide_partial_copy_item_input(seeded,monkeypatch):
+    from playwright.sync_api import Locator,TimeoutError
+    from max_logistics_collector.ui_recovery import UIUnsafe
+    with client(seeded,monkeypatch) as (page,a,keys):
+        native=Locator.click;calls=[]
+        def click(locator,*args,**kwargs):
+            if locator.inner_text()=='Скопировать ссылку на сообщение':
+                calls.append(1);locator.dispatch_event('pointerdown')
+                page.evaluate("async()=>{await navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/SOURCE');document.querySelectorAll('body > div').forEach(n=>{if(n.textContent==='Скопировать ссылку на сообщение')n.remove()});}")
+                raise TimeoutError('fresh copy effect but input not completed')
+            return native(locator,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',click)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(UIUnsafe,match='native_input_completion_unconfirmed'):
+            nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert calls==[1] and a.copy_calls==1 and a.ui_operations['message_lookup']['attempts']==1
+        assert not nav.report['message_confirmed']
+
+
+@pytest.mark.parametrize('initial',['fatal','recoverable','success'])
+def test_copy_marker_cleanup_cannot_authorize_replay(seeded,monkeypatch,initial):
+    import sys
+    from playwright.sync_api import Locator,ElementHandle,TimeoutError
+    from max_logistics_collector.ui_recovery import UIUnsafe,UIFieldUnavailable
+    with client(seeded,monkeypatch) as (page,a,keys):
+        click_native=Locator.click;evaluate_native=ElementHandle.evaluate;event_native=a._event
+        inputs=[];cleanups=[];before_failed=[]
+        def click(locator,*args,**kwargs):
+            if initial=='fatal' and locator.inner_text()=='Скопировать ссылку на сообщение':
+                inputs.append(1);locator.dispatch_event('pointerdown');raise TimeoutError('partial input')
+            return click_native(locator,*args,**kwargs)
+        def evaluate(node,expression,*args,**kwargs):
+            original=sys.exception();result=evaluate_native(node,expression,*args,**kwargs)
+            if "node.getAttribute('data-e1-copy-target') === token" in expression and not cleanups:
+                cleanups.append(original);raise TimeoutError('after actual pin removal')
+            return result
+        def event(stage,**values):
+            event_native(stage,**values)
+            if initial=='recoverable' and stage=='controls_click' and not before_failed:
+                before_failed.append(1);raise UIFieldUnavailable('before input')
+        monkeypatch.setattr(Locator,'click',click);monkeypatch.setattr(ElementHandle,'evaluate',evaluate);monkeypatch.setattr(a,'_event',event)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        expected='native_input_completion_unconfirmed' if initial=='fatal' else 'copy_cleanup_unconfirmed'
+        with pytest.raises(UIUnsafe,match=expected) as caught:
+            nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert len(cleanups)==1 and a.copy_calls==1 and a.ui_operations['message_lookup']['attempts']==1
+        if initial=='fatal':
+            assert isinstance(cleanups[0],UIUnsafe) and inputs==[1]
+            assert any('copy_cleanup_failed' in n and 'after actual pin removal' in n for n in caught.value.__notes__)
+        elif initial=='success':assert cleanups==[None]
+        else:assert cleanups[0] is not None and before_failed
+        assert not nav.report['message_confirmed']
+
+def test_lookup_handle_cleanup_preserves_partial_input_stop(seeded,monkeypatch):
+    import sys
+    from playwright.sync_api import Locator,ElementHandle,TimeoutError
+    from max_logistics_collector.ui_recovery import UIUnsafe
+    with client(seeded,monkeypatch) as (page,a,keys):
+        click_native=Locator.click;dispose_native=ElementHandle.dispose;clicks=[];failed=[]
+        def click(locator,*args,**kwargs):
+            if locator.evaluate('n=>n.matches(".messageControls button:not([aria-label])")'):
+                clicks.append(1)
+                if len(clicks)==1:locator.dispatch_event('pointerdown');raise TimeoutError('partial first input')
+            return click_native(locator,*args,**kwargs)
+        def dispose(node):
+            original=sys.exception();result=dispose_native(node)
+            if isinstance(original,UIUnsafe) and not failed:
+                failed.append(1);raise TimeoutError('after lookup handle disposal')
+            return result
+        monkeypatch.setattr(Locator,'click',click);monkeypatch.setattr(ElementHandle,'dispose',dispose)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(UIUnsafe,match='copy_native_input_state_unconfirmed'):
+            nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert failed and clicks==[1] and a.copy_calls==1 and not nav.report['message_confirmed']

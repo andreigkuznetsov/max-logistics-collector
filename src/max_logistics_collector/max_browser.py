@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import sys
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -624,9 +625,13 @@ class BrowserAdapter:
                 from .copy_dialog import CopyDialogGuard
                 copy_guard=CopyDialogGuard(self,node,token,interaction,self.contract.menu_button if use_controls else None)
                 def require_current_input_safe():
-                    if copy_input is not None:copy_input.require_retry_safe()
-                    state=interaction.evaluate('s=>({started:s.inputStarted,completed:s.inputCompleted})')
-                    if state['started'] and not state['completed']:raise UIUnsafe('copy_native_input_state_unconfirmed')
+                    try:
+                        if copy_input is not None:copy_input.require_retry_safe()
+                        state=interaction.evaluate('s=>({started:s.inputStarted,completed:s.inputCompleted})')
+                        if state['started'] and not state['completed']:raise UIUnsafe('copy_native_input_state_unconfirmed')
+                    except UIUnsafe:raise
+                    except Exception as evidence_error:
+                        raise UIUnsafe('copy_input_evidence_unavailable') from evidence_error
                 def restore(error):
                     require_authenticated(self.page);safe_copy();require_current_input_safe()
                     try:check_target()
@@ -665,12 +670,9 @@ class BrowserAdapter:
                     # A nested owner can propagate UIFieldUnavailable or a
                     # BrowserError directly, without wrapping UIExhausted.
                     # Prove input safety before its local evidence is disposed.
-                    try:require_current_input_safe()
-                    except UIUnsafe:raise
-                    except Exception as evidence_error:
-                        raise UIUnsafe('copy_input_evidence_unavailable') from evidence_error
-                    copy_guard.finish()
+                    require_current_input_safe();copy_guard.finish()
                 raise
+            if self.recovery_enabled:require_current_input_safe()
             check_target()
             if copy_guard is not None:copy_guard.finish()
             if not self.recovery_enabled:remaining()
@@ -690,20 +692,29 @@ class BrowserAdapter:
                 self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
         finally:
-            if copy_input is not None:copy_input.close()
-            if copy_guard is not None:copy_guard.close()
-            if interaction is not None:
-                try:
-                    interaction.evaluate('state => state.stop()')
-                finally:
-                    interaction.dispose()
-            # Remove only our own local marker, including from a detached card.
-            node.evaluate('''(node, token) => {
-                if (node.getAttribute('data-e1-copy-target') === token)
-                    node.removeAttribute('data-e1-copy-target');
-            }''', token)
-            self.page.locator(f'[data-e1-copy-target="{token}"]').evaluate_all(
-                "nodes => nodes.forEach(node => node.removeAttribute('data-e1-copy-target'))")
+            original=sys.exception()
+            try:
+                if copy_input is not None:copy_input.close()
+                if copy_guard is not None:copy_guard.close()
+                if interaction is not None:
+                    try:
+                        interaction.evaluate('state => state.stop()')
+                    finally:
+                        interaction.dispose()
+                # Remove only our own local marker, including from a detached card.
+                node.evaluate('''(node, token) => {
+                    if (node.getAttribute('data-e1-copy-target') === token)
+                        node.removeAttribute('data-e1-copy-target');
+                }''', token)
+                self.page.locator(f'[data-e1-copy-target="{token}"]').evaluate_all(
+                    "nodes => nodes.forEach(node => node.removeAttribute('data-e1-copy-target'))")
+            except BaseException as cleanup:
+                from .ui_recovery import recoverable,UIUnsafe
+                if original is not None and (not self.recovery_enabled or not recoverable(original)):
+                    original.add_note('copy_cleanup_failed: '+type(cleanup).__name__+': '+str(cleanup))
+                elif self.recovery_enabled:
+                    raise UIUnsafe('copy_cleanup_unconfirmed') from cleanup
+                else:raise
 
     def _day_for(self, node):
         raw = node.evaluate('''(node, c) => {

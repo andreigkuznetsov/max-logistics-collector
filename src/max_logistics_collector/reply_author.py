@@ -1,5 +1,6 @@
 """Bounded author enrichment of already identified messages; never opens profiles."""
 from dataclasses import dataclass
+import sys
 from .experiment import ExperimentError
 from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply
 from .storage import AuthorReading
@@ -109,8 +110,17 @@ class ReplyAuthorResolver:
                     raise ExperimentError('author_target_ambiguous')
                 if selected:keep=selected[0];return keep
             finally:
-                for node in nodes:
-                    if node is not keep:node.dispose()
+                original=sys.exception()
+                try:
+                    for node in nodes:
+                        if node is not keep:node.dispose()
+                except BaseException as cleanup:
+                    from .ui_recovery import recoverable,UIUnsafe
+                    recovery=getattr(self.a,'recovery_enabled',False)
+                    if original is not None and (not recovery or not recoverable(original)):
+                        original.add_note('lookup_cleanup_failed: '+type(cleanup).__name__+': '+str(cleanup))
+                    elif recovery:raise UIUnsafe('lookup_cleanup_unconfirmed') from cleanup
+                    else:raise
             if not allow_scroll:
                 from .ui_recovery import UIExhausted
                 raise UIExhausted('message_lookup',1)

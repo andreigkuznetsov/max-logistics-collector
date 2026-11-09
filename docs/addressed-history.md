@@ -200,3 +200,21 @@ selected nested/native-input/auth/quote recovery regressions passed22cases104.54
 Two targeted Store/new-ID/reopen and removed-card cases then passed15.01s.
 No unchanged broad test series was repeated. These author results need separate
 independent re-review on the committed correction before a real continuation.
+Review of993ae43 retained two blocking cases: a fresh clipboard effect could
+bypass partial-input validation in the success path, and native-copy marker
+cleanup could mask an existing unsafe error. No real run was made on that SHA.
+The input evidence check now also precedes successful key return. Copy cleanup
+preserves a nonrecoverable original exception with the cleanup call log attached;
+a failed cleanup on success/recoverable exit instead stops globally. A separate
+local probe reproduced the same fatal masking in resolver handle disposal; that
+cleanup now follows the same rule. These corrections do not relax identity,
+clipboard freshness or operation budgets and do not diagnose old MAX failures.
+
+Author validation after success/cleanup correction:18navigation cases passed95.61s;
+after retaining full cleanup error text,9 selected native/context/Store/cleanup
+cases passed67.79s. The separate resolver-disposal proof failed as expected on
+the prior state (1failed7.45s, unsafe was suppressed); after its correction the
+proof, missing target, duplicate text and legacy Reply-author/reopen cases
+passed4cases22.49s. This staged evidence is not summed into a single final suite;
+independent review must check the exact committed source again before MAX.
+Final cleanup-import/three-outcome check:3passed13.58s after making cleanup safety imports available even for early copy failures.
