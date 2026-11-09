@@ -52,6 +52,28 @@ def test_native_safe_quote_hit_does_not_activate_nested_mention(page):
  events=next(iter(records.values()))['events']
  assert {e['event'] for e in events}=={'pointerdown','pointerup','click'}
  assert all(e['safe'] and e['inside_quote'] and not e['target']['mention'] for e in events)
+ assert all(e['trusted'] for e in events) and next(iter(records.values()))['native_completed']
+
+
+def test_incomplete_capture_cannot_confirm_native_input(page):
+ button=tree(page);records={}
+ page.evaluate("""()=>{for(const t of ['pointerdown','pointerup'])document.addEventListener(t,e=>e.stopImmediatePropagation(),true);}""")
+ try:
+  with pytest.raises(UIUnsafe):click_quote(fake(page),button,guard=lambda:None,save=records.__setitem__)
+ finally:button.dispose()
+ value=next(iter(records.values()))
+ assert [e['event'] for e in value['events']]==['click'] and not value['native_completed']
+
+
+def test_untrusted_dom_click_cannot_confirm_native_input(page,monkeypatch):
+ from playwright.sync_api import ElementHandle
+ button=tree(page);records={}
+ monkeypatch.setattr(ElementHandle,'click',lambda self,*a,**k:self.dispatch_event('click'))
+ try:
+  with pytest.raises(UIUnsafe):click_quote(fake(page),button,guard=lambda:None,save=records.__setitem__)
+ finally:button.dispose()
+ value=next(iter(records.values()))
+ assert value['events'] and not value['native_completed'] and not any(e['trusted'] for e in value['events'])
 
 
 def test_no_safe_surface_exhausts_three_attempts_without_input(page):
@@ -149,4 +171,20 @@ def test_foreign_chat_after_native_quote_is_not_accepted(setup):
   a.page.evaluate('''()=>{const q=document.querySelector('.history button.mark'),old=q.onclick;
    q.onclick=()=>{old();document.querySelector('span.title .name .text').textContent='OTHER CHAT';};}''')
   with pytest.raises(Exception,match='reply_target_chat_changed'):
+   confirm_relation(a,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',guard=lambda:None)
+
+
+def test_synthetic_effect_during_hover_does_not_replace_native_proof(setup,monkeypatch):
+ from playwright.sync_api import ElementHandle,TimeoutError
+ with local(setup,recovery=True) as (a,h,s,run,root,p):
+  install(a);hover=ElementHandle.hover;click=ElementHandle.click
+  def effect(self,*args,**kwargs):
+   result=hover(self,*args,**kwargs)
+   if self.evaluate('n=>n.matches("button.mark")'):self.dispatch_event('click')
+   return result
+  def no_native(self,*args,**kwargs):
+   if self.evaluate('n=>n.matches("button.mark")'):raise TimeoutError('before native quote input')
+   return click(self,*args,**kwargs)
+  monkeypatch.setattr(ElementHandle,'hover',effect);monkeypatch.setattr(ElementHandle,'click',no_native)
+  with pytest.raises(UIUnsafe,match='quote_destination_not_owned_native_input'):
    confirm_relation(a,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',guard=lambda:None)

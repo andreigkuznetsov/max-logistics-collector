@@ -87,10 +87,11 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
             if getattr(adapter,'recovery_enabled',False):
                 from .ui_recovery import run_ui,UITargetLost,InputEvidence
                 input_evidence=InputEvidence(node,QUOTE_SELECTOR)
+                native_proof={}
                 def action():
                     if not node.evaluate('n=>n.isConnected'):raise UITargetLost('quote_target',1)
                     guard();resolver.safe();input_evidence.begin()
-                    click_quote(adapter,buttons[0],guard=before_input,save=save)
+                    click_quote(adapter,buttons[0],guard=before_input,save=save,proof=native_proof)
                 def probe(wait_ms=0):
                     resolver.safe()
                     if wait_ms:
@@ -101,7 +102,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                             if not isinstance(error,TimeoutError):raise
                     count=adapter._timeline().locator(adapter.contract.message).filter(has=page.locator(TARGET_BUBBLE)).count()
                     if count>1:raise UITargetLost('quote_destination_ambiguous',1)
-                    if count==1 and not input_evidence.confirmed():
+                    if count==1 and (not input_evidence.confirmed() or not native_proof.get('completed',False)):
                         from .ui_recovery import UIUnsafe
                         raise UIUnsafe('quote_destination_not_owned_native_input')
                     return True if count==1 else None

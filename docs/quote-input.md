@@ -21,7 +21,13 @@ The document capture listener records actual pointerdown/up/click targets,
 classes/roles, ancestry, coordinates, quote ownership and safety before app
 handlers run. Each attempt gets a separate private record, including capture or
 cleanup errors. Partial, unowned or unconfirmed native input stops as unsafe;
-evidence errors cannot mask an original fatal exception. Capture timing remains
+evidence errors cannot mask an original fatal exception. A completed proof needs
+an ordered trusted left-button pointerdown/up/click sequence with coherent
+pointer IDs/coordinates and quote ownership. Click-only or DOM-dispatched input
+is not proof. The transition effect probe requires this proof independently of
+the older generic InputEvidence marker. A pre-input timeout can still retry;
+a completed native effect followed by timeout can be reconciled without replay.
+Capture timing remains
 inside the existing shared operation budget; there is no new retry loop.
 
 Native ownership, current chat, physical-card/text checks, unique highlighted

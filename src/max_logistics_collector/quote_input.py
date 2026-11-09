@@ -59,6 +59,7 @@ EVENTS_JS='''q=>{'''+_SAFE_JS+r"""
   if(events.length>=16)return;
   const ancestry=[];for(let p=e.target instanceof Element?e.target:null;p&&ancestry.length<8;p=p.parentElement)ancestry.push(describe(p));
   events.push({event:e.type,at:performance.now(),target:describe(e.target),ancestry,
+   trusted:e.isTrusted,button:e.button,pointer_id:e.pointerId??null,
    x:e.clientX,y:e.clientY,inside_quote:q.contains(e.target),safe:safe(q,e.target),quote_connected:q.isConnected});
  };
  for(const t of ['pointerdown','pointerup','click'])document.addEventListener(t,take,true);
@@ -66,9 +67,20 @@ EVENTS_JS='''q=>{'''+_SAFE_JS+r"""
 }"""
 
 
-def click_quote(adapter,button,*,guard,save):
+def native_completed(events):
+    native=[e for e in events if e['trusted']]
+    if [e['event'] for e in native]!=['pointerdown','pointerup','click']:return False
+    if any(not e['safe'] or not e['inside_quote'] or not e['quote_connected'] or e['button']!=0 for e in native):return False
+    down,up,click=native
+    return (down['pointer_id'] is not None and up['pointer_id']==down['pointer_id']
+            and click['pointer_id'] in (None,down['pointer_id'])
+            and all(abs(e['x']-down['x'])<=2 and abs(e['y']-down['y'])<=2 for e in native))
+
+
+def click_quote(adapter,button,*,guard,save,proof=None):
     """One attempt; the existing operation owns all retries and its deadline."""
     record={'token':uuid4().hex,'started_monotonic':time.monotonic(),'events':[]}
+    if proof is not None:proof['completed']=False
     observer=None;failure=None
     try:
         button.scroll_into_view_if_needed(timeout=adapter._budget())
@@ -97,12 +109,14 @@ def click_quote(adapter,button,*,guard,save):
             except BaseException as error:
                 errors.append(error);record['cleanup_error']=type(error).__name__+': '+str(error)
         record['elapsed_s']=time.monotonic()-record['started_monotonic']
+        record['native_completed']=native_completed(record['events'])
+        if proof is not None:proof['completed']=record['native_completed'] and not errors
         try:save('quote-input-'+record['token']+'.json',record)
         except BaseException as error:errors.append(error)
         events=record['events']
         if any(not e['safe'] or not e['inside_quote'] for e in events):errors.append(UIUnsafe('quote_native_hit_not_owned'))
-        if events and not any(e['event']=='click' for e in events):errors.append(UIUnsafe('quote_native_input_incomplete'))
-        if failure is None and not events:errors.append(UIUnsafe('quote_native_input_unconfirmed'))
+        if events and not record['native_completed']:errors.append(UIUnsafe('quote_native_input_incomplete'))
+        if failure is None and not record['native_completed']:errors.append(UIUnsafe('quote_native_input_unconfirmed'))
         if errors:
             if failure is not None and not recoverable(failure):
                 for error in errors:failure.add_note('quote_input_evidence_failed: '+type(error).__name__+': '+str(error))
