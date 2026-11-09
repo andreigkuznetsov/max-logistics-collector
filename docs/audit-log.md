@@ -638,3 +638,12 @@ review covers source/UI time provenance, physical-card/full-key uniqueness,
 unreliable clocks, midnight conversion and preserved lookup/restore evidence
 on the final SHA. It is a focused follow-up, not a new general/release audit.
 Contract: [saved-minute message lookup](message-lookup.md).
+
+The textless Reply-author provenance follow-up retains fetched main
+eeacf85b789ddcc7a1425585f773177bb2139afd, general-audit baseline
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and counted working merges
+#37/#22/#45 = 3. No merge or reset occurs. Its focused independent review must
+cover native-input provenance, physical card/panel continuity, final fresh-key
+confirmation, bounded cleanup and unchanged Store/reply phases. This scoped
+guard adds no schema/authentication mechanism and is not a new general/release
+audit. Contract: [Reply causality](reply-causality.md).

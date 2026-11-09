@@ -349,7 +349,9 @@ class ReplyAuthorResolver:
             run_ui(self.a,'author_header',read_header,lambda wait:header if 'name' in header else None,lambda error:self.safe())
             name=header['name']
             if name and not force_panel:return AuthorResult(AuthorReading(name,'message_header'))
-            if text is None:return AuthorResult(None,'own_text_absent_for_safe_reply_author_check')
+            if text is None:
+                from .reply_causality import resolve_textless
+                return resolve_textless(self,key,node)
             if self.a._copy_key(node)!=key:raise UITargetLost('reply_target',1)
             from .ui_recovery import InputEvidence
             input_evidence=InputEvidence(node,'.messageControls button[aria-label]')
