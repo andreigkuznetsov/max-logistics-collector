@@ -1,0 +1,82 @@
+{
+  "tag": "div",
+  "attrs": {
+    "class": "link"
+  },
+  "children": [
+    {
+      "tag": "button",
+      "attrs": {
+        "class": "mark",
+        "data-author-color": "2"
+      },
+      "children": [
+        {
+          "tag": "span",
+          "attrs": {
+            "class": "author"
+          },
+          "children": [
+            {
+              "tag": "span",
+              "attrs": {
+                "class": "name"
+              },
+              "children": [
+                {
+                  "tag": "span",
+                  "attrs": {
+                    "class": "text"
+                  },
+                  "children": [
+                    {
+                      "text": "Synthetic quoted author"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": " "
+        },
+        {
+          "tag": "span",
+          "attrs": {
+            "class": "text"
+          },
+          "children": [
+            {
+              "text": "Before "
+            },
+            {
+              "tag": "button",
+              "attrs": {
+                "class": "mention"
+              },
+              "children": [
+                {
+                  "tag": "span",
+                  "attrs": {
+                    "class": "content",
+                    "data-lexical-mention": "",
+                    "data-lexical-mention-id": "SYNTHETIC-ID"
+                  },
+                  "children": [
+                    {
+                      "text": "Synthetic mention"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "text": " after."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

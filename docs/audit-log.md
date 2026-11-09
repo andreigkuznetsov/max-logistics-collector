@@ -616,3 +616,8 @@ schema and retry rules are unchanged. Independent review covers capture privacy,
 exception preservation and native-quote diagnostics on the exact follow-up SHA;
 this is not a new general/release audit. Contract:
 [history diagnostics](history-state-diagnostics.md).
+
+The native quote hit correction retains these same main/general-audit references
+and count of three. Its bounded native-event/selection delta requires independent
+review of hit ownership, unsafe-input rejection and continuation recovery before
+MAX use. No audit history is reset. Contract: [quote input](quote-input.md).

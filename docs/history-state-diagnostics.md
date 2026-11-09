@@ -1,5 +1,7 @@
 # Fresh history-state diagnostics
 
+Native quote hit ownership and interactive descendants: [quote input](quote-input.md).
+
 The prior quote-transition failure proved only that the configured history root
 count was not one. Buffered copy evidence preceded the input; the outer failure
 logger did not capture a new page when no message handle was supplied. It did

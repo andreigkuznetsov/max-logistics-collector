@@ -44,11 +44,11 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
     from .experiment import ExperimentError
     resolver=ReplyAuthorResolver(adapter,save=save)
     page=adapter.page;node=None;target=None
-    def click_quote(button):
-        import sys
-        adapter._capture_history('quote_before_transition')
-        try:button.click(timeout=adapter._budget())
-        finally:adapter._capture_history('quote_after_transition',error=sys.exception())
+    from .quote_input import click_quote
+    def before_input():
+        if not node.evaluate('n=>n.isConnected') or resolver.expected_text(node,text)!=text:
+            raise ExperimentError('reply_relation_target_changed_before_input')
+        guard();resolver.safe()
     guard();resolver.safe()
     try:
         node=resolver.find(key,text)
@@ -89,8 +89,10 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                 input_evidence=InputEvidence(node,QUOTE_SELECTOR)
                 def action():
                     if not node.evaluate('n=>n.isConnected'):raise UITargetLost('quote_target',1)
-                    guard();resolver.safe();input_evidence.begin();click_quote(buttons[0])
+                    guard();resolver.safe();input_evidence.begin()
+                    click_quote(adapter,buttons[0],guard=before_input,save=save)
                 def probe(wait_ms=0):
+                    resolver.safe()
                     if wait_ms:
                         try:page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length>0',
                             arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=max(1,wait_ms))
@@ -105,7 +107,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                     return True if count==1 else None
                 try:run_ui(adapter,'quote_transition',action,probe,lambda error:(input_evidence.require_retry_safe(),guard(),resolver.safe()))
                 finally:input_evidence.close()
-            else:click_quote(buttons[0])
+            else:click_quote(adapter,buttons[0],guard=before_input,save=save)
         finally:
             for button in buttons:button.dispose()
         # No handle crosses the quote navigation boundary.
