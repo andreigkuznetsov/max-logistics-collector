@@ -78,15 +78,84 @@ class ReplyAuthorResolver:
         finally:
             for element in elements:element.dispose()
 
-    def find(self,key,text,*,allow_scroll=True):
+    def _lookup_clock(self,node):
+        day=self.a._day_for(node)
+        raw=self.a._clock_text(node,day=day)
+        _,local=self.a._message_time(node,day,raw)
+        return day,raw,local
+
+    def _textless_candidates(self,nodes,minute):
+        snapshots={}
+        for node in nodes:
+            elements=node.query_selector_all(self.a.contract.text)
+            try:
+                if elements:continue
+            finally:
+                for element in elements:element.dispose()
+            try:
+                day=self.a._day_for(node)
+                if day!=minute.date():continue
+                snapshot=self._lookup_clock(node)
+            except ExperimentError as error:
+                from .ui_recovery import UIExhausted
+                try:
+                    self.save('lookup-time-failure.json',{'rule':'reliable_day_and_own_minute',
+                        'expected_ui_minute':minute.isoformat(),'error':str(error),
+                        'clock':self.evidence('lookup-time-elements',node,self.a.contract.clock)})
+                except BaseException as diagnostic_error:
+                    error.add_note('lookup_time_diagnostic_failed: '+type(diagnostic_error).__name__)
+                raise UIExhausted('message_lookup',0,error) from error
+            if snapshot[2]==minute:snapshots[node]=snapshot
+        return snapshots
+
+    def _same_textless_card(self,node,snapshot):
+        from .ui_recovery import UITargetLost
+        try:
+            unchanged=(node.evaluate('n=>n.isConnected') and self.expected_text(node,None) is None
+                and self._lookup_clock(node)==snapshot)
+        except ExperimentError as error:
+            raise UITargetLost('message_lookup_target_changed',1,error) from error
+        if not unchanged:
+            raise UITargetLost('message_lookup_target_changed',1)
+
+    def _same_time_candidates(self,timeline,snapshots,minute):
+        from .ui_recovery import UIExhausted
+        current=timeline.locator(self.a.contract.message).element_handles()
+        try:
+            fresh=self._textless_candidates(current,minute)
+            if len(fresh)!=len(snapshots) or any(not node.evaluate(
+                    '(n,others)=>n.isConnected&&others.filter(other=>other===n).length===1',list(fresh))
+                    for node in snapshots):
+                self.save('lookup-time-failure.json',{'rule':'same_physical_time_candidates',
+                    'before_count':len(snapshots),'after_count':len(fresh),
+                    'expected_ui_minute':minute.isoformat()})
+                raise UIExhausted('message_lookup_changed_candidates',1)
+        finally:
+            for node in current:node.dispose()
+
+    def find(self,key,text,*,allow_scroll=True,expected_time=None):
         """Text narrows work only; each matching card must yield its full fresh key."""
+        minute=None
+        if text is None:
+            from .message_lookup_time import lookup_minute
+            try:minute=lookup_minute(self.a,expected_time)
+            except ExperimentError as error:
+                try:
+                    self.save('lookup-time-failure.json',{'rule':'saved_minute_and_confirmed_offsets',
+                        'error':str(error),'cause':str(getattr(error,'cause',None)),
+                        'ui_offset':str(self.a.offset)})
+                except BaseException as diagnostic_error:
+                    error.add_note('lookup_time_diagnostic_failed: '+type(diagnostic_error).__name__)
+                raise
         while True:
             self.safe();self.a._budget()
             timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
             selected=[];keep=None;text_candidates=[]
             try:
                 if len(nodes)>getattr(self.a,'card_limit',100):raise ExperimentError('author_card_limit')
+                time_candidates=self._textless_candidates(nodes,minute) if text is None else {}
                 for node in nodes:
+                    if text is None and node not in time_candidates:continue
                     matches=node.query_selector_all(self.a.contract.text)
                     try:
                         if text is None:
@@ -96,11 +165,15 @@ class ReplyAuthorResolver:
                         for value in matches:value.dispose()
                     if text is not None and self.text(node)!=text:continue
                     text_candidates.append(node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,3000)})') if len(text_candidates)<8 else None)
+                    if text is None:self._same_textless_card(node,time_candidates[node])
                     candidate=self.a._copy_key(node)
-                    if not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
+                    if text is None:self._same_textless_card(node,time_candidates[node])
+                    elif not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
                         raise ExperimentError('author_target_changed')
                     if candidate==key:selected.append(node)
                 self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
+                    'expected_ui_minute':minute.isoformat() if minute else None,
+                    'time_candidate_count':len(time_candidates) if minute else None,
                     'text_candidate_count':len(text_candidates),'text_candidates':text_candidates[:8],
                     'context':timeline.evaluate('n=>n.outerHTML.slice(0,4000)') if not selected else None,
                     'key':key.source_message_id,'matches':[n.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,4000)})') for n in selected[:8]]})
@@ -109,7 +182,11 @@ class ReplyAuthorResolver:
                         from .ui_recovery import UITargetLost
                         raise UITargetLost('message_lookup_ambiguous',1)
                     raise ExperimentError('author_target_ambiguous')
-                if selected:keep=selected[0];return keep
+                if selected:
+                    if text is None:
+                        self.safe();self._same_time_candidates(timeline,time_candidates,minute)
+                        self._same_textless_card(selected[0],time_candidates[selected[0]])
+                    keep=selected[0];return keep
             finally:
                 original=sys.exception()
                 try:
@@ -149,11 +226,11 @@ class ReplyAuthorResolver:
         self.save('own-header.json',value)
         return value['name'] or None
 
-    def resolve(self,key,text,*,force_panel=False):
-        if getattr(self.a,'recovery_enabled',False):return self._resolve_recovering(key,text,force_panel)
+    def resolve(self,key,text,*,force_panel=False,expected_time=None):
+        if getattr(self.a,'recovery_enabled',False):return self._resolve_recovering(key,text,force_panel,expected_time)
         node=None;panel=None
         try:
-            self.safe();node=self.find(key,text)
+            self.safe();node=self.find(key,text,expected_time=expected_time)
             name=self.own_header(node)
             if name:
                 if not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
@@ -239,7 +316,7 @@ class ReplyAuthorResolver:
         self.safe()
 
 
-    def _resolve_recovering(self,key,text,force_panel=False):
+    def _resolve_recovering(self,key,text,force_panel=False,expected_time=None):
         from .ui_recovery import run_ui,UIExhausted,UIUnsafe,UITargetLost,UIFieldUnavailable
         node=None;owned=False;native_owned=False;input_evidence=None;panel_identity=None;identity_confirmed=False
         panel=self.page.locator(self.settings['composer']).locator(self.settings['panel'])
@@ -266,7 +343,7 @@ class ReplyAuthorResolver:
                 raise UIUnsafe('reply_panel_association_lost')
             return True
         try:
-            self.safe();node=self.find(key,text);identity_confirmed=True
+            self.safe();node=self.find(key,text,expected_time=expected_time);identity_confirmed=True
             header={}
             def read_header():header['name']=self.own_header(node)
             run_ui(self.a,'author_header',read_header,lambda wait:header if 'name' in header else None,lambda error:self.safe())

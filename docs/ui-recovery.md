@@ -29,6 +29,10 @@ Short attempt timeouts are restored before unrelated diagnostics or teardown.
 
 ## Effects, ownership and safe state
 
+Known textless messages use the [saved-minute candidate filter](message-lookup.md)
+before expensive fresh-link checks. Time narrows candidates only; full-key and
+physical-card identity, shared attempts and failure/restore rules remain.
+
 Before another input, inspect auth, selected chat, pinned card and composer.
 Authentication is checked before/after every operation action and probe, including
 auth appearing during Reply/close. Native pointerdown/up/click evidence distinguishes an unstarted input from a

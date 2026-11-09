@@ -6,6 +6,7 @@ Selectors for the sidebar come from observed MAX structure, not message content.
 from dataclasses import dataclass
 import re
 import time
+from uuid import uuid4
 from urllib.parse import urlsplit, urlunsplit
 
 from .experiment import ExperimentError
@@ -22,11 +23,22 @@ class NavigationContract:
 class ChatNavigator:
     def __init__(self,adapter,*,deadline,contract=None,save=lambda report:None,initial_transitions=0):
         self.adapter=adapter;self.page=adapter.page;self.deadline=deadline
-        self.contract=contract or NavigationContract();self.save=save
+        self.contract=contract or NavigationContract();self._save_callback=save
+        self.save=self._save_report
         if type(initial_transitions) is not int or not 0<=initial_transitions<=4:
             raise ExperimentError('navigation_initial_transition_count')
-        self.report={'stage':'navigation','confirmed':False,'transitions':initial_transitions,
+        self.report={'navigation_id':str(uuid4()),'stage':'navigation','confirmed':False,'transitions':initial_transitions,
                      'startup_transitions':initial_transitions,'actions':[]}
+
+    def _save_report(self,value):
+        # A later recovery may reuse a caller's legacy summary filename. Keep
+        # the original lookup separately under this navigation's unique ID.
+        directory=getattr(getattr(self.adapter,'diagnostics',None),'directory',None)
+        if directory is not None:
+            from pathlib import Path
+            from .period_trial import _json
+            _json(Path(directory)/('navigation-'+self.report['navigation_id']+'.json'),value)
+        self._save_callback(value)
 
     def _remaining(self,cap=None):
         if getattr(self.adapter,'recovery_enabled',False):
@@ -189,7 +201,7 @@ class ChatNavigator:
         self._goto(link)
         return self._confirm()
 
-    def open_message(self,link,text):
+    def open_message(self,link,text,*,expected_time=None):
         """Address one canonical key, never fall back to a latest-chat traversal.
 
         The observed client route is /c/[chatId]/[messageId]. Its existence or
@@ -199,6 +211,7 @@ class ChatNavigator:
         from .reply_author import ReplyAuthorResolver
         from .ui_recovery import run_ui,restore_after_error,UIExhausted,UITargetLost
         expected=message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
+        self.report['expected_message_id']=expected.source_message_id
         self.report['message_confirmed']=False
         parts=urlsplit(link)
         if parts.hostname=='max.ru':
@@ -215,7 +228,7 @@ class ChatNavigator:
         found=None;previous=None
         def action():
             nonlocal found,previous
-            try:found=resolver.find(expected,text,allow_scroll=False)
+            try:found=resolver.find(expected,text,allow_scroll=False,expected_time=expected_time)
             except UIExhausted as error:
                 if not isinstance(error,UITargetLost) and error.operation=='message_lookup':
                     try:previous=self.adapter._timeline().inner_html()
@@ -237,6 +250,12 @@ class ChatNavigator:
             self.report.update(confirmed=True,message_confirmed=True,stage='message_confirmed',fresh_message_id=expected.source_message_id)
             self._event('fresh_exact_message_link_confirmed')
             return self.report
+        except BaseException as error:
+            self.report.update(stage='message_unconfirmed',error_type=type(error).__name__,error=str(error))
+            try:self.save(self.report)
+            except BaseException as diagnostic_error:
+                error.add_note('navigation_failure_save_failed: '+type(diagnostic_error).__name__)
+            raise
         finally:
             if found is not None:found.dispose()
 

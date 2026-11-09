@@ -2,6 +2,7 @@
 
 Own-message extraction and stable emoji semantics: [message text](message-text.md).
 Fresh evidence at a failed history guard: [history diagnostics](history-state-diagnostics.md).
+Saved date/minute candidate filtering: [message lookup](message-lookup.md).
 
 This is a bounded continuation of Issue63, not another April-to-present pass.
 It uses `HistoryAdapter`, `ChatNavigator`, fresh native link copying, the existing

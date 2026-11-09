@@ -630,3 +630,11 @@ Its scoped state-management review must cover separate bounded cleanup time,
 live dialog ownership, shared three-attempt limits, session expiry and saved
 progress before real continuation. This is not a general or release audit.
 Contract: [owned-copy cleanup time](ui-recovery.md#cleanup-time-after-an-expired-copy-attempt).
+
+The saved-minute lookup correction retains the same fetched main/general-audit
+baseline and count of three working merges. It changes candidate filtering and
+private navigation evidence, not Store schema or authorization. Independent
+review covers source/UI time provenance, physical-card/full-key uniqueness,
+unreliable clocks, midnight conversion and preserved lookup/restore evidence
+on the final SHA. It is a focused follow-up, not a new general/release audit.
+Contract: [saved-minute message lookup](message-lookup.md).

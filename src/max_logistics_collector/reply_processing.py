@@ -7,7 +7,7 @@ from .storage import ReplyReading
 from .period_trial import _storage_uncertain
 
 
-def process_set(store,adapter,keys,messages,*,navigate,source_sha,save=lambda name,value:None,run_started=lambda run:None):
+def process_set(store,adapter,keys,messages,*,navigate,source_sha,save=lambda name,value:None,run_started=lambda run:None,confirmed_ui_offset=None):
     if not keys or len(keys)!=len(set(keys)):raise ValueError('Unique existing reply keys required')
     if any(k not in messages for k in keys):raise ValueError('Existing saved messages required')
     run=store.start_run(adapter.scope,'browser',adapter.period)
@@ -18,7 +18,9 @@ def process_set(store,adapter,keys,messages,*,navigate,source_sha,save=lambda na
             current=key
             require_authenticated(adapter.page);assert_empty(adapter.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
             navigate(key,index)
+            from .message_lookup_time import saved_lookup_time
             result=confirm_relation(adapter,key,messages[key].current_version.text,
+                expected_time=saved_lookup_time(messages[key].current_version,confirmed_ui_offset=confirmed_ui_offset),
                 guard=lambda:require_authenticated(adapter.page),save=lambda name,value:save(f'message-{index}-{name}',value))
             require_authenticated(adapter.page);assert_empty(adapter.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
             reading=ReplyReading(key,datetime.now(UTC),result['state'] if result['state']!='unresolved' else 'failed',

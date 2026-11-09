@@ -33,7 +33,7 @@ def inspect_quote(node):
 TARGET_BUBBLE='.bubble.bubble--highlighted'
 
 
-def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
+def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expected_time=None):
     """Confirm the native quote destination by its OWN fresh full message key.
 
     No source is inferred from quote text, author or position. A missing/ambiguous
@@ -51,7 +51,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
         guard();resolver.safe()
     guard();resolver.safe()
     try:
-        node=resolver.find(key,text)
+        node=resolver.find(key,text,expected_time=expected_time)
         if adapter._copy_key(node)!=key:raise ExperimentError('reply_relation_identity_changed')
         guard();resolver.safe()
         if getattr(adapter,'recovery_enabled',False):
