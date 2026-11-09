@@ -205,7 +205,7 @@ bypass partial-input validation in the success path, and native-copy marker
 cleanup could mask an existing unsafe error. No real run was made on that SHA.
 The input evidence check now also precedes successful key return. Copy cleanup
 preserves a nonrecoverable original exception with the cleanup call log attached;
-a failed cleanup on success/recoverable exit instead stops globally. A separate
+a cleanup error propagated to the copy owner on success/recoverable exit stops globally. A separate
 local probe reproduced the same fatal masking in resolver handle disposal; that
 cleanup now follows the same rule. These corrections do not relax identity,
 clipboard freshness or operation budgets and do not diagnose old MAX failures.
@@ -218,3 +218,19 @@ proof, missing target, duplicate text and legacy Reply-author/reopen cases
 passed4cases22.49s. This staged evidence is not summed into a single final suite;
 independent review must check the exact committed source again before MAX.
 Final cleanup-import/three-outcome check:3passed13.58s after making cleanup safety imports available even for early copy failures.
+
+Independent final code review of9e61e372256b448a636fdb1fb790804719021b1d
+closed NAV1-NAV3 and permits one bounded real attempt after normal admission.
+Reviewer-owned targeted tests:23passed121.68s. Additional probes retained one
+nonblocking exception to the broad cleanup policy: `InputEvidence.close` itself
+attaches a type-only note on cleanup failure when an original error is active,
+including a recoverable original; it can permit a safe retry after COMPLETED
+input. Partial/fatal input was not suppressed in that case and no data defect
+was established. This is tracked separately as
+[P2 Issue65](https://github.com/andreigkuznetsov/max-logistics-collector/issues/65),
+including policy consistency and complete cleanup call-log requirements. It is
+not silently covered by the copy-owner cleanup guard, not accepted as resolved,
+and not a diagnosis of historical MAX deadline failures. Runtime scope and all
+budgets remain unchanged. This documentation clarification changes no source or
+test behavior; its commit requires a diff/source-identity review, not another
+unchanged runtime test series. Full positive and negative reviews stay retained.
