@@ -169,3 +169,34 @@ bounded real check. Main remains eeacf85b789ddcc7a1425585f773177bb2139afd;
 audit baseline/count remain c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and
 #37/#22/#45=3, with no merge or audit reset. Independent exact-SHA re-review is
 required before real use of this navigation delta.
+### Independent navigation safety findings and correction
+
+Review of584a758 by a separate non-implementing agent found two blocking
+synthetic failures: nested copy could return a recoverable error after partial
+native input and be replayed by message_lookup; an unguarded finally context
+read could mask an original fatal error with a recoverable timeout. The negative
+review is retained. No MAX run was made on that SHA.
+
+Native copy now checks unfinished trigger/copy-item evidence before any
+recoverable nested exit (including field-unavailable and browser errors), before
+disposing that evidence. Unavailable evidence stops as unsafe. Fatal lookup
+errors propagate without a mandatory context read; only expected missing-target
+exhaustion may capture context, with capture failure attached to the original.
+An additional local case reproduced a timeout after an already completed fresh
+clipboard effect causing a second copy. Nested run_ui now inspects its existing
+effect probe after a recoverable action exception, just as the owning operation
+does, within the SAME parent slice/deadline and without a nested retry loop.
+It never probes past a nonrecoverable unsafe/auth/storage failure.
+
+Regression cases run through open_message itself: partial trigger on every or
+only the first call, partial copy-item input, original unsafe/target-loss/journal
+error with a later context timeout, safe pre-input retry, and completed fresh
+copy followed by timeout without replay. The intermediate correction had
+13passed/1failed69.50s; the failure reproduced the redundant completed copy and
+motivated the effect-probe correction. These are synthetic proofs, not causes
+assigned to old real deadline failures or acceptance of current MAX navigation.
+After the nested-safety corrections,14 addressed-navigation cases and eight
+selected nested/native-input/auth/quote recovery regressions passed22cases104.54s.
+Two targeted Store/new-ID/reopen and removed-card cases then passed15.01s.
+No unchanged broad test series was repeated. These author results need separate
+independent re-review on the committed correction before a real continuation.

@@ -197,7 +197,7 @@ class ChatNavigator:
         produce its own fresh full key. Ordinary open() keeps its chat contract.
         """
         from .reply_author import ReplyAuthorResolver
-        from .ui_recovery import run_ui,restore_after_error
+        from .ui_recovery import run_ui,restore_after_error,UIExhausted,UITargetLost
         expected=message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
         self.report['message_confirmed']=False
         parts=urlsplit(link)
@@ -216,7 +216,12 @@ class ChatNavigator:
         def action():
             nonlocal found,previous
             try:found=resolver.find(expected,text,allow_scroll=False)
-            finally:previous=self.adapter._timeline().inner_html()
+            except UIExhausted as error:
+                if not isinstance(error,UITargetLost) and error.operation=='message_lookup':
+                    try:previous=self.adapter._timeline().inner_html()
+                    except Exception as capture_error:
+                        error.add_note('lookup_context_capture_failed: '+type(capture_error).__name__)
+                raise
         def probe(wait_ms=0):
             if found is not None:return found
             if wait_ms and previous is not None:

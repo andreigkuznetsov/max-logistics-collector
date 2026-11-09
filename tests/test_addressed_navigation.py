@@ -118,3 +118,75 @@ def test_unavailable_entry_keeps_window_unconfirmed_then_next_window_succeeds(se
     assert report['windows'][0]['status']=='unconfirmed' and report['windows'][0]['stop']=='entry_not_confirmed'
     assert report['windows'][1]['status']=='checked_local_window' and len(report['run_ids'])==2
     assert len(after['messages'])==3 and all(after['versions'][k]==v for k,v in before['versions'].items())
+
+@pytest.mark.parametrize('stage',['controls_always','controls_first','copy_item'])
+def test_nested_lookup_partial_input_is_global_and_never_replayed(seeded,monkeypatch,stage):
+    from playwright.sync_api import Locator,TimeoutError
+    from max_logistics_collector.ui_recovery import UIUnsafe
+    with client(seeded,monkeypatch) as (page,a,keys):
+        native=Locator.click;calls=[]
+        def click(locator,*args,**kwargs):
+            match=locator.evaluate('n=>n.matches(".messageControls button:not([aria-label])")') if stage.startswith('controls') else locator.inner_text()=='Скопировать ссылку на сообщение'
+            if match:
+                calls.append(1)
+                if stage!='controls_first' or len(calls)==1:
+                    locator.dispatch_event('pointerdown');raise TimeoutError('partial native input')
+            return native(locator,*args,**kwargs)
+        monkeypatch.setattr(Locator,'click',click)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        expected='native_input_completion_unconfirmed' if stage=='copy_item' else 'copy_native_input_state_unconfirmed'
+        with pytest.raises(UIUnsafe,match=expected):nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert len(calls)==1 and a.copy_calls==1 and not nav.report['message_confirmed']
+        assert a.ui_operations['message_lookup']['attempts']==1
+
+
+@pytest.mark.parametrize('kind',['unsafe','target_lost','journal'])
+def test_fatal_lookup_is_not_masked_by_later_context_timeout(seeded,monkeypatch,kind):
+    from playwright.sync_api import TimeoutError
+    from max_logistics_collector.ui_recovery import UIUnsafe,UITargetLost
+    with client(seeded,monkeypatch) as (page,a,keys):
+        failure=UIUnsafe('original_unsafe') if kind=='unsafe' else UITargetLost('original_target_lost',1) if kind=='target_lost' else OSError('original_journal_failure')
+        native_find=ReplyAuthorResolver.find;native_timeline=a._timeline;calls=[];armed=[];captures=[]
+        def find(self,*args,**kwargs):
+            calls.append(1)
+            if len(calls)==1:armed.append(True);raise failure
+            return native_find(self,*args,**kwargs)
+        def timeline():
+            if armed:
+                armed.clear();captures.append(1);raise TimeoutError('later context read failed')
+            return native_timeline()
+        monkeypatch.setattr(ReplyAuthorResolver,'find',find);monkeypatch.setattr(a,'_timeline',timeline)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(type(failure)) as caught:nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert caught.value is failure and len(calls)==1 and not captures
+        assert not nav.report['message_confirmed'] and a.copy_calls==0
+
+
+def test_nested_lookup_before_native_deadline_can_retry_safely(seeded,monkeypatch):
+    from max_logistics_collector.ui_recovery import UIFieldUnavailable
+    with client(seeded,monkeypatch) as (page,a,keys):
+        native=a._event;failed=[]
+        def event(stage,**values):
+            native(stage,**values)
+            if stage=='controls_click' and not failed:
+                failed.append(1);raise UIFieldUnavailable('before_native_input')
+        monkeypatch.setattr(a,'_event',event)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        assert nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')['message_confirmed']
+        assert failed and a.copy_calls==2 and page.evaluate('window.menuClicks')==1
+        assert a.ui_operations['message_lookup']['attempts']==2
+def test_nested_copy_timeout_after_fresh_effect_is_not_replayed(seeded,monkeypatch):
+    from playwright.sync_api import Locator,TimeoutError
+    with client(seeded,monkeypatch) as (page,a,keys):
+        native=Locator.click;copies=[]
+        def click(locator,*args,**kwargs):
+            is_copy=locator.inner_text()=='Скопировать ссылку на сообщение'
+            result=native(locator,*args,**kwargs)
+            if is_copy:
+                copies.append(1)
+                if len(copies)==1:raise TimeoutError('after completed fresh clipboard effect')
+            return result
+        monkeypatch.setattr(Locator,'click',click)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        assert nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')['message_confirmed']
+        assert copies==[1] and a.copy_calls==1 and page.evaluate('window.menuClicks')==1

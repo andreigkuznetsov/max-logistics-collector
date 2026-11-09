@@ -50,7 +50,14 @@ def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,b
     if parent is not None:
         result=observe(0)
         if result is not None:return result
-        perform()
+        try:perform()
+        except BaseException as error:
+            if not recoverable(error):raise
+            # Like the owning operation, inspect a completed effect before
+            # returning a timeout to its caller. No nested retry loop or reset.
+            result=observe(max(0,limit_ms(10**9)))
+            if result is not None:return result
+            raise
         result=observe(max(0,limit_ms(10**9)))
         if result is None:raise UIFieldUnavailable(name+'_effect_unconfirmed')
         return result

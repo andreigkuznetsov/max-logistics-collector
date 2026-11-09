@@ -619,7 +619,7 @@ class BrowserAdapter:
             }''', self.contract.menu_button if use_controls else None)
             runner=None
             if self.recovery_enabled:
-                from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost,UIExhausted
+                from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost,UIExhausted,recoverable
                 from .history_reply_probe import require_authenticated
                 from .copy_dialog import CopyDialogGuard
                 copy_guard=CopyDialogGuard(self,node,token,interaction,self.contract.menu_button if use_controls else None)
@@ -661,8 +661,15 @@ class BrowserAdapter:
             except Exception as error:
                 # The final attempt has no restoration callback. A partial last
                 # input is still globally unsafe, never a local exhausted field.
-                if self.recovery_enabled and isinstance(error,UIExhausted):
-                    require_current_input_safe();copy_guard.finish()
+                if self.recovery_enabled and recoverable(error):
+                    # A nested owner can propagate UIFieldUnavailable or a
+                    # BrowserError directly, without wrapping UIExhausted.
+                    # Prove input safety before its local evidence is disposed.
+                    try:require_current_input_safe()
+                    except UIUnsafe:raise
+                    except Exception as evidence_error:
+                        raise UIUnsafe('copy_input_evidence_unavailable') from evidence_error
+                    copy_guard.finish()
                 raise
             check_target()
             if copy_guard is not None:copy_guard.finish()
