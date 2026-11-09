@@ -3,6 +3,8 @@
 This inspection does not confirm a reply relationship. A native quote transition
 and fresh source message link are required; text/author/index are never identity.
 """
+import sys
+
 QUOTE_SELECTOR='.bubble > .bubbleContent > .link > button.mark'
 
 QUOTE_JS=r"""n=>{
@@ -118,20 +120,40 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
             arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=adapter._budget())
         guard();resolver.safe()
         candidates=adapter._timeline().locator(adapter.contract.message).filter(has=page.locator(TARGET_BUBBLE))
-        count=candidates.count()
-        save('navigation-target.json',{'selector':TARGET_BUBBLE,'count':count,
-             'matches':candidates.evaluate_all('ns=>ns.slice(0,5).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,5000)}))')})
-        if count!=1:
-            if getattr(adapter,'recovery_enabled',False):
-                from .ui_recovery import UITargetLost
-                raise UITargetLost('quote_destination',1)
-            raise ExperimentError('reply_navigation_target_not_unique')
-        target=candidates.element_handle()
-        if target is None or not target.evaluate('n=>n.isConnected'):raise ExperimentError('reply_navigation_target_lost')
+        # Resolve the transient marker ONCE, before diagnostic I/O. Counting
+        # then resolving the locator again can lose an expiring highlight.
+        captured=candidates.element_handles()
+        try:
+            count=len(captured)
+            if count==1:target=captured[0]
+            save('navigation-target.json',{'selector':TARGET_BUBBLE,'count':count,
+                 'matches':[item.evaluate('n=>({connected:n.isConnected,attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,5000)})') for item in captured[:5]]})
+            if count!=1:
+                if getattr(adapter,'recovery_enabled',False):
+                    from .ui_recovery import UITargetLost
+                    raise UITargetLost('quote_destination',1)
+                raise ExperimentError('reply_navigation_target_not_unique')
+        finally:
+            original=sys.exception()
+            for item in captured:
+                if item is target:continue # The outer finally owns the selected handle.
+                try:item.dispose()
+                except BaseException as cleanup_error:
+                    if original is None:raise
+                    original.add_note('quote_destination_handle_cleanup_failed: '+type(cleanup_error).__name__)
+        def destination_live():
+            if target is None:return False
+            return target.evaluate("""(n,v)=>{
+                const roots=[...document.querySelectorAll(v.timeline)];
+                if(roots.length!==1||!n.isConnected||!roots[0].contains(n))return false;
+                const marked=[...roots[0].querySelectorAll(v.message)].filter(c=>c.querySelector(v.marker));
+                return marked.length<=1&&marked.every(c=>c===n);
+            }""",{'timeline':adapter.contract.timeline,'message':adapter.contract.message,'marker':TARGET_BUBBLE})
+        if not destination_live():raise ExperimentError('reply_navigation_target_lost')
         # The marker may expire normally. The captured destination must remain
         # the same connected physical card throughout its fresh-link operation.
         source=adapter._copy_key(target)
-        if not target.evaluate('n=>n.isConnected'):raise ExperimentError('reply_navigation_target_lost')
+        if not destination_live():raise ExperimentError('reply_navigation_target_lost')
         if source==key:raise ExperimentError('reply_navigation_self_target')
         guard();resolver.safe()
         return {'state':'confirmed','source':source,'reason':None}

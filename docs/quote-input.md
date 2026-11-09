@@ -52,3 +52,28 @@ preliminary UUID aliasing or report feature is added. The previous unused
 session budget is carried forward, not reset; operation limit remains 30000 ms
 with at most three attempts. Coverage stays unknown and historical deadline
 failures are not declared solved by this change.
+
+## Capture of a transient highlighted destination
+
+After the owned native transition, destination handles are obtained in one
+query of the selected history and highlighted-message selector. Cardinality
+is checked on that captured list. A single handle is retained before any
+diagnostic persistence; the transient locator is not resolved again after
+saving evidence. Zero or multiple handles leave the relation unconfirmed.
+
+Highlight disappearance after capture is permitted only while that same
+physical card remains connected and its own fresh full key is obtained under
+the existing chat/editor/input guards. Replacement or detachment never selects
+a neighbour or accepts the replacement. Before and after fresh-link copying,
+any remaining highlight must belong exclusively to that same captured card;
+a marker on another card or a nonunique history rejects acceptance. Text, position and quoted author do
+not identify the destination. Unselected handles are disposed without masking
+an original failure. There is no new click, retry loop, timeout or budget.
+
+A saved real failure recorded one highlighted destination before a later handle
+resolution timed out; the final snapshot had zero highlights. Those snapshots
+do not prove whether the class expired or the card was replaced. A deterministic
+local scenario removes the highlight during diagnostic persistence, reproduces
+the old locator timeout and verifies the same-card fresh-key path. Synthetic
+replacement/removal and zero/two-match cases check rejection separately; these
+checks do not by themselves establish acceptance in MAX.
