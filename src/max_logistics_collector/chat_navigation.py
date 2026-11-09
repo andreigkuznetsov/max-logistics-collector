@@ -5,6 +5,7 @@ Selectors for the sidebar come from observed MAX structure, not message content.
 """
 from dataclasses import dataclass
 import re
+import sys
 import time
 from uuid import uuid4
 from urllib.parse import urlsplit, urlunsplit
@@ -85,6 +86,41 @@ class ChatNavigator:
         nodes=self.page.locator(selector)
         if nodes.count()>1:raise ExperimentError('navigation_header_not_unique')
         return nodes.count()==1 and nodes.is_visible() and nodes.inner_text()==self.adapter.expected_title
+
+    def _history_wait_safe(self):
+        """Read-only preparation permits a not-yet-created history, never input."""
+        from .history_reply_probe import require_authenticated
+        from .reply_ui import EDITOR_JS,DEFAULT_SETTINGS,assert_empty
+        require_authenticated(self.page)
+        state=self.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)
+        assert_empty(state,configured=bool(state['global_editor_count']))
+        if not self._target_title():raise ExperimentError('navigation_target_title_missing')
+        if self.page.locator(self.adapter.contract.timeline).count()>1:self.adapter._timeline()
+
+    def _wait_message_history(self):
+        from .private_diagnostics import _AUTH_UI_JS
+        from .history_reply_probe import require_authenticated
+        selector=self.adapter.contract.timeline;started=time.monotonic()
+        record={'initial_count':None,'waited':False,'ready':False}
+        self.report.setdefault('history_readiness',[]).append(record)
+        try:
+            record['initial_count']=self.page.locator(selector).count()
+            if record['initial_count']==0:
+                self._history_wait_safe()
+                record['waited']=True
+                self.page.wait_for_function('s=>document.querySelectorAll(s).length!==0||('+_AUTH_UI_JS+')()',
+                    arg=selector,timeout=self._remaining())
+            require_authenticated(self.page)
+            self.adapter._timeline() # Same strict guard; two roots never become an allowed state.
+            record['ready']=True
+        finally:
+            original=sys.exception();record['elapsed_s']=time.monotonic()-started
+            try:
+                record['final_count']=self.page.locator(selector).count()
+                self.save(self.report)
+            except BaseException as diagnostic_error:
+                if original is None:raise
+                original.add_note('history_readiness_save_failed: '+type(diagnostic_error).__name__)
 
     def _confirm(self):
         if not self._target_title():raise ExperimentError('navigation_target_title_missing')
@@ -225,9 +261,17 @@ class ChatNavigator:
         if not self._target_title():raise ExperimentError('navigation_target_title_missing')
         self.adapter.deadline=self.deadline
         resolver=ReplyAuthorResolver(self.adapter,save=lambda name,value:self._lookup_evidence(name,value))
-        found=None;previous=None
+        found=None;previous=None;lookup_started=False
         def action():
-            nonlocal found,previous
+            nonlocal found,previous,lookup_started
+            lookup_started=False
+            try:self._wait_message_history()
+            except ExperimentError as error:
+                if str(error)=='timeline_not_unique_or_not_logged_in' and getattr(error,'history_count',None)==0:
+                    from .ui_recovery import UIFieldUnavailable
+                    raise UIFieldUnavailable('history_not_ready_before_lookup') from error
+                raise
+            lookup_started=True
             try:found=resolver.find(expected,text,allow_scroll=False,expected_time=expected_time)
             except UIExhausted as error:
                 if not isinstance(error,UITargetLost) and error.operation=='message_lookup':
@@ -243,9 +287,16 @@ class ChatNavigator:
                     arg={'selector':self.adapter.contract.timeline,'html':previous},timeout=self._remaining(max(1,int(wait_ms))))
                 except TimeoutError:pass
             return None
+        def restore(error):
+            if not lookup_started:
+                # The failed attempt only waited/read; no controls input exists
+                # to replay or dismiss. Retry preparation within the SAME cap.
+                self._history_wait_safe()
+            else:
+                restore_after_error(self.adapter,error);resolver.safe()
         try:
             run_ui(self.adapter,'message_lookup',action,probe,
-                lambda error:(restore_after_error(self.adapter,error),resolver.safe()),deadline=self.deadline)
+                restore,deadline=self.deadline)
             resolver.safe()
             self.report.update(confirmed=True,message_confirmed=True,stage='message_confirmed',fresh_message_id=expected.source_message_id)
             self._event('fresh_exact_message_link_confirmed')

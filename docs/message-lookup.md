@@ -71,3 +71,25 @@ Measured on those identical saved synthetic inputs (one lookup):
 | Two cards in the same minute | 12 | 2 | Expected full key uniquely confirmed |
 | UTC-to-UI conversion across midnight | 12 | 1 | Correct local day and full key confirmed |
 | Similar neighbour with a different ID, target absent | 12 | 1 | Unfinished; neighbour never accepted |
+
+## Selected-history readiness after an addressed route
+
+The observed client can show the selected chat header and sidebar scroll area
+before creating its history container. An immediate history count of zero in
+that read-only preparation stage is not a completed lookup or an identity
+proof. `open_message` waits for the configured selected-history selector inside
+the existing message-lookup operation, with its shared budget and maximum three
+attempts. No independent timeout or retry counter is started.
+
+Only preparation before resolver input permits waiting for zero containers.
+Two containers, including a hidden duplicate, remain an immediate strict stop.
+Authentication, a foreign dialog, a changed chat title and user composer content
+remain blocking. The resolver must subsequently confirm the same exact full
+message key through a fresh link; readiness itself does not confirm identity.
+Loss of the history after lookup/input has begun keeps the existing guard.
+
+Private navigation reports record initial/final history counts, whether waiting
+was needed, readiness success and elapsed time for each shared attempt. Saving
+these diagnostics cannot replace the original exception. A local dynamic DOM
+reproduces the header/sidebar-before-history transition; it is not proof of
+real MAX acceptance. Real-run observations are reported separately.
