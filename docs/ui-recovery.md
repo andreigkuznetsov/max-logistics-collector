@@ -272,6 +272,44 @@ new copy attempts or resets their common deadline. Failure to close safely stops
 Permission handles are disposed at the operation boundary. General editor/reply
 checks and other operations still reject visible external dialogs.
 
+### Cleanup time after an expired copy attempt
+
+The saved continuation on d8929d1 failed inside nested `copy_link` while the
+owning `message_lookup` attempt slice had expired. The same slice was consulted
+by `CopyDialogGuard.finish` before Escape, so no close input was sent. The
+overall session still had time. This is evidence about this particular cleanup
+failure, not an explanation of other historical timeouts or why that slice was
+consumed.
+
+`CopyRecoveryBudget` supplies at most two seconds of cleanup time, cumulatively
+shared by nested copies and retries of one logical operation. The failed action
+slice and action deadline do not gate this separate cleanup allowance. Its
+deadline is always capped by the originally captured and current adapter/session
+deadlines; no global limit is extended. Time already spent in this allowance is
+deducted, not replenished on another attempt. The allowance grants time only;
+it never grants ownership or starts another operation/attempt loop.
+
+The live card/trigger/menu/dialog binding remains available through cleanup.
+Before native Escape the unchanged ownership, authentication, selected-chat,
+card-scope and empty-composer guards are rechecked. Escape is sent once to a
+proven current-operation dialog; a close timeout is inspected, not replayed.
+Closure, the chat guard and safe editor are rechecked before disposing binding.
+A foreign dialog, lost binding, partial input or unconfirmed closure stops the
+session. No shape-only adoption or generic dialog dismissal is allowed.
+
+If recovery succeeds, existing `run_ui` may use the remaining attempts/time or
+return local exhaustion. Fresh canonical message/chat identity is still required
+by ordinary lookup before any field/relation is accepted. Already confirmed
+native effects retain reconciliation without replay. A local exhausted target
+is saved and ordinary known-anchor restoration must succeed before moving on.
+Session expiry admits no new collection operation or recovery input; browser
+closure and public Store finalization remain outside new collection work.
+
+The synthetic expiry tests use the observed sanitized popover shape and actual
+native inputs. They distinguish successful same-operation retry, three-attempt
+local exhaustion followed by another card, failed closure, a foreign dialog and
+session expiry. These are not real MAX acceptance or historical root-cause proof.
+
 The user approved this exact fix; the earlier instruction not to run additional
 review remains in effect for this continuation. No independent review of this
 new dialog-permission delta is claimed. Local tests are not a real MAX acceptance

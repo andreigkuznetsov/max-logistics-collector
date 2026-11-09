@@ -666,7 +666,9 @@ class BrowserAdapter:
                     if visible and not owned:raise UIUnsafe('copy_foreign_menu')
                     if len(visible)>1:raise UIUnsafe('copy_menu_not_unique')
                     if visible and not any(item.nth(i).is_visible() for i in range(item.count())):
-                        self._budget();self.page.keyboard.press('Escape')
+                        if copy_guard.owned:copy_guard.finish()
+                        else:
+                            self._budget();self.page.keyboard.press('Escape')
                         if visible[0].is_visible():raise UIUnsafe('copy_menu_recovery_failed')
                     safe_copy()
                 def once(action):

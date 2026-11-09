@@ -621,3 +621,12 @@ The native quote hit correction retains these same main/general-audit references
 and count of three. Its bounded native-event/selection delta requires independent
 review of hit ownership, unsafe-input rejection and continuation recovery before
 MAX use. No audit history is reset. Contract: [quote input](quote-input.md).
+
+The follow-up owned-copy cleanup budget correction retains main
+eeacf85b789ddcc7a1425585f773177bb2139afd after fetch and the same completed
+general-audit baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49. Counted working
+merges remain #37/#22/#45 = 3; open PRs are not counted and history is not reset.
+Its scoped state-management review must cover separate bounded cleanup time,
+live dialog ownership, shared three-attempt limits, session expiry and saved
+progress before real continuation. This is not a general or release audit.
+Contract: [owned-copy cleanup time](ui-recovery.md#cleanup-time-after-an-expired-copy-attempt).

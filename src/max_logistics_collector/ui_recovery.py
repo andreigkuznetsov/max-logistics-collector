@@ -1,11 +1,13 @@
 """Three state-aware attempts per logical UI operation; nested calls share a cap."""
 from contextvars import ContextVar
+from contextlib import contextmanager
 import time
 from uuid import uuid4
 import sys
 from .experiment import ExperimentError
 
 _active=ContextVar('ui_operation',default=None)
+_recovering=ContextVar('ui_recovery_budget',default=None)
 
 class UIExhausted(ExperimentError):
     def __init__(self,operation,attempts,cause=None):
@@ -26,11 +28,56 @@ def recoverable(error):
     return isinstance(error,(Error,UIFieldUnavailable,UIExhausted)) and not isinstance(error,UITargetLost)
 
 def limit_ms(value):
+    recovery=_recovering.get()
+    if recovery is not None:
+        left=(recovery-time.monotonic())*1000
+        if left<=0:raise UIUnsafe('copy_recovery_budget_exhausted')
+        return min(value,left)
     current=_active.get()
     if current is None:return value
     left=(min(current['deadline'],current['slice'])-time.monotonic())*1000
     if left<=0:raise UIFieldUnavailable('ui_attempt_deadline')
     return min(value,left)
+
+
+class CopyRecoveryBudget:
+    """At most two seconds of cleanup, shared by a logical operation.
+
+    Cleanup may outlive its failed attempt/operation but never the session.
+    This is not an action timeout or another attempt. The live owned-menu guard
+    must remain in scope; this object grants time, never permission to close UI.
+    """
+    def __init__(self,adapter):
+        self.adapter=adapter;self.left=2.0;self.deadline=adapter.deadline
+
+    @contextmanager
+    def use(self):
+        if _recovering.get() is not None:
+            yield
+            return
+        start=time.monotonic()
+        ends=[start+self.left]
+        for deadline in (self.deadline,self.adapter.deadline):
+            if deadline is not None:ends.append(deadline)
+        end=min(ends)
+        if end<=start:
+            if any(d is not None and d<=start for d in (self.deadline,self.adapter.deadline)):
+                raise ExperimentError('collection_deadline')
+            raise UIUnsafe('copy_recovery_budget_exhausted')
+        token=_recovering.set(end)
+        try:
+            self.adapter._budget()
+            yield
+        finally:
+            self.left=max(0,self.left-(time.monotonic()-start))
+            _recovering.reset(token)
+
+
+def copy_recovery_budget(adapter):
+    current=_active.get()
+    if current is None:return CopyRecoveryBudget(adapter)
+    if 'copy_recovery' not in current:current['copy_recovery']=CopyRecoveryBudget(adapter)
+    return current['copy_recovery']
 
 def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,budget_ms=None):
     """probe(wait_ms) returns None until the owned effect is confirmed.
