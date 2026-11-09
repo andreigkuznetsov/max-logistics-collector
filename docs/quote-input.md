@@ -66,9 +66,11 @@ physical card remains connected and its own fresh full key is obtained under
 the existing chat/editor/input guards. Replacement or detachment never selects
 a neighbour or accepts the replacement. Before and after fresh-link copying,
 any remaining highlight must belong exclusively to that same captured card;
-a marker on another card or a nonunique history rejects acceptance. Text, position and quoted author do
-not identify the destination. Unselected handles are disposed without masking
-an original failure. There is no new click, retry loop, timeout or budget.
+a marker on another card or a nonunique history rejects acceptance. Text,
+position and quoted author do not identify the destination. Selected and
+unselected handles are disposed without masking an original failure. A cleanup failure without an original exception stops as
+an unsafe completion, so the caller cannot commit an apparent success.
+There is no new click, retry loop, timeout or budget.
 
 A saved real failure recorded one highlighted destination before a later handle
 resolution timed out; the final snapshot had zero highlights. Those snapshots

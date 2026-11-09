@@ -80,3 +80,36 @@ def test_new_marker_on_another_card_cannot_change_destination(setup,mode):
         with pytest.raises(Exception,match='reply_navigation_target_lost'):
             confirm_relation(a,KEY,'Reply own body',guard=lambda:None,save=save)
         assert a.page.evaluate('window.quoteClicks')==1
+
+
+@pytest.mark.parametrize('save_fails',[True,False])
+def test_selected_handle_cleanup_preserves_failure_or_stops_before_commit(setup,monkeypatch,save_fails):
+    from playwright.sync_api import ElementHandle,Locator
+    from max_logistics_collector.ui_recovery import UIUnsafe
+    with local(setup,recovery=True) as (a,*rest):
+        install(a);a.contract=replace(a.contract,timeout_ms=30000)
+        active=[];disposed=[];selected=[];native=ElementHandle.dispose;native_handles=Locator.element_handles;original=OSError('original destination persistence')
+        def handles(locator,*args,**kwargs):
+            found=native_handles(locator,*args,**kwargs)
+            if 'bubble--highlighted' in locator._impl_obj._selector and len(found)==1:selected[:]=found
+            return found
+        monkeypatch.setattr(Locator,'element_handles',handles)
+        def dispose(item):
+            result=native(item)
+            if active and selected and item is selected[0] and not disposed:
+                disposed.append(True);raise RuntimeError('selected destination dispose failure')
+            return result
+        monkeypatch.setattr(ElementHandle,'dispose',dispose)
+        def save(name,value):
+            if name=='navigation-target.json':
+                active.append(True)
+                if save_fails:raise original
+        if save_fails:
+            with pytest.raises(OSError) as caught:
+                confirm_relation(a,KEY,'Reply own body',guard=lambda:None,save=save)
+            assert caught.value is original
+            assert any('reply_relation_handle_cleanup_failed' in n for n in original.__notes__)
+        else:
+            with pytest.raises(UIUnsafe,match='reply_relation_handle_cleanup_unconfirmed'):
+                confirm_relation(a,KEY,'Reply own body',guard=lambda:None,save=save)
+        assert disposed==[True] and a.page.evaluate('window.quoteClicks')==1

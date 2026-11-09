@@ -166,5 +166,12 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
         save('quote-unfinished.json',{'operation':error.operation,'attempts':error.attempts,'reason':str(error)})
         return {'state':'unresolved','source':None,'reason':str(error)}
     finally:
-        if node is not None:node.dispose()
-        if target is not None:target.dispose()
+        original=sys.exception()
+        for item in (node,target):
+            if item is None:continue
+            try:item.dispose()
+            except BaseException as cleanup_error:
+                if original is None:
+                    from .ui_recovery import UIUnsafe
+                    raise UIUnsafe('reply_relation_handle_cleanup_unconfirmed') from cleanup_error
+                original.add_note('reply_relation_handle_cleanup_failed: '+type(cleanup_error).__name__)
