@@ -93,9 +93,15 @@ def ready(state):
     except RuntimeError:return False
     return True
 
+def read_quote_text(quote):
+    from .message_text import read_message_text
+    element=quote.element_handle()
+    try:return read_message_text(element,plain='textContent')
+    finally:element.dispose()
+
+
 def read_reply(page,settings,expected_text=None):
     import re
-    from .message_text import read_message_text
     candidates=page.locator(settings['composer'])
     roots=[candidates.nth(i) for i in range(candidates.count()) if candidates.nth(i).is_visible()]
     if len(roots)!=1:raise RuntimeError('reply_composer_not_unique')
@@ -110,9 +116,7 @@ def read_reply(page,settings,expected_text=None):
     raw_title=title.inner_text();match=re.fullmatch(r'Ответ для\s+(.+)',raw_title.strip())
     if not match or not match[1].strip():raise RuntimeError('reply_name_unconfirmed')
     raw_quote=quote.text_content() or ''
-    element=quote.element_handle()
-    try:semantic_quote=read_message_text(element,plain='textContent')
-    finally:element.dispose()
+    semantic_quote=read_quote_text(quote)
     if expected_text is not None and semantic_quote.strip()!=expected_text.strip():
         raise RuntimeError('reply_quote_mismatch')
     return {'name':match[1].strip(),'title_raw':raw_title,'quote_raw':raw_quote,'quote_rendered':quote.inner_text(),

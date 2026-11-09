@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import sys
 from .experiment import ExperimentError
-from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply
+from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply, read_quote_text
 from .storage import AuthorReading
 from .private_diagnostics import _AUTH_UI_JS
 from .message_text import read_message_text
@@ -200,7 +200,7 @@ class ReplyAuthorResolver:
                 # ambiguous panel is a loss of association and aborts the run.
                 if str(error)!='reply_name_unconfirmed':raise
                 quote=panel.locator(':scope > .content')
-                if quote.count()!=1 or (quote.text_content() or '').strip()!=text.strip():raise
+                if quote.count()!=1 or read_quote_text(quote).strip()!=text.strip():raise
                 self.close(panel,expected_quote=text)
                 return AuthorResult(None,'reply_name_absent')
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
@@ -226,7 +226,7 @@ class ReplyAuthorResolver:
         self.active()
         if panel.count()!=1:raise ExperimentError('reply_panel_not_unique')
         quote=panel.locator(':scope > .content')
-        if quote.count()!=1 or (quote.text_content() or '').strip()!=expected_quote.strip():
+        if quote.count()!=1 or read_quote_text(quote).strip()!=expected_quote.strip():
             raise ExperimentError('reply_panel_changed_before_close')
         if expected_name is not None:
             current=read_reply(self.page,self.settings,expected_quote)
@@ -262,7 +262,7 @@ class ReplyAuthorResolver:
                 finally:current.dispose()
             self.active()
             quote=panel.locator(':scope > .content')
-            if quote.count()!=1 or (quote.text_content() or '').strip()!=text.strip():
+            if quote.count()!=1 or read_quote_text(quote).strip()!=text.strip():
                 raise UIUnsafe('reply_panel_association_lost')
             return True
         try:
@@ -347,7 +347,7 @@ class ReplyAuthorResolver:
                 finally:current.dispose()
             self.active()
             quote=panel.locator(':scope > .content')
-            if quote.count()!=1 or (quote.text_content() or '').strip()!=expected_quote.strip():
+            if quote.count()!=1 or read_quote_text(quote).strip()!=expected_quote.strip():
                 raise UIUnsafe('reply_panel_changed_before_close')
             if expected_name is not None and read_reply(self.page,self.settings,expected_quote)['name']!=expected_name:
                 raise UIUnsafe('reply_panel_changed_before_close')

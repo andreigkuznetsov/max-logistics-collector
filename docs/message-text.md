@@ -37,6 +37,14 @@ addressed tests separately check native copy, strict comparison, Store save,
 repeat lookup, no extra versions and public reopen; actual edits must stop.
 Synthetic tests do not establish success in MAX.
 
+Independent review of the first correction found four remaining raw quote
+comparisons in Reply ownership/missing-name/close checks. That SHA was not run
+in MAX. All four now use the same semantic quote reader, without changing the
+existing framing comparison, native ownership, panel identity or close checks.
+Six additional complete synthetic Reply cases cover named/missing-name/wrong
+emoji in both recovery modes: correct panels close, missing names can continue
+after safe restoration, and an actual different emoji fails before close.
+
 Only after independent review may the authorized addressed headless continuation
 recheck the August window and remaining agreed windows/candidates. Existing
 limits remain: 1800 seconds shared session, 80 copy calls, 12 explicit scrolls,
