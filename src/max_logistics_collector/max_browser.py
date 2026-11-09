@@ -287,9 +287,29 @@ class BrowserAdapter:
     def _timeline(self):
         validate_chat_url(self.page.url)
         value = self.page.locator(self.contract.timeline)
-        if value.count() != 1:
-            raise ExperimentError('timeline_not_unique_or_not_logged_in')
+        count=value.count()
+        if count != 1:
+            error=ExperimentError('timeline_not_unique_or_not_logged_in')
+            error.history_selector=self.contract.timeline
+            error.history_count=count
+            error.add_note(f'history_selector={self.contract.timeline}; match_count_at_failure={count}')
+            self._capture_history('timeline_guard_failure',error=error,count_at_failure=count)
+            raise error
         return value
+
+    def _capture_history(self,stage,*,error=None,count_at_failure=None):
+        if self.diagnostics is None:return
+        try:
+            self.diagnostics.history_selector=self.contract.timeline
+            return self.diagnostics.history_state(stage,self.page,self.contract.timeline,
+                                                   count_at_failure=count_at_failure)
+        except BaseException as diagnostic_error:
+            if error is None and not isinstance(diagnostic_error,Exception):raise
+            if error is not None:
+                error.add_note('history_diagnostics_failed: '+type(diagnostic_error).__name__+': '+str(diagnostic_error))
+            else:
+                try:self._event('history_diagnostics_failed',diagnostic_stage=stage,error_type=type(diagnostic_error).__name__)
+                except BaseException:pass
 
     def _clock_failure(self,node,error,*,stage,raw,count,day=None,day_raw=None,rule):
         if self.diagnostics is None:return

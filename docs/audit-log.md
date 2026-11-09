@@ -609,3 +609,10 @@ audit references and count of three. It changes neither schema nor authorization
 nor the recovery state machine; independent feature review includes comparison,
 lookup, native-input and Store/reopen implications on the exact corrected SHA.
 Contract: [message text](message-text.md). No audit history is reset.
+
+The follow-up fresh history-state diagnostics retain the same main/general-audit
+references and counted working merges (three). Selector uniqueness, identity,
+schema and retry rules are unchanged. Independent review covers capture privacy,
+exception preservation and native-quote diagnostics on the exact follow-up SHA;
+this is not a new general/release audit. Contract:
+[history diagnostics](history-state-diagnostics.md).

@@ -41,9 +41,19 @@ class HistoryDiagnostics(ReplyDiagnostics):
 
     def failure(self,stage,error,page=None,timeline=None,node=None):
         # No screenshot/attachment files; keep the full exception and buffered DOM evidence.
-        if page is not None and node is not None:
-            self.copy_state('failure_'+stage,page,node,menu_button=getattr(self,'menu_button',None))
-        return super().failure(stage,error)
+        if page is not None:
+            try:
+                self.history_state('failure_'+stage,page,
+                    getattr(error,'history_selector',getattr(self,'history_selector','.history .scrollListScrollable')),
+                    count_at_failure=getattr(error,'history_count',None))
+            except BaseException as diagnostic_error:
+                error.add_note('history_failure_capture_failed: '+type(diagnostic_error).__name__+': '+str(diagnostic_error))
+        try:
+            if page is not None and node is not None:
+                self.copy_state('failure_'+stage,page,node,menu_button=getattr(self,'menu_button',None))
+            return super().failure(stage,error)
+        except BaseException as diagnostic_error:
+            error.add_note('history_failure_log_failed: '+type(diagnostic_error).__name__+': '+str(diagnostic_error))
 
 
 class HistoryAdapter(SafeReplyAdapter):

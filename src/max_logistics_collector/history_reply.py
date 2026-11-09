@@ -44,6 +44,11 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
     from .experiment import ExperimentError
     resolver=ReplyAuthorResolver(adapter,save=save)
     page=adapter.page;node=None;target=None
+    def click_quote(button):
+        import sys
+        adapter._capture_history('quote_before_transition')
+        try:button.click(timeout=adapter._budget())
+        finally:adapter._capture_history('quote_after_transition',error=sys.exception())
     guard();resolver.safe()
     try:
         node=resolver.find(key,text)
@@ -84,7 +89,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                 input_evidence=InputEvidence(node,QUOTE_SELECTOR)
                 def action():
                     if not node.evaluate('n=>n.isConnected'):raise UITargetLost('quote_target',1)
-                    guard();resolver.safe();input_evidence.begin();buttons[0].click(timeout=adapter._budget())
+                    guard();resolver.safe();input_evidence.begin();click_quote(buttons[0])
                 def probe(wait_ms=0):
                     if wait_ms:
                         try:page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length>0',
@@ -100,7 +105,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                     return True if count==1 else None
                 try:run_ui(adapter,'quote_transition',action,probe,lambda error:(input_evidence.require_retry_safe(),guard(),resolver.safe()))
                 finally:input_evidence.close()
-            else:buttons[0].click(timeout=adapter._budget())
+            else:click_quote(buttons[0])
         finally:
             for button in buttons:button.dispose()
         # No handle crosses the quote navigation boundary.
