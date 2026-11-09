@@ -1,5 +1,7 @@
 # Addressed completion of saved history
 
+Own-message extraction and stable emoji semantics: [message text](message-text.md).
+
 This is a bounded continuation of Issue63, not another April-to-present pass.
 It uses `HistoryAdapter`, `ChatNavigator`, fresh native link copying, the existing
 three-attempt owner, preliminary journal and public managed Store methods.

@@ -5,6 +5,7 @@ from .experiment import ExperimentError
 from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply
 from .storage import AuthorReading
 from .private_diagnostics import _AUTH_UI_JS
+from .message_text import read_message_text
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,7 @@ class ReplyAuthorResolver:
             if len(elements)!=1:
                 self.evidence('text-failure',node,self.a.contract.text)
                 raise ExperimentError('author_text_not_unique')
-            return elements[0].inner_text()
+            return read_message_text(elements[0])
         finally:
             for element in elements:element.dispose()
 
@@ -90,7 +91,7 @@ class ReplyAuthorResolver:
                     try:
                         if text is None:
                             if matches:continue
-                        elif not any(value.inner_text()==text for value in matches):continue
+                        elif not any(read_message_text(value)==text for value in matches):continue
                     finally:
                         for value in matches:value.dispose()
                     if text is not None and self.text(node)!=text:continue

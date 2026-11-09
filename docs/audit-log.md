@@ -603,3 +603,9 @@ baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49; counted working merges remain
 requires independent feature and early scoped state-management review on its
 final SHA. It is not a new general/release audit. Contract:
 [addressed history](addressed-history.md).
+
+The addressed emoji extraction correction retains the same main and general
+audit references and count of three. It changes neither schema nor authorization
+nor the recovery state machine; independent feature review includes comparison,
+lookup, native-input and Store/reopen implications on the exact corrected SHA.
+Contract: [message text](message-text.md). No audit history is reset.

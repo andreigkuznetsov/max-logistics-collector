@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from .experiment import ExperimentError
 from .storage import AuthorReading, MessageKey, MessageObservation, MessageTimeReading, TextReading
+from .message_text import read_message_text
 
 
 def validate_chat_url(value):
@@ -361,7 +362,7 @@ class BrowserAdapter:
             for node in nodes:node.dispose()
 
     def _fields(self, node, *, day=None, day_raw=None):
-        def text(selector, optional=False):
+        def text(selector, optional=False, message=False):
             if selector is None:
                 return None
             values = node.query_selector_all(selector)
@@ -370,7 +371,7 @@ class BrowserAdapter:
                     if optional and not values:
                         return None
                     raise ExperimentError('dom_field_not_unique')
-                return values[0].inner_text()  # No strip/collapse of stored message text.
+                return read_message_text(values[0]) if message else values[0].inner_text()
             finally:
                 for value in values:
                     value.dispose()
@@ -382,7 +383,7 @@ class BrowserAdapter:
                 return True
             return False
         partial, empty = present(c.partial_text), present(c.empty_text)
-        content = text(c.text, optional=True)
+        content = text(c.text, optional=True, message=True)
         if empty and (partial or content not in (None, '')):
             raise ExperimentError('contradictory_text_evidence')
         if content is None:
