@@ -3,6 +3,13 @@ from pathlib import Path
 import pytest
 from max_logistics_collector.history_reply import inspect_quote,QUOTE_SELECTOR
 
+# The synthetic transport and the saved Store observations share these inputs.
+# REPLY/SOURCE share a minute; only their fresh full links establish identity.
+SCENARIO_DAY='2026-11-01'
+SCENARIO_MESSAGES=(('REPLY','Reply own body','09:01'),
+                   ('SOURCE','Forwarded own body','09:01'),
+                   ('DUPLICATE','Reply own body','09:00'))
+
 @pytest.fixture
 def page():
     from playwright.sync_api import sync_playwright
@@ -75,7 +82,15 @@ def scenario(tmp_path,monkeypatch):
     html='<style>.history .scrollListScrollable{height:600px;overflow:auto}.messageWrapper{min-height:100px}svg{width:15px;height:15px}</style><span class="title"><span class="name"><span class="text">TEST CHAT</span></span></span>'+html
     html+=r"""<script>
     const cards=[...document.querySelectorAll('.history .messageWrapper')];
-    const keys=['REPLY','SOURCE','DUPLICATE'];cards.forEach((c,i)=>{
+    const entries=SCENARIO_ENTRIES,keys=entries.map(row=>row[0]);
+    const day=document.createElement('div');day.className='day';day.textContent=SCENARIO_DATE;
+    document.querySelector('.history .scrollListContent').prepend(day);
+    cards.forEach((c,i)=>{
+      // Saved MAX own-clock shape, with synthetic values from the Store seed.
+      const body=c.querySelector('.bubbleContent'),meta=document.createElement('span');meta.className='meta';
+      meta.innerHTML='<div class="meta meta--text"><span class="text"></span></div>';
+      meta.querySelector('.text').textContent=entries[i][2];body.append(meta);
+      body.querySelector(':scope > .text').textContent=entries[i][1];
       c.dataset.key=keys[i];const controls=document.createElement('div');controls.className='messageControls';
       controls.innerHTML='<button><svg><use href="#icon_dots_vertical_mini"></use></svg></button>';c.prepend(controls);
       controls.querySelector('button').onclick=()=>{
@@ -84,11 +99,10 @@ def scenario(tmp_path,monkeypatch):
        button.onclick=async()=>{await navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/'+keys[i]);menu.remove()};menu.append(button);document.body.append(menu);
       };
     });
-    cards[2].querySelector('.bubbleContent > .text').textContent='Reply own body';
     document.querySelector('.history .link > button.mark').onclick=()=>{
       window.quoteClicks=(window.quoteClicks||0)+1;cards[1].classList.add('message--highlighted');cards[1].querySelector('.bubble').classList.add('bubble--highlighted');setTimeout(()=>{cards[1].classList.remove('message--highlighted');cards[1].querySelector('.bubble').classList.remove('bubble--highlighted')},1100);
     };
-    </script>"""
+    </script>""".replace('SCENARIO_ENTRIES',json.dumps(SCENARIO_MESSAGES)).replace('SCENARIO_DATE',json.dumps(SCENARIO_DAY))
     state={}
     @contextmanager
     def synthetic_browser(profile,url,deadline=None):
@@ -104,6 +118,9 @@ def scenario(tmp_path,monkeypatch):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{if(location.pathname.startsWith('/c/'))document.querySelector('[data-lexical-editor]').textContent='USER DRAFT';});")
             if state.get('missing_target'):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{document.querySelector('.history .link > button.mark').onclick=()=>{window.quoteClicks=(window.quoteClicks||0)+1;};});")
+            if state.get('missing_lookup_field'):
+                selector=contract[state['missing_lookup_field']]
+                context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll(SELECTOR).forEach(n=>n.remove());});".replace('SELECTOR',json.dumps(selector)))
             if state.get('replace_source_on_menu'):
                 context.add_init_script("document.addEventListener('DOMContentLoaded',()=>{const source=document.querySelectorAll('.history .messageWrapper')[1],b=source.querySelector('.messageControls button'),old=b.onclick;b.onclick=()=>{old();if(document.querySelector('.bubble--highlighted')){source.replaceWith(source.cloneNode(true));window.sourceReplaced=true;}};});")
             if state.get('media_controls_without_menu'):
@@ -225,18 +242,19 @@ def stored_scenario(scenario,monkeypatch):
     from max_logistics_collector.managed import bootstrap_store,managed_open
     from max_logistics_collector.period_trial import snapshot
     probe,workspace,browser,sha,state=scenario
-    keys=[MessageKey('max','max_link','TEST-CHAT',v) for v in ('REPLY','SOURCE','DUPLICATE')]
-    texts=['Reply own body','Forwarded own body','Reply own body']
+    keys=[MessageKey('max','max_link','TEST-CHAT',row[0]) for row in SCENARIO_MESSAGES]
     db=workspace/'messages.sqlite3'
     with open_store(db,create=True) as store:
         run=store.start_run(RunScope('max','max_link','TEST-CHAT'),'browser')
-        for i,(key,text) in enumerate(zip(keys,texts)):
-            store.observe(run,str(i),MessageObservation(key,datetime(2026,11,8,tzinfo=UTC),TextReading('complete',text),AuthorReading('Test author','message_header'),MessageTimeReading('09:00','2026-11-01T09:00','minute',None)))
+        for i,(key,(_,text,clock)) in enumerate(zip(keys,SCENARIO_MESSAGES)):
+            store.observe(run,str(i),MessageObservation(key,datetime(2026,11,8,tzinfo=UTC),TextReading('complete',text),AuthorReading('Test author','message_header'),MessageTimeReading(clock,f'{SCENARIO_DAY}T{clock}','minute',None)))
         store.finish_run(run,'succeeded');baseline=snapshot(store,[run])
     sid=bootstrap_store(db,profile_dir=workspace/'control').storage_id
     with managed_open(sid,profile_dir=workspace/'control') as store:
         store.enable_reply_authors(workspace/'v1.sqlite3');store.enable_terminal_catalog(workspace/'v2.sqlite3')
-    (workspace/'trial.json').write_text(json.dumps({'storage_id':sid,'run_ids':[run],'chat_id':'TEST-CHAT','requested_from':'2026-10-30T00:00:00+03:00','requested_to':'2026-11-03T00:00:00+03:00'}))
+    config=json.loads((browser/'config.json').read_text(encoding='utf-8'))
+    (workspace/'trial.json').write_text(json.dumps({'storage_id':sid,'run_ids':[run],'chat_id':'TEST-CHAT',
+        'ui_offset':config['ui_offset'],'requested_from':'2026-10-30T00:00:00+03:00','requested_to':'2026-11-03T00:00:00+03:00'}))
     monkeypatch.setattr(session,'browser_session',probe.browser_session)
     monkeypatch.setattr(session,'ensure_reviewed_source',lambda value:None)
     return session,workspace,browser,sha,state,sid,run,baseline,keys
@@ -255,7 +273,37 @@ def test_full_store_session_two_passes_native_ui_and_reopen(stored_scenario):
     with managed_open(sid,profile_dir=workspace/'control') as store:
         assert snapshot(store,[run])==baseline
         assert store.get_reply_relation(keys[0]).current.source==keys[1]
+        for key in keys:
+            relation=store.get_reply_relation(key)
+            assert relation.current.state==('confirmed' if key==keys[0] else 'no_quote_checked')
+            assert [o.result for o in store.list_reply_observations(key)]==['accepted','no_change']
+            assert len(store.list_reply_versions(key))==1
+        assert all(store.get_run(r).status=='succeeded' for r in report['run_ids'])
     assert state['closed'] and not state['draft_after']
+
+
+@pytest.mark.parametrize('field,reason',[('day','message_day_context_changed'),('clock','dom_field_not_unique')])
+def test_missing_lookup_context_stops_before_saved_target_input(stored_scenario,field,reason):
+    import json
+    from max_logistics_collector.managed import managed_open
+    from max_logistics_collector.period_trial import snapshot
+    from max_logistics_collector.ui_recovery import UIExhausted
+    session,workspace,browser,sha,state,sid,run,baseline,keys=stored_scenario
+    state['missing_lookup_field']=field
+    with pytest.raises(UIExhausted,match='^message_lookup_attempts_exhausted$') as error:
+        session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
+    assert str(error.value.cause)==reason
+    assert state['closed'] and not state['draft_after']
+    # Chat navigation must still verify its own fresh link before target lookup.
+    # The current page has that one menu input, and no quote/target lookup input.
+    assert state['menu_clicks']==1 and state['quote_clicks']==0
+    navigation=list((workspace/'reply-attempts').glob('*/pass-1-navigation-1.json'))
+    assert len(navigation)==1
+    proof=json.loads(navigation[0].read_text(encoding='utf-8'))
+    assert proof['confirmed'] and proof['fresh_message_id']=='REPLY'
+    with managed_open(sid,profile_dir=workspace/'control') as store:
+        assert snapshot(store,[run])==baseline
+        assert all(store.get_reply_relation(key).current is None for key in keys)
 
 
 def test_explicit_priority_changes_order_not_set_or_two_pass_results(stored_scenario):
@@ -310,9 +358,11 @@ def test_native_media_target_caption_failure_stops_without_wrong_pair(stored_sce
     session,workspace,browser,sha,state,sid,base,baseline,keys=stored_scenario
     configure_synthetic_media_contract(browser)
     state['source_caption_failure']=mode
-    with pytest.raises(Exception):
+    reason='^message_target_lost$' if mode=='replaced' else '^context_target_not_unique$'
+    with pytest.raises(session.ExperimentError,match=reason):
         session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
     assert state['closed'] and not state['draft_after']
+    assert state['quote_clicks']==1
     with managed_open(sid,profile_dir=workspace/'control') as store:
         rec=store.get_reply_relation(keys[0]);assert rec.current is None
         assert rec.latest.reading.state=='failed'
@@ -331,6 +381,7 @@ def configure_synthetic_media_contract(browser):
 @pytest.mark.parametrize('failure',['missing_target','replace_source_on_menu'])
 def test_native_destination_failure_preserves_accepted_pair(stored_scenario,failure):
     import json
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from datetime import datetime,UTC
     from max_logistics_collector.storage import ReplyReading,RunScope
     from max_logistics_collector.managed import managed_open
@@ -343,9 +394,12 @@ def test_native_destination_failure_preserves_accepted_pair(stored_scenario,fail
         store.finish_run(run,'succeeded')
         versions=store.list_reply_versions(keys[0])
     state[failure]=True
-    with pytest.raises(Exception):
+    error_type=PlaywrightTimeout if failure=='missing_target' else session.ExperimentError
+    reason='Page.wait_for_function' if failure=='missing_target' else '^message_target_lost$'
+    with pytest.raises(error_type,match=reason):
         session.execute(workspace,browser,source_sha=sha,expected_count=3,budget_s=30)
     assert state['closed'] and not state['draft_after']
+    assert state['quote_clicks']==1
     if failure=='replace_source_on_menu':assert state['source_replaced']
     with managed_open(sid,profile_dir=workspace/'control') as store:
         rec=store.get_reply_relation(keys[0])
