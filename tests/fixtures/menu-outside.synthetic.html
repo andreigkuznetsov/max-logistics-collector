@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8">
+<style>#timeline{width:700px;height:400px}.message{height:100px}</style>
+<h1 id="title">TEST CHAT</h1><div id="timeline">
+<button id="outside">OUTSIDE HARMLESS CONTROL</button><div class="day">2030-01-02</div>
+<article class="message" data-oracle-source-id="A"><span class="text">BODY-A</span><time>09:01</time></article></div>
+<script>
+window.outsideClicks=0;window.clip='';
+Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{window.clip=v},readText:async()=>window.clip}});
+document.querySelector('#outside').onclick=()=>{
+ window.outsideClicks++;
+ const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+ b.onclick=async()=>{await navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/B');b.remove()};document.body.append(b);
+};
+</script>
