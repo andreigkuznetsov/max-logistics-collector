@@ -30,8 +30,8 @@ def menu_page():
             browser.close()
 
 
-def make_adapter(page,selector):
-    contract=DomContract(timeline='#timeline',message='.message',day='.day',text='.text',
+def make_adapter(page,selector,*,message='.message'):
+    contract=DomContract(timeline='#timeline',message=message,day='.day',text='.text',
         clock='time',author=None,link_pattern=r'https://max\.ru/c/(?P<chat>[^/]+)/(?P<message>[^/]+)',
         menu_button=selector,chat_title='#title',timeout_ms=1500)
     return BrowserAdapter(page,contract,RunScope('max','max_link','TEST-CHAT'),None,
@@ -84,6 +84,7 @@ def install_own_controls(page):
 
 @pytest.mark.parametrize('selector',[
     '.menu-trigger', '.messageControls > button', '.menu-trigger[data-label="x>>y"]',
+    ':scope > .messageControls > button',
 ])
 def test_owned_menu_produces_fresh_key_despite_foreign_button(menu_page,selector):
     page=menu_page;install_own_controls(page)
@@ -96,6 +97,15 @@ def test_owned_menu_produces_fresh_key_despite_foreign_button(menu_page,selector
     assert len(writes)==2 and writes[0].startswith('e1-no-link-')
     assert writes[1]=='https://max.ru/c/TEST-CHAT/A'
     assert page.locator('[data-e1-copy-target]').count()==0
+
+
+def test_relative_css_message_selector_preserves_root_scope(menu_page):
+    page=menu_page;install_own_controls(page)
+    node=page.locator('.message').element_handle()
+    try:key=make_adapter(page,'.menu-trigger',message=':scope > .message')._copy_key(node)
+    finally:node.dispose()
+    assert key.source_message_id=='A'
+    assert page.evaluate('[window.ownClicks,window.outsideClicks]')==[1,0]
 
 
 def test_saved_closed_message_controls_are_empty_then_synthetic_hover_can_mount(menu_page):

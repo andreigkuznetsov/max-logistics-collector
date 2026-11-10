@@ -496,12 +496,15 @@ class BrowserAdapter:
             self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
             if use_controls:
                 stage = 'menu_trigger_selector'
-                valid_css = node.evaluate('''(node, selector) => {
-                    try { node.querySelectorAll(selector); return true; }
-                    catch { return false; }
-                }''', self.contract.menu_button)
-                if not valid_css:
-                    raise ExperimentError('invalid_menu_trigger_selector')
+                selector_error = node.evaluate('''(node, {selector, message}) => {
+                    try { node.querySelectorAll(selector); }
+                    catch { return 'invalid_menu_trigger_selector'; }
+                    try { node.matches(message); }
+                    catch { return 'invalid_message_selector'; }
+                    return null;
+                }''', {'selector': self.contract.menu_button, 'message': self.contract.message})
+                if selector_error:
+                    raise ExperimentError(selector_error)
                 root = timeline.element_handle()
                 try:
                     interaction = node.evaluate_handle('''(node, {selector, message, token, root}) => {
@@ -513,16 +516,18 @@ class BrowserAdapter:
                             if (state.ownedClick || !event.isTrusted) return;
                             state.inputStarted = true;
                             const pinned = root.querySelectorAll('[data-e1-copy-target="' + token + '"]');
+                            const cards = [...root.querySelectorAll(message)];
                             const buttons = node.querySelectorAll(selector);
-                            const hit = event.target instanceof Element && event.target.closest(selector);
+                            const path = event.composedPath();
                             let error = state.error;
                             if (!node.isConnected || !root.isConnected || !root.contains(node))
                                 error ||= 'message_target_lost';
-                            else if (pinned.length !== 1 || pinned[0] !== node || !node.matches(message))
+                            else if (pinned.length !== 1 || pinned[0] !== node || !cards.includes(node))
                                 error ||= 'message_target_not_unique';
                             else if (buttons.length !== 1)
                                 error ||= 'menu_trigger_not_unique';
-                            else if (!hit || hit !== buttons[0] || !node.contains(hit) || hit.closest(message) !== node)
+                            else if (!path.includes(buttons[0]) || !node.contains(buttons[0]) ||
+                                     cards.some(card => card !== node && node.contains(card) && path.includes(card)))
                                 error ||= 'menu_trigger_not_owned';
                             if (error) {
                                 state.error = state.ownedPointer ? 'copy_menu_open_result_uncertain' : error;
