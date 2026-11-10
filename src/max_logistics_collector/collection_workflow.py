@@ -77,6 +77,14 @@ class CollectionSession:
         if not self._active:
             raise CollectionError('Collection session is outside its lifetime')
         self._store._check_active()
+        # COMMIT and its compensating ROLLBACK can both fail. Reads on that
+        # connection would then expose provisional state as if it were saved.
+        try:
+            unresolved = self._store._connection.in_transaction
+        except sqlite3.Error:
+            raise CollectionError('Collection connection unavailable; close and reopen safely') from None
+        if unresolved:
+            raise CollectionError('Unresolved SQLite transaction; close collection and reopen before inspecting results')
 
     def _inspect(self, timeout):
         self._check()
