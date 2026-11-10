@@ -19,10 +19,27 @@ QUOTE_JS=r"""n=>{
  if(buttons.length===0&&forwards.length===links.length)return {state:'no_quote_checked',reason:'forward_header_not_reply',...evidence};
  if(buttons.length!==1||links.length!==1)return {state:'unresolved',reason:'quote_structure_ambiguous',...evidence};
  const q=buttons[0], authors=q.querySelectorAll(':scope > .author'), texts=q.querySelectorAll(':scope > .text');
+ const forwarded=q.querySelectorAll(':scope > .forward'), attachments=q.querySelectorAll(':scope > .attach');
  evidence.quote_author_count=authors.length;evidence.quote_text_count=texts.length;
- if(authors.length!==1||texts.length!==1)return {state:'unresolved',reason:'quote_fields_not_unique',...evidence};
- return {state:'quote_present',reason:null,...evidence,quote_text:texts[0].innerText,
- quote_author:authors[0].innerText,attributes:Object.fromEntries([...q.attributes].map(a=>[a.name,a.value])),
+ evidence.quote_forward_count=forwarded.length;evidence.quote_attachment_count=attachments.length;
+ // Saved MAX fragments: own author + photo, or a nested forward header +
+ // photo/text. These fields describe a preview, never the source identity.
+ const ordinary=authors.length===1&&texts.length===1&&forwarded.length===0&&attachments.length===0;
+ const forwardHeader=authors.length===0&&forwarded.length===1&&
+   forwarded[0].querySelectorAll(':scope > .mark').length===1&&
+   forwarded[0].querySelectorAll(':scope > .mark > button.author[aria-label="Открыть профиль"]').length===1;
+ const photo=attachments.length===1&&texts.length===0&&
+   attachments[0].querySelectorAll(':scope > .image-placeholder').length===1&&
+   attachments[0].querySelectorAll(':scope > .image-placeholder > img').length===1;
+ const header=(authors.length===1&&forwarded.length===0)||forwardHeader;
+ const payload=(texts.length===1&&attachments.length===0)||photo;
+ const knownChildren=[...q.children].every(c=>c.matches('.author,.text,.forward,.attach'));
+ if(!ordinary&&!(header&&payload&&knownChildren))return {state:'unresolved',reason:'quote_fields_not_unique',...evidence};
+ const variant=(forwardHeader?'forward_':'author_')+(photo?'photo':'text');
+ return {state:'quote_present',reason:null,...evidence,quote_variant:variant,
+ quote_text:texts.length===1?texts[0].innerText:null,
+ // A forwarded sender's name is not the author of the quoted chat message.
+ quote_author:authors.length===1?authors[0].innerText:null,attributes:Object.fromEntries([...q.attributes].map(a=>[a.name,a.value])),
  links:[...q.querySelectorAll('a[href]')].map(a=>a.getAttribute('href'))};
 }"""
 

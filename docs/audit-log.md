@@ -655,3 +655,11 @@ authorization, input permission, parser or retry limits. Focused exact-head
 review includes diagnostic error isolation, buffering, timing and stage masks.
 No audit history/count is reset and no merge is performed. Contract:
 [copy input diagnostics](copy-input-diagnostics.md).
+
+The observed quote-preview correction retains fetched main
+eeacf85b789ddcc7a1425585f773177bb2139afd, completed general-audit baseline
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and counted working merges
+#37/#22/#45 = 3. It changes preview recognition only; Store, authorization,
+native-input ownership and recovery limits are unchanged. Exact-head independent
+review covers the saved shapes and guarded full-key transition before real use.
+No audit history is reset. Contract: [quote previews](quote-preview-variants.md).
