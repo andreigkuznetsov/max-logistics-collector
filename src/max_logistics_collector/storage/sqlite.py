@@ -18,7 +18,7 @@ from .errors import (
     DatabaseNotFoundError, StorageBusyError, StorageError,
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
-from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION
+from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
     _nonempty, _utc, _utc_text,
@@ -47,13 +47,13 @@ def _schema(connection: sqlite3.Connection) -> list[tuple]:
     ).fetchall()
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
     connection = sqlite3.connect(":memory:", autocommit=True)
     try:
         if connection.execute("SELECT json_valid('{}'), json_type('[]')").fetchone() != (1, "array"):
             raise StorageError("SQLite не поддерживает необходимые JSON-функции.")
-        for statement in (AUTHOR_DDL if version == AUTHOR_SCHEMA_VERSION else DDL):
+        for statement in ((AUTHOR_DDL + CATALOG_DDL) if version == CATALOG_SCHEMA_VERSION else AUTHOR_DDL if version == AUTHOR_SCHEMA_VERSION else DDL):
             connection.execute(statement)
         return _schema(connection)
     finally:
@@ -66,7 +66,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION) or actual != _expected_schema(version):
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -134,7 +134,7 @@ class Store:
         try:
             with self._write():
                 _check_schema(connection)
-                if connection.execute('PRAGMA user_version').fetchone()[0] == AUTHOR_SCHEMA_VERSION:
+                if connection.execute('PRAGMA user_version').fetchone()[0] >= AUTHOR_SCHEMA_VERSION:
                     return
                 if connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
                     raise RunStateError('Schema extension requires no active runs')
@@ -151,6 +151,40 @@ class Store:
                 _check_schema(connection)
         finally:
             connection.execute('PRAGMA foreign_keys=ON')
+
+    def _enable_terminal_catalog(self):
+        """Internal v2→v3 migration; managed entry requires verified backup."""
+        with self._write():
+            _check_schema(self._connection)
+            version = self._connection.execute('PRAGMA user_version').fetchone()[0]
+            if version == CATALOG_SCHEMA_VERSION:return
+            if version != AUTHOR_SCHEMA_VERSION:
+                raise UnsupportedSchemaError('Explicit v1 to v2 migration is required first')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
+                raise RunStateError('Catalog migration requires no active runs')
+            for statement in CATALOG_DDL:self._connection.execute(statement)
+            self._connection.execute(f'PRAGMA user_version={CATALOG_SCHEMA_VERSION}')
+            _check_schema(self._connection)
+
+    def list_terminals(self):
+        from .catalog import current
+        with self._read():return current(self)
+
+    def list_terminal_history(self, code=None):
+        from .catalog import history
+        with self._read():return history(self, code)
+
+    def list_terminal_imports(self):
+        from .catalog import imports
+        with self._read():return imports(self)
+
+    def preview_terminal_import(self, source, rows, errors=()):
+        from .catalog import preview
+        return preview(self, source, rows, errors)
+
+    def apply_terminal_import(self, plan, *, confirmation):
+        from .catalog import apply
+        return apply(self, plan, confirmation)
 
     @contextmanager
     def _write(self):
@@ -307,7 +341,7 @@ class Store:
         payload = observation.payload()
         with self._write():
             if (observation.author is not None and observation.author.origin == 'reply_panel'
-                    and self._connection.execute('PRAGMA user_version').fetchone()[0] != AUTHOR_SCHEMA_VERSION):
+                    and self._connection.execute('PRAGMA user_version').fetchone()[0] < AUTHOR_SCHEMA_VERSION):
                 raise ValidationError('reply_panel requires explicit verified-backup schema extension')
             previous = self._connection.execute(
                 'SELECT o.message_id,o.id,o.result,o.effective_revision,o.conflicts_json,'

@@ -129,7 +129,7 @@ def build_register(saved, scope, period, *, offset, zone_name, source, generated
         ('Связи ответов','Не извлекаются/не хранятся этим путём; «Связь не определена» не означает «Ответа нет»'),
         ('Исходный текст','current_version.text без добавления цитат или текста соседних сообщений'),
         ('Справочник','Не загружен' if terminal_codes is None else 'Переданы только коды; регионы и дивизионы не определены'),
-        ('Год без явного YY','Дата рейса не заполнена. Отдельная проверяемая подсказка: единственная дата в ±31 день от сообщения среди его года и соседних лет'),
+        ('Год без явного YY','Единственная корректная дата в ±10 календарных дней включительно от даты сообщения в подтверждённом UI-поясе; год сообщения и соседние годы'),
         ('Явный YY','Принимается только при совпадении с годом сообщения или соседним годом; универсальный pivot не введён'),
         ('Номер без суффикса','Неполный кандидат, суффикс не добавляется; предложение не считается полным номером'),
         ('Связь со статистикой','Номер/строка кандидата не создаёт отдельное нарушение; ответы не считаются нарушениями'),
@@ -138,8 +138,8 @@ def build_register(saved, scope, period, *, offset, zone_name, source, generated
         ('Наблюдений в исходных runs',sum(map(len,saved['observations'].values()))),
         ('Версий в исходном наборе',sum(map(len,saved['versions'].values()))),
         ('Исходные run IDs',', '.join(map(str,sorted(saved['runs'])))),
-        ('Не реализовано','Справочники/регионы/дивизионы, правка, связи случаев/ответов, scheduler, статистика и недельные/месячные формы'),
-        ('Парсер','preliminary-register-v1; полная дата и нормализованный номер — разные поля'),
+        ('Не реализовано','Редактор справочника, историческая применимость иерархии, связи случаев/ответов, scheduler, статистика и недельные/месячные формы'),
+        ('Парсер','preliminary-register-v2; полная дата и нормализованный номер — разные поля'),
     ]
     meta.extend(('Причина: '+REASONS[code],count) for code,count in stats['reasons'].items())
     sheets['О выгрузке'] = [('Параметр','Значение'),*meta]
@@ -169,6 +169,10 @@ def workbook_for(sheets, generated_at):
     widths={'Сообщения':[7,16,16,33,25,24,72,54,36,66,28,22,18],
             'Рейсы':[15,14,54,28,28,28,18,29,18,18,18,46,75,65],
             'Требуют проверки':[15,54,28,28,85,28],'О выгрузке':[45,115]}
+    if len(sheets['Сообщения'][0]) == 9:
+        widths.update({'Сообщения':[7,16,16,25,72,54,36,66,28],
+            'Рейсы':[15,54,28,28,18,18,30,30,30,18,30,30,30,18,65],
+            'Требуют проверки':[15,54,28,85]})
     for table_name,(name,rows) in zip(('MessagesTable','FlightCandidatesTable','ReviewQueueTable','ExportMetadata'),sheets.items()):
         ws=wb.create_sheet(name);ws.sheet_view.showGridLines=False;ws.freeze_panes='C2' if name=='Сообщения' else 'A2'
         for i,row in enumerate(rows,1):
@@ -177,7 +181,7 @@ def workbook_for(sheets, generated_at):
                 cell.font=Font(name='Calibri',size=11,color='172B4D')
                 cell.alignment=Alignment(vertical='top',wrap_text=True)
                 if isinstance(value,date):cell.number_format='yyyy-mm-dd'
-                if isinstance(value,time):cell.number_format='hh:mm:ss' if name=='Сообщения' and rows[i-1][-1]=='second' else 'hh:mm'
+                if isinstance(value,time):cell.number_format='hh:mm:ss' if name=='Сообщения' and (rows[i-1][-1]=='second' or value.second or value.microsecond) else 'hh:mm'
                 if isinstance(value,str) and value.startswith('https://max.ru/c/'):
                     cell.hyperlink=value;cell.font=Font(name='Calibri',size=11,color='0563C1',underline='single')
             if i==1:
@@ -244,7 +248,7 @@ def write_register(sheets, output, *, generated_at):
     return output
 
 
-def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, manual_authors=False):
+def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, manual_authors=False, diagnostics_output=None):
     """Reuse the explicit existing run manifest, managed owner and public snapshot.
 
     Registration metadata is checked only to bind the exact input path. All
@@ -257,6 +261,8 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
         registration=load_registration(root/'control')
         if Path(registration.active.path).resolve()!=db.resolve():raise RegisterError('registered_input_path_mismatch')
         before=source_state()
+        terminals=store.list_terminals()
+        catalog_imports=store.list_terminal_imports()
         saved=snapshot(store,info['run_ids'])
         if saved!=snapshot(store,info['run_ids']):raise RegisterError('source_snapshot_changed')
     if before!=source_state():raise RegisterError('source_file_changed')
@@ -264,10 +270,19 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
     sheets,stats=build_register(saved,RunScope('max','max_link',info['chat_id']),
         RequestedPeriod(info['requested_from'],info['requested_to']),offset=parse_offset(info['ui_offset']),
         zone_name=ui_zone,source=db,generated_at=generated_at,source_sha256=before[0],
-        expected_count=expected_count,manual_set=manual_set,manual_authors=manual_authors)
-    result=write_register(sheets,Path(output),generated_at=generated_at)
+        expected_count=expected_count,manual_set=manual_set,manual_authors=manual_authors,
+        terminal_codes={r.code for r in terminals} if terminals else None)
+    sheets['О выгрузке'].append(('Импорты справочника',json.dumps(catalog_imports,ensure_ascii=False)))
+    from .business_register import business_register
+    business=business_register(sheets,terminals)
+    output=Path(output)
+    diagnostics_output=Path(diagnostics_output) if diagnostics_output is not None else output.with_name(output.stem+'_diagnostics.xlsx')
+    if output.resolve()==diagnostics_output.resolve() or output.exists() or diagnostics_output.exists():
+        raise RegisterError('new_separate_outputs_required')
+    write_register(sheets,diagnostics_output,generated_at=generated_at)
+    result=write_register(business,Path(output),generated_at=generated_at)
     if before!=source_state():raise RegisterError('source_file_changed_after_export')
-    return result,stats,sheets
+    return result,stats,business
 
 
 class _Parser(argparse.ArgumentParser):
@@ -278,12 +293,13 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     parser=_Parser(allow_abbrev=False)
     parser.add_argument('--trial-root',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--diagnostics-output',type=Path)
     parser.add_argument('--ui-zone',required=True);parser.add_argument('--expected-count',type=int,required=True)
     parser.add_argument('--manual-set-accepted',action='store_true');parser.add_argument('--manual-authors-accepted',action='store_true')
     try:
         args=parser.parse_args(argv)
         path,stats,_=export_trial(args.trial_root,args.output,ui_zone=args.ui_zone,expected_count=args.expected_count,
-            manual_set=args.manual_set_accepted,manual_authors=args.manual_authors_accepted)
+            manual_set=args.manual_set_accepted,manual_authors=args.manual_authors_accepted,diagnostics_output=args.diagnostics_output)
         print(json.dumps({'status':'exported','path':str(path),**stats},ensure_ascii=True));return 0
     except (Exception,KeyboardInterrupt,BaseExceptionGroup):
         print(json.dumps({'status':'failed','code':'message_register_failed'}));return 1

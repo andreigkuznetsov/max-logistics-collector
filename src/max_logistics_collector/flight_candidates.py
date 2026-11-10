@@ -12,7 +12,7 @@ REASONS = {
     'incomplete_number': 'Неполный номер: отсутствует номер рейса за день',
     'ambiguous_number': 'Неоднозначный или неподдерживаемый формат номера рейса',
     'invalid_date': 'Некорректная календарная дата рейса',
-    'year_unconfirmed': 'Год рейса не указан и не подтверждён; предложение по контексту требует проверки',
+    'year_unconfirmed': 'Дата рейса не определяется однозначно в пределах 10 дней от сообщения',
     'explicit_year_conflict': 'Явный год не согласован с контекстом даты сообщения',
     'catalog_missing': 'Справочник пока не загружен',
     'unknown_terminal': 'Неизвестный код терминала в предоставленном справочнике',
@@ -48,8 +48,8 @@ def _date(day, month, year):
 def parse_candidates(text: str, message_date: date | None, terminal_codes=None):
     """Return each occurrence, including incomplete tokens; no guessed suffix/year.
 
-    DDMM dates remain unconfirmed. A unique nearby date (within 31 days, using
-    message year and adjacent years) is a separately labelled suggestion only.
+    DDMM dates require one valid date within ±10 calendar days of the message
+    date in its confirmed UI timezone, using its year and adjacent years.
     DDMMYY is accepted only if YY identifies message year or an adjacent year;
     this is deliberately not a universal two-digit-year pivot.
     """
@@ -86,13 +86,13 @@ def parse_candidates(text: str, message_date: date | None, terminal_codes=None):
                     else:
                         date_basis = 'Год явно указан в номере; век проверен по году сообщения и соседним годам'
             else:
-                reasons.append('year_unconfirmed')
                 if message_date is not None:
                     nearby = [d for y in range(message_date.year-1, message_date.year+2)
-                              if (d := _date(day, month, y)) is not None and abs((d-message_date).days) <= 31]
+                              if (d := _date(day, month, y)) is not None and abs((d-message_date).days) <= 10]
                     if len(nearby) == 1:
-                        proposed_date = nearby[0]
-                        date_basis = 'Только предложение: единственная дата в ±31 день от сообщения; не подтверждённая дата рейса'
+                        flight_date = nearby[0]
+                        date_basis = 'message_date_unique_within_10_calendar_days'
+                if flight_date is None:reasons.append('year_unconfirmed')
             proposal = prefix[:4] + departure + arrival + (sequence or '')
             if sequence is None:
                 reasons.append('incomplete_number')
