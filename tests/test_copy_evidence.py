@@ -40,7 +40,7 @@ def test_missing_item_and_owned_recovery_keep_original_cause(setup):
         data=states(a)
         waiting=[v for v in data if v['stage']=='after_copy_action_visible' and v['error_chain']]
         assert waiting and all(v['copy_items']['count']==0 for v in waiting)
-        assert any('Locator.wait_for' in e['message'] for v in waiting for e in v['error_chain'])
+        assert any(e['type']=='TimeoutError' and 'Call log:' in e['message'] and 'Скопировать ссылку' in e['message'] for v in waiting for e in v['error_chain'])
         recovered=[v for v in data if v['stage']=='copy_recovery_result']
         assert recovered and recovered[-1]['recovery']['completed_without_error']
         assert recovered[-1]['visible_menu_count']==0
@@ -108,6 +108,21 @@ def test_other_dialog_input_values_are_never_serialized(setup):
         a.diagnostics.copy_input_state('foreign_dialog_test',a.page,None,adapter=a)
         value=next(v for v in states(a) if v['stage']=='foreign_dialog_test')
         assert value['dialog_count']==1 and 'PRIVATE_SENTINEL' not in json.dumps(value)
+
+def test_root_textarea_popup_value_is_never_serialized(setup):
+    with local(setup,recovery=True) as (a,*rest):
+        owned_menu(a)
+        node=a.page.locator('.history .messageWrapper').nth(1).element_handle()
+        try:
+            node.evaluate('''n=>{const t=document.createElement('textarea');t.id='input-root-target';
+              t.textContent='ROOT_PRIVATE_SENTINEL';document.body.append(t);
+              n.querySelector('.messageControls button:not([aria-label])').setAttribute('aria-controls',t.id);}''')
+            a.diagnostics.copy_input_state('root_input_test',a.page,node,selector=a.contract.menu_button,adapter=a)
+        finally:node.dispose()
+        value=next(v for v in states(a) if v['stage']=='root_input_test')
+        assert value['associated_popups'][0]['count']==1
+        assert value['associated_popups'][0]['matches'][0]['content_omitted']
+        assert 'ROOT_PRIVATE_SENTINEL' not in json.dumps(value)
 
 def test_read_only_budget_and_incomplete_native_summary():
     a=SimpleNamespace(deadline=0)

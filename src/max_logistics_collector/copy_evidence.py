@@ -5,6 +5,7 @@ from .private_diagnostics import _AUTH_UI_JS
 from .ui_recovery import budget_snapshot
 
 FRAGMENT_JS=r'''const fragment=(n,limit=4000)=>{
+ if(n.matches('input,textarea,script,style,iframe'))return {html:null,html_truncated:false,content_omitted:true};
  const clone=n.cloneNode(true);clone.querySelectorAll('input,textarea,script,style,iframe').forEach(e=>e.remove());
  for(const e of [clone,...clone.querySelectorAll('*')])for(const a of [...e.attributes])
    if(!['id','class','role','aria-controls','aria-expanded','aria-haspopup','aria-label','popover','disabled','data-testid'].includes(a.name))e.removeAttribute(a.name);
