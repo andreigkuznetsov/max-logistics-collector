@@ -237,7 +237,7 @@ class ChatNavigator:
         self._goto(link)
         return self._confirm()
 
-    def open_message(self,link,text,*,expected_time=None):
+    def open_message(self,link,text,*,expected_time=None,match_saved_text=True):
         """Address one canonical key, never fall back to a latest-chat traversal.
 
         The observed client route is /c/[chatId]/[messageId]. Its existence or
@@ -246,6 +246,7 @@ class ChatNavigator:
         """
         from .reply_author import ReplyAuthorResolver
         from .ui_recovery import run_ui,restore_after_error,UIExhausted,UITargetLost
+        if type(match_saved_text) is not bool:raise ValueError('lookup_text_filter_boolean_required')
         expected=message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
         self.report['expected_message_id']=expected.source_message_id
         self.report['message_confirmed']=False
@@ -272,7 +273,9 @@ class ChatNavigator:
                     raise UIFieldUnavailable('history_not_ready_before_lookup') from error
                 raise
             lookup_started=True
-            try:found=resolver.find(expected,text,allow_scroll=False,expected_time=expected_time)
+            try:
+                options={'match_saved_text':False} if not match_saved_text else {}
+                found=resolver.find(expected,text,allow_scroll=False,expected_time=expected_time,**options)
             except UIExhausted as error:
                 if not isinstance(error,UITargetLost) and error.operation=='message_lookup':
                     try:previous=self.adapter._timeline().inner_html()
@@ -298,6 +301,9 @@ class ChatNavigator:
             run_ui(self.adapter,'message_lookup',action,probe,
                 restore,deadline=self.deadline)
             resolver.safe()
+            if not match_saved_text:
+                if not found.evaluate('n=>n.isConnected'):raise UITargetLost('message_lookup_target_changed',1)
+                self.report['current_own_text']=resolver.current_text(found)
             self.report.update(confirmed=True,message_confirmed=True,stage='message_confirmed',fresh_message_id=expected.source_message_id)
             self._event('fresh_exact_message_link_confirmed')
             return self.report

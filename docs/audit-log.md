@@ -663,3 +663,10 @@ c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and counted working merges
 native-input ownership and recovery limits are unchanged. Exact-head independent
 review covers the saved shapes and guarded full-key transition before real use.
 No audit history is reset. Contract: [quote previews](quote-preview-variants.md).
+
+The final three-address lookup follow-up retains the same main/general-audit
+baseline and count of three merged working PRs. Its exact-head review covers
+minute-only explicit navigation, fresh full-key/physical-card uniqueness,
+preservation of stored text and guarded quote-route reuse. No schema, auth or
+retry-budget change; no audit reset. Contract:
+[addressed residual lookup](addressed-residual-lookup.md).

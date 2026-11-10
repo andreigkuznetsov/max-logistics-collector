@@ -79,18 +79,29 @@ class ReplyAuthorResolver:
         finally:
             for element in elements:element.dispose()
 
+    def current_text(self,node):
+        """Own text of an identified live card, never a quote or stored value."""
+        elements=node.query_selector_all(self.a.contract.text)
+        try:
+            if len(elements)>1:
+                self.evidence('text-failure',node,self.a.contract.text)
+                raise ExperimentError('author_text_not_unique')
+            return read_message_text(elements[0]) if elements else None
+        finally:
+            for element in elements:element.dispose()
+
     def _lookup_clock(self,node):
         day=self.a._day_for(node)
         raw=self.a._clock_text(node,day=day)
         _,local=self.a._message_time(node,day,raw)
         return day,raw,local
 
-    def _textless_candidates(self,nodes,minute):
+    def _textless_candidates(self,nodes,minute,*,include_text=False):
         snapshots={}
         for node in nodes:
             elements=node.query_selector_all(self.a.contract.text)
             try:
-                if elements:continue
+                if elements and not include_text:continue
             finally:
                 for element in elements:element.dispose()
             try:
@@ -110,20 +121,23 @@ class ReplyAuthorResolver:
         return snapshots
 
     def _same_textless_card(self,node,snapshot):
+        return self._same_lookup_card(node,snapshot,None)
+
+    def _same_lookup_card(self,node,snapshot,text):
         from .ui_recovery import UITargetLost
         try:
-            unchanged=(node.evaluate('n=>n.isConnected') and self.expected_text(node,None) is None
+            unchanged=(node.evaluate('n=>n.isConnected') and self.current_text(node)==text
                 and self._lookup_clock(node)==snapshot)
         except ExperimentError as error:
             raise UITargetLost('message_lookup_target_changed',1,error) from error
         if not unchanged:
             raise UITargetLost('message_lookup_target_changed',1)
 
-    def _same_time_candidates(self,timeline,snapshots,minute):
+    def _same_time_candidates(self,timeline,snapshots,minute,*,include_text=False):
         from .ui_recovery import UIExhausted
         current=timeline.locator(self.a.contract.message).element_handles()
         try:
-            fresh=self._textless_candidates(current,minute)
+            fresh=self._textless_candidates(current,minute,include_text=include_text)
             if len(fresh)!=len(snapshots) or any(not node.evaluate(
                     '(n,others)=>n.isConnected&&others.filter(other=>other===n).length===1',list(fresh))
                     for node in snapshots):
@@ -134,10 +148,11 @@ class ReplyAuthorResolver:
         finally:
             for node in current:node.dispose()
 
-    def find(self,key,text,*,allow_scroll=True,expected_time=None):
+    def find(self,key,text,*,allow_scroll=True,expected_time=None,match_saved_text=True):
         """Text narrows work only; each matching card must yield its full fresh key."""
         minute=None
-        if text is None:
+        if type(match_saved_text) is not bool:raise ValueError('lookup_text_filter_boolean_required')
+        if text is None or expected_time is not None or not match_saved_text:
             from .message_lookup_time import lookup_minute
             try:minute=lookup_minute(self.a,expected_time)
             except ExperimentError as error:
@@ -151,29 +166,33 @@ class ReplyAuthorResolver:
         while True:
             self.safe();self.a._budget()
             timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
-            selected=[];keep=None;text_candidates=[]
+            selected=[];keep=None;text_candidates=[];candidate_texts={}
             try:
                 if len(nodes)>getattr(self.a,'card_limit',100):raise ExperimentError('author_card_limit')
-                time_candidates=self._textless_candidates(nodes,minute) if text is None else {}
+                include_text=text is not None or not match_saved_text
+                time_candidates=self._textless_candidates(nodes,minute,include_text=include_text) if minute else {}
                 for node in nodes:
-                    if text is None and node not in time_candidates:continue
+                    if minute is not None and node not in time_candidates:continue
+                    live_text=self.current_text(node) if not match_saved_text else text
+                    candidate_texts[node]=live_text
                     matches=node.query_selector_all(self.a.contract.text)
                     try:
-                        if text is None:
+                        if not match_saved_text:pass
+                        elif text is None:
                             if matches:continue
                         elif not any(read_message_text(value)==text for value in matches):continue
                     finally:
                         for value in matches:value.dispose()
-                    if text is not None and self.text(node)!=text:continue
+                    if match_saved_text and text is not None and self.text(node)!=text:continue
                     text_candidates.append(node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,3000)})') if len(text_candidates)<8 else None)
                     from .ui_recovery import budget_snapshot
                     started=time.monotonic();candidate_error=None
                     result={'candidate_token':uuid4().hex,'expected_key':asdict(key),'obtained_key':None,
                         'identity_checks_passed':False,'matches_expected':False,'budget_before':budget_snapshot(self.a)}
                     try:
-                        if text is None:self._same_textless_card(node,time_candidates[node])
+                        if minute:self._same_lookup_card(node,time_candidates[node],live_text)
                         candidate=self.a._copy_key(node);result['obtained_key']=asdict(candidate)
-                        if text is None:self._same_textless_card(node,time_candidates[node])
+                        if minute:self._same_lookup_card(node,time_candidates[node],live_text)
                         elif not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
                             raise ExperimentError('author_target_changed')
                         result.update(identity_checks_passed=True,matches_expected=candidate==key)
@@ -187,6 +206,7 @@ class ReplyAuthorResolver:
                             if candidate_error is None:raise
                             candidate_error.add_note('candidate_diagnostic_failed: '+type(diagnostic).__name__)
                 self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
+                    'match_saved_text':match_saved_text,
                     'expected_ui_minute':minute.isoformat() if minute else None,
                     'time_candidate_count':len(time_candidates) if minute else None,
                     'text_candidate_count':len(text_candidates),'text_candidates':text_candidates[:8],
@@ -198,9 +218,9 @@ class ReplyAuthorResolver:
                         raise UITargetLost('message_lookup_ambiguous',1)
                     raise ExperimentError('author_target_ambiguous')
                 if selected:
-                    if text is None:
-                        self.safe();self._same_time_candidates(timeline,time_candidates,minute)
-                        self._same_textless_card(selected[0],time_candidates[selected[0]])
+                    if minute:
+                        self.safe();self._same_time_candidates(timeline,time_candidates,minute,include_text=include_text)
+                        self._same_lookup_card(selected[0],time_candidates[selected[0]],candidate_texts[selected[0]])
                     keep=selected[0];return keep
             finally:
                 original=sys.exception()
