@@ -37,7 +37,7 @@ merge подготовлены в отдельных detached worktree; исхо
 | [#62](https://github.com/andreigkuznetsov/max-logistics-collector/pull/62), предварительные записи | `feat/full-chat-history` @06c7417 → `bb055c6d7562df4900aae055620bc5abbe6b2716` | #60 и draft. Старые UUID после закрытия браузера автоматически не связываются |
 | [#64](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64), восстановление/обогащение | `feat/provisional-menu-failures` @bb055c6 → `1503712a016d45f5590b27670c4478408de31bed` | #62, draft, аудит/новые базы. #66 локально исправлена: независимые53passed, src совпадает с runtime4a7b; это scoped-проверка, не новый общий аудит или MAX |
 
-После подготовки окончательного дерева #67 отдельно проверяется будущий merge-result #53; новые конфликты не устраняются выбором чужой стороны.
+Read-only `git merge-tree --write-tree` для подготовленного дерева #67 и неизменного head #53 подтверждает конфликты: `docs/analytics-reporting-requirements.md`, `docs/audit-log.md`. Проверка не меняет ветку #53 и рабочие файлы; после реального merge #67 повторить только сверку её статуса.
 
 Ранее сохранённый baseRefOid #51 был30fea492, хотя baseRef.target уже указывал на
 main eeacf85b; это исторический снимок, не удаление политики. Слияние #51 имеет
