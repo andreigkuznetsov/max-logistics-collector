@@ -26,10 +26,16 @@ QUOTE_JS=r"""n=>{
  // photo/text. These fields describe a preview, never the source identity.
  const ordinary=authors.length===1&&texts.length===1&&forwarded.length===0&&attachments.length===0;
  const forwardHeader=authors.length===0&&forwarded.length===1&&
+   forwarded[0].children.length===1&&
    forwarded[0].querySelectorAll(':scope > .mark').length===1&&
-   forwarded[0].querySelectorAll(':scope > .mark > button.author[aria-label="Открыть профиль"]').length===1;
+   forwarded[0].querySelector(':scope > .mark').children.length===1&&
+   forwarded[0].querySelectorAll(':scope > .mark > button.author[aria-label="Открыть профиль"]').length===1&&
+   [...forwarded[0].querySelectorAll('*')].every(c=>c.matches('div.mark,button.author[aria-label="Открыть профиль"],span.text,span.name'))&&
+   forwarded[0].querySelectorAll('button').length===1;
  const photo=attachments.length===1&&texts.length===0&&
+   attachments[0].children.length===1&&
    attachments[0].querySelectorAll(':scope > .image-placeholder').length===1&&
+   attachments[0].querySelector(':scope > .image-placeholder').children.length===1&&
    attachments[0].querySelectorAll(':scope > .image-placeholder > img').length===1;
  const header=(authors.length===1&&forwarded.length===0)||forwardHeader;
  const payload=(texts.length===1&&attachments.length===0)||photo;

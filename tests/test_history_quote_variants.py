@@ -49,7 +49,8 @@ def test_saved_variant_native_transition_and_fresh_source_key(setup,variant):
 
 @pytest.mark.parametrize('change',[
     'duplicate_header','duplicate_payload','empty_button','unknown_payload',
-    'duplicate_forward_profile','duplicate_image','unknown_child','missing_forward_profile'])
+    'duplicate_forward_profile','duplicate_image','unknown_child','missing_forward_profile',
+    'different_profile_label','unknown_forward_child','unknown_attachment_child','unknown_image_child'])
 def test_unsupported_or_ambiguous_preview_never_selects_first(setup,change):
     with local(setup,recovery=True) as (a,*rest):
         mount(a,'forward_photo')
@@ -63,6 +64,10 @@ def test_unsupported_or_ambiguous_preview_never_selects_first(setup,change):
           if(change==='duplicate_image'){const n=q.querySelector('img');n.parentElement.append(n.cloneNode(true));}
           if(change==='unknown_child')q.append(document.createElement('aside'));
           if(change==='missing_forward_profile')q.querySelector('button.author').remove();
+          if(change==='different_profile_label'){const n=q.querySelector('button.author').cloneNode(true);n.setAttribute('aria-label','Other action');q.querySelector('.forward > .mark').append(n);}
+          if(change==='unknown_forward_child')q.querySelector('.forward').append(document.createElement('aside'));
+          if(change==='unknown_attachment_child')q.querySelector('.attach').append(document.createElement('aside'));
+          if(change==='unknown_image_child')q.querySelector('.image-placeholder').append(document.createElement('aside'));
         }""",change)
         result=inspect_quote(a.page.locator('.history .messageWrapper').nth(0))
         assert result['state']=='unresolved' and result['reason']=='quote_fields_not_unique'
