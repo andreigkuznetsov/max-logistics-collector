@@ -6,6 +6,11 @@
 [Приёмка и границы доказательств](docs/e1-acceptance.md); это не регулярный сборщик.
 Информационный CLI сохраняется.
 
+Первый [предварительный Excel-реестр](docs/message-register.md) читает сохранённый
+набор публичным API Store и показывает кандидаты/причины ручной проверки.
+Это ограниченный прототип с optional `report`, не статистика нарушений и не
+реализация всех [требований MVP](docs/analytics-reporting-requirements.md#требования-mvp).
+
 Текущий перечень возможностей и границ: [статус реализации](docs/implementation-status.md).
 [Согласованные требования MVP](docs/analytics-reporting-requirements.md#требования-mvp)
 и [порядок интеграции открытых PR](docs/integration-plan.md) отделяют main от
