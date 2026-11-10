@@ -19,6 +19,7 @@ QUOTE_JS=r"""n=>{
  if(buttons.length===0&&forwards.length===links.length)return {state:'no_quote_checked',reason:'forward_header_not_reply',...evidence};
  if(buttons.length!==1||links.length!==1)return {state:'unresolved',reason:'quote_structure_ambiguous',...evidence};
  const q=buttons[0], authors=q.querySelectorAll(':scope > .author'), texts=q.querySelectorAll(':scope > .text');
+ evidence.quote_author_count=authors.length;evidence.quote_text_count=texts.length;
  if(authors.length!==1||texts.length!==1)return {state:'unresolved',reason:'quote_fields_not_unique',...evidence};
  return {state:'quote_present',reason:null,...evidence,quote_text:texts[0].innerText,
  quote_author:authors[0].innerText,attributes:Object.fromEntries([...q.attributes].map(a=>[a.name,a.value])),

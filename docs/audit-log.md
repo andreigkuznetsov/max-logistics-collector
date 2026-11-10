@@ -647,3 +647,11 @@ cover native-input provenance, physical card/panel continuity, final fresh-key
 confirmation, bounded cleanup and unchanged Store/reply phases. This scoped
 guard adds no schema/authentication mechanism and is not a new general/release
 audit. Contract: [Reply causality](reply-causality.md).
+
+The addressed residual-queue diagnostics retain the same fetched main,
+completed general-audit baseline and counted working merges (#37/#22/#45 = 3).
+The change observes copy/candidate/recovery state; it changes no Store schema,
+authorization, input permission, parser or retry limits. Focused exact-head
+review includes diagnostic error isolation, buffering, timing and stage masks.
+No audit history/count is reset and no merge is performed. Contract:
+[copy input diagnostics](copy-input-diagnostics.md).

@@ -1,6 +1,7 @@
 """Bounded author enrichment of already identified messages; never opens profiles."""
-from dataclasses import dataclass
-import sys
+from dataclasses import dataclass,asdict
+import sys,time
+from uuid import uuid4
 from .experiment import ExperimentError
 from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply, read_quote_text
 from .storage import AuthorReading
@@ -165,12 +166,26 @@ class ReplyAuthorResolver:
                         for value in matches:value.dispose()
                     if text is not None and self.text(node)!=text:continue
                     text_candidates.append(node.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,3000)})') if len(text_candidates)<8 else None)
-                    if text is None:self._same_textless_card(node,time_candidates[node])
-                    candidate=self.a._copy_key(node)
-                    if text is None:self._same_textless_card(node,time_candidates[node])
-                    elif not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
-                        raise ExperimentError('author_target_changed')
-                    if candidate==key:selected.append(node)
+                    from .ui_recovery import budget_snapshot
+                    started=time.monotonic();candidate_error=None
+                    result={'candidate_token':uuid4().hex,'expected_key':asdict(key),'obtained_key':None,
+                        'identity_checks_passed':False,'matches_expected':False,'budget_before':budget_snapshot(self.a)}
+                    try:
+                        if text is None:self._same_textless_card(node,time_candidates[node])
+                        candidate=self.a._copy_key(node);result['obtained_key']=asdict(candidate)
+                        if text is None:self._same_textless_card(node,time_candidates[node])
+                        elif not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
+                            raise ExperimentError('author_target_changed')
+                        result.update(identity_checks_passed=True,matches_expected=candidate==key)
+                        if candidate==key:selected.append(node)
+                    except BaseException as error:candidate_error=error;raise
+                    finally:
+                        from .copy_evidence import error_chain
+                        result.update(elapsed_s=time.monotonic()-started,budget_after=budget_snapshot(self.a),error_chain=error_chain(candidate_error))
+                        try:self.save('lookup-candidate-'+result['candidate_token']+'.json',result)
+                        except BaseException as diagnostic:
+                            if candidate_error is None:raise
+                            candidate_error.add_note('candidate_diagnostic_failed: '+type(diagnostic).__name__)
                 self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
                     'expected_ui_minute':minute.isoformat() if minute else None,
                     'time_candidate_count':len(time_candidates) if minute else None,

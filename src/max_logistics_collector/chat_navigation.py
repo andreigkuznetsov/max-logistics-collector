@@ -312,4 +312,7 @@ class ChatNavigator:
 
     def _lookup_evidence(self,name,value):
         # Existing lookup diagnostics contain count/attributes/minimal DOM.
-        self.report['lookup']=value;self.report['lookup_stage']=name;self.save(self.report)
+        if name.startswith('lookup-candidate-'):
+            self.report.setdefault('candidate_results',[]).append(value)
+        else:self.report['lookup']=value;self.report['lookup_stage']=name
+        self.save(self.report)

@@ -19,6 +19,7 @@ def test_real_shape_quote_is_not_composer_reply_or_forward(page):
     assert cards.count()==3
     evidence=inspect_quote(cards.nth(0))
     assert evidence['state']=='quote_present' and evidence['quote_count']==1
+    assert evidence['quote_author_count']==1 and evidence['quote_text_count']==1
     assert evidence['quote_text']=='Quoted original body' and evidence['quote_author']=='Quoted author'
     assert evidence['links']==[] and set(evidence['attributes'])=={'class','data-author-color'}
     assert cards.nth(0).locator('.bubble > .bubbleContent > .text').inner_text()=='Reply own body'
@@ -40,6 +41,14 @@ def test_unknown_link_layout_is_not_absence(page):
     card.locator('.link').evaluate('n=>n.innerHTML="<a>Unknown structure</a>"')
     result=inspect_quote(card)
     assert result['state']=='unresolved' and result['quote_count']==0
+
+
+def test_unresolved_quote_fields_report_exact_counts(page):
+    card=page.locator('.history .messageWrapper').first
+    card.locator('.link > button.mark > .text').evaluate('n=>n.remove()')
+    result=inspect_quote(card)
+    assert result['state']=='unresolved' and result['reason']=='quote_fields_not_unique'
+    assert result['quote_author_count']==1 and result['quote_text_count']==0
 
 
 @pytest.fixture

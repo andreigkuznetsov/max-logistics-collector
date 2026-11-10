@@ -56,6 +56,16 @@ class CopyDialogGuard:
         self.binding.evaluate('b=>{b.dialog=null;b.menu=null;b.trigger=null;}')
         self.close_started=False
     def finish(self):
+        failure=None
+        try:return self._finish()
+        except BaseException as error:failure=error;raise
+        finally:
+            from .copy_evidence import record
+            record(self.a,'copy_recovery_result',self.card,selector=self.selector,
+                token=self.token,error=failure,recovery={'owned_visible':self.owned,'close_started':self.close_started,
+                    'remaining_ms':self.recovery.left*1000,'completed_without_error':failure is None})
+
+    def _finish(self):
         from playwright.sync_api import Error
         # Keep the physical trigger/menu/card binding until recovery is verified.
         # An exhausted attempt slice cannot consume this separate shared pool.

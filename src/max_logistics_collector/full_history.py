@@ -159,24 +159,33 @@ class HistoryAdapter(SafeReplyAdapter):
     def _copy_key(self,node):
         require_authenticated(self.page)
         capture=node.evaluate_handle('''n=>{
-          const events=[];
+          const events=[];let dropped=0,serial=0;const ids=new WeakMap();
           const take=e=>{const r=n.getBoundingClientRect(),t=e.target;
-            events.push({event:e.type,at:performance.now(),connected:n.isConnected,
+            const target=t instanceof Element?t.closest('button,[role=menuitem]')||t:null;
+            if(target&&!ids.has(target))ids.set(target,++serial);
+            events.push({event:e.type,at:performance.now(),connected:n.isConnected,trusted:e.isTrusted,
+              button:e.button,pointer_id:e.pointerId??null,input_target_token:target?ids.get(target):null,
+              input_target:target?{tag:target.tagName,role:target.getAttribute('role'),aria_controls:target.getAttribute('aria-controls'),aria_expanded:target.getAttribute('aria-expanded'),aria_haspopup:target.getAttribute('aria-haspopup')}:null,
               inside:n.contains(t),tag:t?.tagName,classes:t?.className?.baseVal??t?.className,
               x:e.clientX,y:e.clientY,card:{x:r.x,y:r.y,w:r.width,h:r.height},
               menus:document.querySelectorAll('[role="menu"]').length});
-            if(events.length>32)events.shift();};
+            if(events.length>32){events.shift();dropped++;}};
           for(const type of ['pointerdown','pointerup','click','contextmenu'])document.addEventListener(type,take,true);
-          return {events,stop:()=>{for(const type of ['pointerdown','pointerup','click','contextmenu'])document.removeEventListener(type,take,true);}};
+          return {events,readDropped:()=>dropped,stop:()=>{for(const type of ['pointerdown','pointerup','click','contextmenu'])document.removeEventListener(type,take,true);}};
         }''')
-        failure=None
-        try:return super()._copy_key(node)
+        failure=None;key=None
+        try:key=super()._copy_key(node);return key
         except BaseException as error:
             failure=error;raise
         finally:
             try:
                 capture.evaluate('c=>c.stop()')
-                self._event('native_copy_events',events=capture.evaluate('c=>c.events'))
+                events=capture.evaluate('c=>c.events')
+                from .copy_evidence import native_summary,error_chain
+                self._event('native_copy_events',events=events,summary=native_summary(events,capture.evaluate('c=>c.readDropped()')),
+                    returned_full_key=asdict(key) if key is not None else None,error_chain=error_chain(failure),
+                    control_guard_on_error={'started':getattr(failure,'copy_owned_input',None),
+                        'completed':getattr(failure,'copy_input_completed',None)} if failure is not None else None)
                 capture.dispose()
             except BaseException as error:
                 if failure is not None:failure.add_note('native_event_diagnostic_failed: '+type(error).__name__)

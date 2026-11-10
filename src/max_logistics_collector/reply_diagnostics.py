@@ -50,6 +50,14 @@ class ReplyDiagnostics(PrivateDiagnostics):
         finally:
             self.directory=actual
 
+    def copy_input_state(self,*args,**kwargs):
+        if not self.copy_active:return super().copy_input_state(*args,**kwargs)
+        actual=self.directory
+        try:
+            self.directory=_MemoryDirectory(self)
+            return super().copy_input_state(*args,**kwargs)
+        finally:self.directory=actual
+
     def flush(self):
         import json
         # Fail visibly on persistence errors. Never repeat a browser input.

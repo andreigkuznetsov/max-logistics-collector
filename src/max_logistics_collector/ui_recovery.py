@@ -79,6 +79,17 @@ def copy_recovery_budget(adapter):
     if 'copy_recovery' not in current:current['copy_recovery']=CopyRecoveryBudget(adapter)
     return current['copy_recovery']
 
+
+def budget_snapshot(adapter):
+    """Diagnostic read only: no reset, default-timeout update or budget grant."""
+    now=time.monotonic();current=_active.get();recovery=_recovering.get()
+    left=lambda end:None if end is None else max(0,(end-now)*1000)
+    return {'monotonic':now,'operation_id':current['id'] if current else None,
+        'operation_remaining_ms':left(current['deadline']) if current else None,
+        'attempt_remaining_ms':left(current['slice']) if current else None,
+        'session_remaining_ms':left(getattr(adapter,'deadline',None)),
+        'recovery_remaining_ms':left(recovery)}
+
 def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,budget_ms=None):
     """probe(wait_ms) returns None until the owned effect is confirmed.
     action has no private retry loop; nested run_ui executes one shot within the

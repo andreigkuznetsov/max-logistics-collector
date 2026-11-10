@@ -472,7 +472,16 @@ class BrowserAdapter:
                 if name in ('controls_click','context_click'):
                     copy_guard.reset()
                     interaction.evaluate('s=>{s.inputStarted=false;s.inputCompleted=false;s.trigger=null;}')
-            result=callback()
+            observed=name in ('controls_click','context_click','copy_action_click','copy_action_visible')
+            from .copy_evidence import record
+            if observed and name!='copy_action_visible' and self.diagnostics is not None:
+                record(self,'before_'+name,node,selector=self.contract.menu_button,token=token)
+            callback_error=None
+            try:result=callback()
+            except BaseException as error:callback_error=error;raise
+            finally:
+                if observed and self.diagnostics is not None:
+                    record(self,'after_'+name,node,selector=self.contract.menu_button,token=token,error=callback_error)
             if self.recovery_enabled:
                 require_authenticated(self.page);safe_copy()
             return result

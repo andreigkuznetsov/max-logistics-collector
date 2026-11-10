@@ -124,6 +124,10 @@ class PrivateDiagnostics:
             json.dump(value,stream,ensure_ascii=True,indent=2);stream.flush();os.fsync(stream.fileno())
         os.replace(pending,path)
 
+    def copy_input_state(self,*args,**kwargs):
+        from .copy_evidence import capture
+        return capture(self,*args,**kwargs)
+
     def copy_state(self, stage, page, node, *, token=None, menu_button=None):
         """Bounded post-login UI evidence, private only; never masks a source error."""
         try:
