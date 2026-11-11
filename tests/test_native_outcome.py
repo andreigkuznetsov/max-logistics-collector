@@ -184,3 +184,34 @@ def test_shared_completed_effect_survives_transport_timeout(page,monkeypatch):
         assert evidence.confirmed() and page.evaluate('window.cycles')==1
         evidence.require_retry_safe();evidence.close()
     finally:node.dispose()
+
+
+@pytest.mark.parametrize('strategy',['controls','context'])
+def test_hidden_trigger_timeout_is_not_replayed(setup,monkeypatch,strategy):
+    from dataclasses import replace
+    from playwright.sync_api import Locator,TimeoutError
+    with local(setup,recovery=True) as (a,*rest):
+        install(a);original=Locator.click;calls=[]
+        if strategy=='context':a.contract=replace(a.contract,menu_button=None,context_target=None,context_media=None)
+        a.page.evaluate("""()=>{window.hiddenTriggerCycles=0;
+          for(const type of ['pointerdown','pointerup','click','contextmenu'])document.addEventListener(type,e=>{
+            if(e.target.closest('[data-key=SOURCE]')){
+              if(type==='contextmenu'||(type==='click'&&e.button===0))window.hiddenTriggerCycles++;
+              e.preventDefault();e.stopImmediatePropagation();
+            }
+          },true);
+        }""")
+        def uncertain(self,*args,**kwargs):
+            target=kwargs.get('button')=='right' or self.evaluate('n=>n.matches(".messageControls button:not([aria-label])")')
+            result=original(self,*args,**kwargs)
+            if target:calls.append(1);raise TimeoutError('actual trigger cycle with hidden capture')
+            return result
+        monkeypatch.setattr(Locator,'click',uncertain)
+        node=a.page.locator('.history .messageWrapper').nth(1).element_handle();caught=None
+        try:a._copy_key(node)
+        except Exception as error:caught=error
+        finally:node.dispose()
+        cycles=a.page.evaluate('window.hiddenTriggerCycles')
+        print(json.dumps({'strategy':strategy,'calls':len(calls),'actual_native_cycles':cycles,'error':str(caught)}))
+        assert calls==[1] and cycles==1
+        assert isinstance(caught,UIUnsafe)

@@ -181,9 +181,10 @@ def restore_after_error(adapter,error):
 
 class InputEvidence:
     """Owned trusted cycle plus API invocation; missing capture proves no absence."""
-    def __init__(self,node,selector):
+    def __init__(self,node,selector,*,button=0):
+        if button not in (0,2):raise ValueError('unsupported_native_button')
         self.invoked=False
-        self.handle=node.evaluate_handle("""(n,selector)=>{
+        self.handle=node.evaluate_handle("""(n,{selector,button:expectedButton})=>{
             const state={started:false,completed:false,invalid:false,events:[]};
             let target=null,pointer=null,point=null;
             const take=e=>{
@@ -201,13 +202,13 @@ class InputEvidence:
                     if(!n.isConnected||!b.isConnected||state.events.length!==1)state.invalid=true;
                 }else if(b!==target||pointer==null||
                     (e.type==='pointerup'?e.pointerId!==pointer:!([undefined,pointer].includes(e.pointerId))))state.invalid=true;
-                if(e.button!==0||!point||Math.abs(e.clientX-point.x)>2||Math.abs(e.clientY-point.y)>2)state.invalid=true;
-                state.completed=!state.invalid&&state.events.join(',')==='pointerdown,pointerup,click';
+                if(e.button!==expectedButton||!point||Math.abs(e.clientX-point.x)>2||Math.abs(e.clientY-point.y)>2)state.invalid=true;
+                state.completed=!state.invalid&&state.events.join(',')===(expectedButton===2?'pointerdown,pointerup':'pointerdown,pointerup,click');
             };
             for(const t of ['pointerdown','pointerup','click'])document.addEventListener(t,take,true);
             return {state,reset:()=>{state.started=false;state.completed=false;state.invalid=false;state.events=[];target=null;pointer=null;point=null;},
                 stop:()=>{for(const t of ['pointerdown','pointerup','click'])document.removeEventListener(t,take,true);}};
-        }""",selector)
+        }""",{'selector':selector,'button':button})
     def begin(self):
         self.require_retry_safe()
         self.handle.evaluate('v=>v.reset()');self.invoked=False
@@ -218,11 +219,11 @@ class InputEvidence:
         except Exception as error:raise UIUnsafe('native_input_evidence_unavailable') from error
         if (self.invoked or state['started']) and not state['completed']:
             raise UIUnsafe('native_input_completion_unconfirmed')
-    def click(self,button,**options):
+    def click(self,target,**options):
         # Callers evaluate budgets and validate identity before entering this API.
         # A timeout raised by click itself cannot establish that no input occurred.
         self.require_retry_safe();self.invoked=True;failure=None
-        try:return button.click(**options)
+        try:return target.click(**options)
         except BaseException as error:failure=error;raise
         finally:
             try:self.require_retry_safe()

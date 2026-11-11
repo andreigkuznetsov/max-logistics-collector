@@ -522,8 +522,24 @@ class BrowserAdapter:
 
         interaction = None
         copy_input = None
+        trigger_input = None
         media_context = False
         use_controls = bool(self.contract.menu_button)
+
+        def native_trigger(control,**options):
+            nonlocal trigger_input
+            if not self.recovery_enabled:return control.click(**options)
+            from .ui_recovery import InputEvidence,UIUnsafe
+            if trigger_input is None:
+                trigger_input=InputEvidence(node,self.contract.menu_button if use_controls else '*',button=0 if use_controls else 2)
+            trigger_input.begin()
+            options['timeout']=min(options['timeout'],remaining())
+            try:return trigger_input.click(control,**options)
+            except UIUnsafe as error:
+                guard_error=interaction.evaluate('s=>s.error') if use_controls else None
+                if guard_error and guard_error!='copy_menu_open_result_uncertain':
+                    raise ExperimentError(guard_error) from error
+                raise UIUnsafe('copy_native_input_state_unconfirmed') from error
 
         def copy():
             nonlocal stage,copy_input
@@ -553,11 +569,11 @@ class BrowserAdapter:
                             if hit is None:
                                 raise ExperimentError('context_target_not_unique')
                             check_target()
-                            action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                            action('context_click', lambda: native_trigger(hit,button='right',timeout=remaining()))
                         finally:
                             region.dispose()
                     else:
-                        action('context_click', lambda: hit.click(button='right', timeout=remaining()))
+                        action('context_click', lambda: native_trigger(hit,button='right',timeout=remaining()))
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
@@ -584,7 +600,7 @@ class BrowserAdapter:
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
-                    action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
+                    action('controls_click', lambda: native_trigger(buttons,timeout=attempt_remaining()))
                     ownership_error = interaction.evaluate('state => state.error')
                     if ownership_error:
                         raise ExperimentError(ownership_error)
@@ -728,6 +744,7 @@ class BrowserAdapter:
                 copy_guard=CopyDialogGuard(self,node,token,interaction,self.contract.menu_button if use_controls else None)
                 def require_current_input_safe():
                     try:
+                        if trigger_input is not None:trigger_input.require_retry_safe()
                         if copy_input is not None:copy_input.require_retry_safe()
                         state=interaction.evaluate('s=>({started:s.inputStarted,completed:s.inputCompleted})')
                         if state['started'] and not state['completed']:raise UIUnsafe('copy_native_input_state_unconfirmed')

@@ -465,3 +465,6 @@ independent review on its exact final commit before the authorized real run.
 ## Согласование синтетических проверок #87
 
 Пять известных отказов относились к test inputs/assertions: matching dialog останавливается раньше с точным copy_native_input_state_unconfirmed; три partial controls сценария теперь используют настоящий mouse.down, сохраняя прежние safety/counter ожидания; заменённый stale-clipboard handler снова учитывает реальный source input. Исходные негативные ограничения не ослаблены, production guards этим коммитом не меняются. Старые red runs и внешний контроль с trusted input сохраняют свои SHA/границы.
+
+
+Дополнительный контроль #85 выявил ту же границу в controls/context trigger при transport timeout и полностью скрытом capture: оба старых пути повторяли3 native цикла. Общий invocation/witness guard распространён и на них; прежний guard72 остаётся отдельным и сохраняет конкретные ошибки принадлежности. Для правой кнопки проверяется согласованный trusted down/up (обычного click при context input нет); результат popup/clipboard подтверждается отдельно. Timeout внутри вызванного context click без witness теперь глобально останавливается; только подготовительный отказ до вызова API допускает повтор.

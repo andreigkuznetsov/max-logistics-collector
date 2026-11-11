@@ -471,6 +471,7 @@ def test_context_input_uses_native_evidence_for_retry_and_resume(setup,monkeypat
           };
         }""")
         original=Locator.click;failed=[]
+        before_attempts=adapter.ui_operations.get('copy_link',{}).get('attempts',0)
         def click(self,*args,**kwargs):
             if kwargs.get('button')=='right' and not failed:
                 failed.append(True)
@@ -479,11 +480,17 @@ def test_context_input_uses_native_evidence_for_retry_and_resume(setup,monkeypat
             return original(self,*args,**kwargs)
         monkeypatch.setattr(Locator,'click',click)
         node=adapter.page.locator('.history .messageWrapper').nth(1).element_handle()
-        try:key=adapter._copy_key(node)
+        try:
+            if when=='before':
+                with pytest.raises(UIUnsafe,match='copy_native_input_state_unconfirmed'):adapter._copy_key(node)
+                assert adapter.page.evaluate('window.contextInputs')==0
+                assert adapter.ui_operations['copy_link']['attempts']-before_attempts==1
+                return
+            key=adapter._copy_key(node)
         finally:node.dispose()
         assert key.source_message_id=='SOURCE' and failed
         assert adapter.page.evaluate('window.contextInputs')==1
-        assert 2<=adapter.ui_operations['copy_link']['attempts']<=3
+        assert adapter.ui_operations['copy_link']['attempts']-before_attempts==2
 
 
 @pytest.mark.parametrize('partial_attempt',[2,3])
