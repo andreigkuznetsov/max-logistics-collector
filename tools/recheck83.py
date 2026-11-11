@@ -50,6 +50,32 @@ def verify_runtime(root):
         raise Stop('runtime_dirty')
 
 
+def build_contract(contract):
+    fields = ('message','day','text','clock','menu_button','chat_title','context_target','context_media')
+    return replace(contract, **{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f))
+                                for f in fields if getattr(contract,f) is not None},
+                   timeline='.history .scrollListScrollable', author=None, calendar_year=None,
+                   timeout_ms=30000, max_scrolls=1)
+
+
+def publish_final(writer, report, final_start, *, clock=None):
+    # A file cannot measure its own completed fsync. Do not claim a final false
+    # overrun before that barrier. The caller captures the post-barrier verdict
+    # from stdout separately; no further result-file writes occur in the child.
+    clock = clock or time.monotonic
+    report['finalization_s_before_report'] = clock() - final_start
+    report['finalization_verdict'] = 'pending_final_report_write'
+    before_write = clock()
+    writer.write('report.json', report)
+    ended = clock()
+    elapsed = ended - final_start
+    return dict(status='stopped' if elapsed > FINAL_S else report['status'],
+                finalization_s=elapsed, final_report_write_s=ended-before_write,
+                finalization_overrun=elapsed > FINAL_S,
+                timing_scope='through durable report write; stdout transport excluded',
+                all_result_files_persisted=True)
+
+
 def validate_manifest(rows):
     if len(rows) != 21 or [r['label'] for r in rows] != ['P01'] + [f'B{i:02}' for i in range(1, 21)]:
         raise Stop('sample_shape_changed')
@@ -289,11 +315,7 @@ def main(argv=None):
                  tool_file_sha256=digest(__file__), manifest_sha256=MANIFEST_HASH,
                  python=sys.version, playwright=importlib.metadata.version('playwright'),
                  mode='headed_read_only_profile_copy', real_max=True))
-    fields = ('message','day','text','clock','menu_button','chat_title','context_target','context_media')
-    contract = replace(contract, **{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f))
-                                    for f in fields if getattr(contract,f) is not None},
-                       timeline='.history .scrollListScrollable', author=None, calendar_year=None,
-                       timeout_ms=30000, max_scrolls=0)
+    contract = build_contract(contract)
     os.environ['PLAYWRIGHT_BROWSERS_PATH'] = str(args.browsers.resolve(strict=True))
     report = dict(status='admission', completed=[], partial=None)
     adapter = page = None
@@ -322,29 +344,39 @@ def main(argv=None):
         # Budget begins before the one and only browser launch, including startup.
         start = time.monotonic()
         writer.write('launch-once.json', dict(runtime_sha=RUNTIME, started_monotonic=start, phases_s=[180,720,60]))
+        # Failed startup has no yielded page/cleanup hook. Conservatively account
+        # for its entire startup+close interval, explicitly labeled below.
+        final_started = start
+        browser_yielded = False
         with full.browser_session(out / 'browser-profile', rows[0]['link'].replace('https://max.ru/','https://web.max.ru/'),
                                   deadline=start + PILOT_S, headless=False) as page:
-            diag = full.HistoryDiagnostics(out / 'diagnostics')
-            diag.history_selector = contract.timeline; diag.menu_button = contract.menu_button
-            adapter = full.HistoryAdapter(page,contract,scope,full.RequestedPeriod(info['requested_from'],info['requested_to']),
-                offset,expected_title=config['chat_title'],deadline=start+PILOT_S,scroll_limit=0,diagnostics=diag,
-                ui_zone='Europe/Moscow',recovery_enabled=True)
-            adapter.card_limit=1000; adapter.navigation_budget_s=90
-            full.require_authenticated(page)
-            state=page.evaluate(full.EDITOR_JS,full.DEFAULT_SETTINGS)
-            full.assert_empty(state,configured=bool(state['global_editor_count']))
-            def read(row,cycle,deadline):
-                value=read_target(adapter,row,cycle,deadline,writer)
-                print(json.dumps(dict(label=row['label'],cycle=cycle,navigation_s=value['navigation_s'],reading_s=value['reading_s'])),flush=True)
-                return value
+            browser_yielded = True; final_started = None; diag = None
             try:
+                diag = full.HistoryDiagnostics(out / 'diagnostics')
+                diag.history_selector = contract.timeline; diag.menu_button = contract.menu_button
+                adapter = full.HistoryAdapter(page,contract,scope,full.RequestedPeriod(info['requested_from'],info['requested_to']),
+                    offset,expected_title=config['chat_title'],deadline=start+PILOT_S,scroll_limit=0,diagnostics=diag,
+                    ui_zone='Europe/Moscow',recovery_enabled=True)
+                adapter.card_limit=1000; adapter.navigation_budget_s=90
+                full.require_authenticated(page)
+                state=page.evaluate(full.EDITOR_JS,full.DEFAULT_SETTINGS)
+                full.assert_empty(state,configured=bool(state['global_editor_count']))
+                def read(row,cycle,deadline):
+                    value=read_target(adapter,row,cycle,deadline,writer)
+                    print(json.dumps(dict(label=row['label'],cycle=cycle,navigation_s=value['navigation_s'],reading_s=value['reading_s'])),flush=True)
+                    return value
                 report=sample(rows,read,writer,start=start)
             except BaseException as error:
-                report=json.loads((out/'report.json').read_text(encoding='utf-8'))
-                diag.failure('sample',error,page=page)
+                final_started=time.monotonic()
+                try:
+                    if (out/'report.json').exists():
+                        report=json.loads((out/'report.json').read_text(encoding='utf-8'))
+                    if diag is not None: diag.failure('sample',error,page=page)
+                except BaseException as secondary:
+                    error.add_note('failure_diagnostics_failed: '+str(secondary))
                 raise
             finally:
-                final_started=time.monotonic()
+                if final_started is None: final_started=time.monotonic()
     except BaseException as error:
         failure=error
         report.update(status='stopped',error_type=type(error).__name__,error=str(error),
@@ -369,14 +401,16 @@ def main(argv=None):
             report.update(status='stopped',finalization_error=type(error).__name__+': '+str(error))
             if failure is not None: failure.add_note('finalization_failed: '+str(error))
             else: failure=error
-        report['elapsed_s']=time.monotonic()-start if start is not None else None
-        report['finalization_s']=time.monotonic()-final_start
-        report['finalization_overrun']=report['finalization_s']>FINAL_S
-        if report['finalization_overrun'] or not report['browser_closed']:
+        report['elapsed_s_before_final_report']=time.monotonic()-start if start is not None else None
+        report['finalization_includes_failed_startup']=not locals().get('browser_yielded',False)
+        if not report['browser_closed']:
             report['status']='stopped'
-            failure=failure or Stop('finalization_budget_or_browser_close_unconfirmed')
-        writer.write('report.json',report)
-    print(json.dumps(dict(status=report['status'],completed=len(report['completed']),output=str(out),
+            failure=failure or Stop('browser_close_unconfirmed')
+        completion=publish_final(writer,report,final_start)
+        if completion['finalization_overrun']:
+            failure=failure or Stop('finalization_budget_exhausted')
+    print(json.dumps(dict(**completion,completed=len(report['completed']),output=str(out),
+                          elapsed_s=time.monotonic()-start if start is not None else None,
                           error_type=type(failure).__name__ if failure else None)),flush=True)
     return 1 if failure else 0
 

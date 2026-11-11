@@ -186,3 +186,83 @@ def test_bounded_lookup_uses_three_shared_attempts_and_never_retries_unsafe(monk
     monkeypatch.setattr(ReplyAuthorResolver,'find',lambda *args,**kwargs:(counts.append(1) or (_ for _ in ()).throw(UIUnsafe('native_input_completion_unconfirmed'))))
     with pytest.raises(UIUnsafe):r.find(KEY,'text')
     assert len(counts)==1
+
+
+def base_contract():
+    from max_logistics_collector.max_browser import DomContract
+    return DomContract('.history','.messageWrapper','.day','.text','.clock',None,
+                       r'https://max.ru/c/(?P<chat>[^/]+)/(?P<message>[^/]+)')
+
+
+def test_admission_builds_real_valid_dom_contract_without_granting_scrolls():
+    from max_logistics_collector.full_history import HistoryAdapter
+    from max_logistics_collector.storage import RunScope,RequestedPeriod
+    from max_logistics_collector.max_browser import parse_offset
+    c=t.build_contract(base_contract())
+    assert c.max_scrolls==1 and c.timeout_ms==30000
+    a=HistoryAdapter(SimpleNamespace(set_default_timeout=lambda _:None),c,RunScope('max','max_link','TEST-CHAT'),
+                     RequestedPeriod('2026-01-01T00:00:00+00:00','2027-01-01T00:00:00+00:00'),
+                     parse_offset('+03:00'),scroll_limit=0,deadline=time.monotonic()+5)
+    with pytest.raises(Exception,match='collection_scroll_limit'):a._scroll(None)
+
+
+def test_final_report_write_is_in_final_verdict_not_false_prewrite_green():
+    now=[10];writer=MemoryWriter();write=writer.write
+    def slow(name,value):write(name,value);now[0]+=61
+    writer.write=slow
+    result=t.publish_final(writer,dict(status='sample_completed'),10,clock=lambda:now[0])
+    assert result['status']=='stopped' and result['finalization_overrun'] and result['final_report_write_s']==61
+    assert writer.values['report.json']['finalization_verdict']=='pending_final_report_write'
+    assert 'finalization_overrun' not in writer.values['report.json']
+
+
+@pytest.mark.parametrize('mode',['startup','auth','sample'])
+def test_main_failure_includes_diagnostics_and_browser_cleanup(tmp_path,monkeypatch,capsys,mode):
+    from contextlib import contextmanager
+    from max_logistics_collector import full_history as full,history_probe,private_files
+    from max_logistics_collector.max_browser import parse_offset
+    from max_logistics_collector.storage import RunScope
+    now=[100.0]
+    monkeypatch.setattr(t.time,'monotonic',lambda:now[0])
+    values=rows()
+    for value in values:value['ui_offset']='+03:00';value['link']='https://max.ru/c/TEST-CHAT/'+value['key']['source_message_id']
+    history=tmp_path/'history';history.mkdir();browser=tmp_path/'browser';browser.mkdir();(browser/'browser-profile').mkdir()
+    manifest=tmp_path/'selected.json';manifest.write_text(json.dumps(values),encoding='utf8')
+    (tmp_path/'source-unchanged-proof-private.json').write_text(json.dumps(dict(after=[])))
+    info=dict(browser_workspace=str(browser),chat_id='TEST-CHAT',chat_title='TEST CHAT',ui_offset='+03:00',
+              requested_from='2026-01-01T00:00:00+00:00',requested_to='2027-01-01T00:00:00+00:00')
+    (history/'trial.json').write_text(json.dumps(info))
+    monkeypatch.setattr(t,'MANIFEST_HASH',t.digest(manifest));monkeypatch.setattr(t,'verify_runtime',lambda _:None)
+    monkeypatch.setattr(t,'git',lambda *args:t.RUNTIME)
+    monkeypatch.setattr(private_files,'private_directory',lambda path,exclusive=False:Path(path).mkdir(exist_ok=not exclusive))
+    monkeypatch.setattr(private_files,'check_private',lambda _:None)
+    import max_logistics_collector.access as access
+    @contextmanager
+    def gate(**kwargs):yield
+    monkeypatch.setattr(access,'session_gate',gate)
+    monkeypatch.setattr(history_probe,'load_probe_config',lambda _:(dict(chat_title='TEST CHAT'),base_contract(),RunScope('max','max_link','TEST-CHAT'),parse_offset('+03:00')))
+    page=SimpleNamespace(evaluate=lambda *args:{},is_closed=lambda:True)
+    @contextmanager
+    def session(*args,**kwargs):
+        try:
+            if mode=='startup':raise t.Stop('startup_failed')
+            yield page
+        finally:now[0]+=9
+    monkeypatch.setattr(full,'browser_session',session)
+    class Diag:
+        def __init__(self,*args):pass
+        def failure(self,*args,**kwargs):now[0]+=61
+    monkeypatch.setattr(full,'HistoryDiagnostics',Diag)
+    def auth(page):
+        if mode=='auth':raise t.Stop('auth_failed')
+    monkeypatch.setattr(full,'require_authenticated',auth);monkeypatch.setattr(full,'assert_empty',lambda *args,**kwargs:None)
+    def sample(*args,**kwargs):raise t.Stop('sample_failed')
+    monkeypatch.setattr(t,'sample',sample)
+    output=tmp_path/'out'
+    assert t.main(['--runtime','D:/git/max-logistics-collector-main','--manifest',str(manifest),'--history',str(history),
+                   '--output',str(output),'--browsers',str(tmp_path),'--run-max'])==1
+    completion=json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    report=json.loads((output/'report.json').read_text(encoding='utf8'))
+    assert completion['finalization_s']==(9 if mode=='startup' else 70)
+    assert report['finalization_includes_failed_startup']==(mode=='startup')
+    assert completion['finalization_overrun']==(mode!='startup')
