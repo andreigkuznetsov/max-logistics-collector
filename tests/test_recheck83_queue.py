@@ -191,7 +191,7 @@ def test_unknown_previous_session_blocks_resume_and_verified_receipt_allows(tmp_
     with pytest.raises(q.core.Stop,match='unsafe'):q.resume_admission(tmp_path)
 
 
-@pytest.mark.parametrize('kind',['safe','storage','nested_storage','unsafe','target_lost','io'])
+@pytest.mark.parametrize('kind',['safe','storage','nested_storage','nested_io','unsafe','target_lost','io'])
 def test_actual_local_failure_policy_does_not_skip_storage_or_unknown_input(monkeypatch,kind):
     from max_logistics_collector.ui_recovery import UIExhausted,UIUnsafe,UITargetLost
     from max_logistics_collector.storage import StorageError
@@ -200,10 +200,72 @@ def test_actual_local_failure_policy_does_not_skip_storage_or_unknown_input(monk
     monkeypatch.setattr(ui,'restore_after_error',lambda *a:calls.append('restore'))
     monkeypatch.setattr(q.core,'make_resolver',lambda *a:SimpleNamespace(safe=lambda:calls.append('safe')))
     errors=dict(safe=UIExhausted('field',3),storage=StorageError('io'),
-                nested_storage=UIExhausted('field',3,StorageError('io')),unsafe=UIUnsafe('native_unknown'),
+                nested_storage=UIExhausted('field',3,StorageError('io')),nested_io=UIExhausted('field',3,OSError('disk full')),unsafe=UIUnsafe('native_unknown'),
                 target_lost=UITargetLost('field',1),io=OSError('disk full'))
     assert q.safe_local_failure(None,errors[kind],None)==(kind=='safe')
     assert calls==(['restore','safe'] if kind=='safe' else [])
+
+
+def test_primary_storage_failure_never_invokes_secondary_budget_barrier(tmp_path):
+    from max_logistics_collector.storage import StorageError
+    rows=[row(0),row(1)];l=ledger(tmp_path,rows);b=q.Budget(tmp_path);w=Memory();calls=[];writes=[]
+    original=b.writer.write
+    def budget_write(name,value):
+        writes.append(name)
+        if len(writes)==2:raise OSError('budget_last_disk_failure')
+        original(name,value)
+    b.writer.write=budget_write;primary=StorageError('primary_read_error')
+    def read(r,*args):calls.append(r['label']);raise primary
+    with pytest.raises(StorageError) as caught:q.run_portions(rows,l,read,w,b,allow_local_failure=lambda e:False)
+    assert caught.value is primary and writes==['budget-last.json'] and calls==['Q0000']
+
+
+def test_recoverable_failure_keeps_primary_if_budget_barrier_also_fails(tmp_path):
+    from max_logistics_collector.ui_recovery import UIExhausted
+    rows=[row(0),row(1)];l=ledger(tmp_path,rows);b=q.Budget(tmp_path);calls=[];writes=[]
+    original=b.writer.write
+    def budget_write(name,value):
+        writes.append(name)
+        if len(writes)==2:raise OSError('budget_last_disk_failure')
+        original(name,value)
+    b.writer.write=budget_write;primary=UIExhausted('field',3)
+    def read(r,*args):calls.append(r['label']);raise primary
+    with pytest.raises(UIExhausted) as caught:q.run_portions(rows,l,read,Memory(),b,allow_local_failure=lambda e:True)
+    assert caught.value is primary and calls==['Q0000'] and not l.results
+    assert any('budget_barrier_failed: OSError' in note for note in primary.__notes__)
+
+
+def test_actual_reader_secondary_diagnostic_io_stops_before_next_record(tmp_path,monkeypatch):
+    from max_logistics_collector.ui_recovery import UIExhausted
+    import max_logistics_collector.chat_navigation as navigation
+    import max_logistics_collector.ui_recovery as ui
+    rows=[row(0),row(1)];l=ledger(tmp_path,rows);calls=[]
+    class Nav:
+        def __init__(self,*args,**kwargs):pass
+        def open_message(self,*args,**kwargs):return dict(message_confirmed=True,fresh_message_id='0',current_own_text='Saved text')
+    class Resolver:
+        def find(self,*args,**kwargs):raise UIExhausted('field',3)
+        def safe(self):pass
+    class W(Memory):
+        def save(self,name,value):
+            if name=='partial-timing.json':raise OSError('diagnostic_disk_full')
+            super().save(name,value)
+    w=W();monkeypatch.setattr(navigation,'ChatNavigator',Nav)
+    monkeypatch.setattr(q.core,'make_resolver',lambda *args:Resolver())
+    monkeypatch.setattr(ui,'restore_after_error',lambda *args:None)
+    def read(r,c,d):calls.append(r['label']);return q.core.read_target(SimpleNamespace(),r,c,d,w)
+    with pytest.raises(UIExhausted) as caught:
+        q.run_portions(rows,l,read,w,Room(),allow_local_failure=lambda e:q.safe_local_failure(None,e,w.save))
+    assert calls==['Q0000'] and not l.results
+    assert any('partial_timing_save_failed: diagnostic_disk_full' in note for note in caught.value.__notes__)
+    assert w.values['progress.json']['error_notes']==caught.value.__notes__
+
+
+def test_warning_note_on_nested_error_blocks_continuation(monkeypatch):
+    from max_logistics_collector.ui_recovery import UIExhausted,UIFieldUnavailable
+    cause=UIFieldUnavailable('field');cause.add_note('diagnostic_flush_failed: disk full')
+    error=UIExhausted('field',3,cause)
+    assert not q.safe_local_failure(None,error,None)
 
 
 @pytest.mark.parametrize('change',['key','text','author','outcome'])

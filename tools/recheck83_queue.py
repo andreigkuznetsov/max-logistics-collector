@@ -199,10 +199,18 @@ def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None
                 result=core.comparison(row,value,1)
                 result.update(queue_sha256=QUEUE_HASH,id_confirmed=True,safe=True)
             except BaseException as error:
-                if not budget.can_start() or allow_local_failure is None or not allow_local_failure(error):raise
+                # Fatal classification must precede new durable budget writes.
+                if allow_local_failure is None or not allow_local_failure(error):raise
+                try:has_budget=budget.can_start()
+                except BaseException as secondary:
+                    error.add_note('budget_barrier_failed: '+type(secondary).__name__+': '+str(secondary))
+                    raise error
+                if not has_budget:raise
+                from max_logistics_collector.copy_evidence import error_chain
                 result=dict(label=row['label'],key=row['key'],queue_sha256=QUEUE_HASH,outcome='unverified',
                             old_text=row['expected_saved_version']['text'],old_author=row['expected_saved_version']['author_name'],
-                            id_confirmed=False,safe_after_failure=True,reason=str(error),error_type=type(error).__name__)
+                            id_confirmed=False,safe_after_failure=True,reason=str(error),error_type=type(error).__name__,
+                            error_notes=list(getattr(error,'__notes__',[])),error_chain=error_chain(error))
             ledger.commit(result)
             report['partial']=None;pending.append(result)
             # Even a crash before the twentieth checkpoint cannot lose these results.
@@ -269,7 +277,10 @@ def safe_local_failure(adapter,error,save):
         current=stack.pop()
         if id(current) in seen:continue
         seen.add(id(current))
-        if isinstance(current,StorageError):return False
+        # Failed evidence/cleanup writes are preserved by the reader as notes.
+        # A later working writer cannot turn them into safe exhaustion.
+        if getattr(current,'__notes__',()):return False
+        if isinstance(current,(StorageError,OSError)):return False
         if isinstance(current,BaseExceptionGroup):stack.extend(current.exceptions)
         stack.extend(v for v in (getattr(current,'cause',None),current.__cause__,current.__context__) if isinstance(v,BaseException))
     if not isinstance(error,UIExhausted) or isinstance(error,UITargetLost):return False
