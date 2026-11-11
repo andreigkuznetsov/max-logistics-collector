@@ -1,5 +1,5 @@
 """Bounded author enrichment of already identified messages; never opens profiles."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from .experiment import ExperimentError
 from .reply_ui import DEFAULT_SETTINGS, EDITOR_JS, assert_empty, assert_editor, read_reply
 from .storage import AuthorReading
@@ -63,7 +63,7 @@ class ReplyAuthorResolver:
         finally:
             for element in elements:element.dispose()
 
-    def find(self,key,text):
+    def find(self,key,text,*,allow_scroll=True,diagnostic_prefix=''):
         """Text narrows work only; each matching card must yield its full fresh key."""
         while True:
             self.safe();self.a._budget()
@@ -82,13 +82,14 @@ class ReplyAuthorResolver:
                     if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
                         raise ExperimentError('author_target_changed')
                     if candidate==key:selected.append(node)
-                self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
+                self.save(diagnostic_prefix+'lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
                     'key':key.source_message_id,'matches':[n.evaluate('n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,4000)})') for n in selected[:8]]})
                 if len(selected)>1:raise ExperimentError('author_target_ambiguous')
                 if selected:keep=selected[0];return keep
             finally:
                 for node in nodes:
                     if node is not keep:node.dispose()
+            if not allow_scroll:raise ExperimentError('author_target_changed')
             # Existing navigation/scroll machinery, bounded by the adapter's
             # shared wall and scroll budgets. No history-completeness inference.
             before=timeline.inner_text();self.a._scroll(timeline,newest=False)
@@ -108,6 +109,26 @@ class ReplyAuthorResolver:
         self.save('own-header.json',value)
         return value['name'] or None
 
+    def confirm_author_target(self,node,key,text,*,own_name=None):
+        """Re-enumerate and recopy after reading; text/DOM identity are not keys.
+
+        Keep the old reference only as an identity witness. All fresh fields and
+        input use the newly resolved handle, and no neighbour/replacement is
+        accepted after the Reply boundary. Recheck diagnostics stay separate.
+        """
+        fresh=self.find(key,text,allow_scroll=False,diagnostic_prefix='author-recheck-')
+        try:
+            if not node.evaluate('(old,current)=>old.isConnected&&old===current',fresh):
+                raise ExperimentError('author_target_changed')
+            if own_name is not None and self.own_header(fresh)!=own_name:
+                raise ExperimentError('author_target_changed')
+            self.safe()
+            self.a._budget()
+            self.save('author-association.json',{'key':asdict(key),
+                'fresh_full_key_reconfirmed':True,'same_physical_card':True,
+                'own_header_reconfirmed':own_name is not None})
+        finally:fresh.dispose()
+
     def resolve(self,key,text):
         node=None;panel=None
         try:
@@ -117,6 +138,7 @@ class ReplyAuthorResolver:
                 if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
                     raise ExperimentError('author_target_changed')
                 self.safe()
+                self.confirm_author_target(node,key,text,own_name=name)
                 return AuthorResult(AuthorReading(name,'message_header'))
             # Repeat identity immediately before native Reply input.
             if self.a._copy_key(node)!=key:raise ExperimentError('author_target_changed')
@@ -140,8 +162,8 @@ class ReplyAuthorResolver:
                 # A click exception has an unknown outcome and is never retried.
                 button.click(timeout=self.a._budget())
             finally:button.dispose()
-            # The source handle must never cross the Reply/close UI boundary.
-            node.dispose();node=None
+            # Retain only an identity witness across the Reply/close boundary;
+            # confirm_author_target re-enumerates before any new source input.
             panel=self.page.locator(self.settings['composer']).locator(self.settings['panel'])
             panel.wait_for(state='visible',timeout=self.a._budget())
             root=self.page.locator(self.settings['composer']).element_handle()
@@ -157,9 +179,11 @@ class ReplyAuthorResolver:
                 quote=panel.locator(':scope > .content')
                 if quote.count()!=1 or (quote.text_content() or '').strip()!=text.strip():raise
                 self.close(panel,expected_quote=text)
+                self.confirm_author_target(node,key,text)
                 return AuthorResult(None,'reply_name_absent')
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
             self.close(panel,expected_quote=text,expected_name=reading['name'])
+            self.confirm_author_target(node,key,text)
             return AuthorResult(AuthorReading(reading['name'],'reply_panel'))
         except BaseException:
             # Capture before the outer browser owner closes. Never clean an

@@ -181,3 +181,46 @@ def test_corrupt_reply_history_is_rejected(ready,tmp_path,damage):
 @pytest.mark.parametrize('state,source,reason',[('confirmed',None,None),('confirmed',key('B'),None),('no_quote_checked',key('A'),None),('failed',None,None)])
 def test_invalid_readings_rejected(state,source,reason):
     with pytest.raises(ValidationError):ReplyReading(key('B'),T,state,source,reason)
+
+
+def test_v4_migration_rollback_preserves_v3_and_verified_backup(ready,tmp_path,monkeypatch):
+    from max_logistics_collector.storage import sqlite as implementation
+    _,_,_,base,before,catalog=ready
+    legacy=tmp_path/'v3.sqlite3';control=tmp_path/'rollback-control'
+    sid=bootstrap_store(legacy,profile_dir=control).storage_id
+    raw=legacy.read_bytes();original=implementation._check_schema
+    def fail(connection,**kwargs):
+        if connection.execute('PRAGMA user_version').fetchone()[0]==4:
+            raise RuntimeError('synthetic v4 validation failure')
+        return original(connection,**kwargs)
+    backup=tmp_path/'verified-v3.sqlite3'
+    with managed_open(sid,profile_dir=control) as store:
+        with monkeypatch.context() as patch:
+            patch.setattr(implementation,'_check_schema',fail)
+            with pytest.raises(RuntimeError,match='synthetic v4'):
+                store.enable_reply_relations(backup)
+        assert store._connection.execute('PRAGMA user_version').fetchone()==(3,)
+        assert store._connection.execute("SELECT name FROM sqlite_schema WHERE name LIKE 'reply_%'").fetchall()==[]
+        assert snapshot(store,[base])==before and store.list_terminals()==catalog
+    assert legacy.read_bytes()==raw
+    with open_store(backup) as store:
+        assert store._connection.execute('PRAGMA user_version').fetchone()==(3,)
+        assert snapshot(store,[base])==before and store.list_terminals()==catalog
+
+
+def test_v4_migration_refuses_running_run_and_repeat_keeps_history(ready,tmp_path):
+    from max_logistics_collector.storage import RunStateError
+    _,_,_,base,before,catalog=ready
+    legacy=tmp_path/'v3.sqlite3';control=tmp_path/'active-control'
+    sid=bootstrap_store(legacy,profile_dir=control).storage_id
+    with managed_open(sid,profile_dir=control) as store:
+        run=store.start_run(SCOPE,'browser')
+        with pytest.raises(RunStateError):store.enable_reply_relations(tmp_path/'active-v3.sqlite3')
+        assert store._connection.execute('PRAGMA user_version').fetchone()==(3,)
+        store.finish_run(run,'failed',error_code='synthetic')
+        store.enable_reply_relations(tmp_path/'closed-v3.sqlite3')
+        run=store.start_run(SCOPE,'browser');store.observe_reply(run,'one',reading());store.finish_run(run,'succeeded')
+        prior=store.get_reply_relation(key('B')),store.list_reply_observations(key('B')),store.list_reply_versions(key('B'))
+        store.enable_reply_relations(tmp_path/'repeat-v4.sqlite3')
+        assert prior==(store.get_reply_relation(key('B')),store.list_reply_observations(key('B')),store.list_reply_versions(key('B')))
+        assert snapshot(store,[base])==before and store.list_terminals()==catalog
