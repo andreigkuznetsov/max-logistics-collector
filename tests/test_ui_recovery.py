@@ -317,7 +317,7 @@ def test_matching_foreign_reply_panel_without_native_input_is_not_adopted(setup,
                 raise TimeoutError('before any native input')
             return original(self,*args,**kwargs)
         monkeypatch.setattr(ElementHandle,'click',click)
-        with pytest.raises(UIUnsafe,match='not_owned_native_input'):
+        with pytest.raises(UIUnsafe,match='native_input_completion_unconfirmed'):
             ReplyAuthorResolver(adapter).resolve(MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',force_panel=True)
         assert adapter.page.evaluate('window.replyInputs')==0 and adapter.page.evaluate('window.closeInputs')==0
         assert adapter.page.locator('[data-testid=composer] .action').is_visible()
@@ -333,10 +333,11 @@ def test_auth_appearing_during_reply_blocks_the_next_attempt(setup):
             const p=document.createElement('input');p.type='password';document.body.append(p);
           },true);
         }""")
-        with pytest.raises(Exception,match='manual_auth'):
+        with pytest.raises(UIUnsafe,match='native_input_completion_unconfirmed'):
             ReplyAuthorResolver(adapter).resolve(MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',force_panel=True)
         assert adapter.page.evaluate('window.blockedReplies')==1
         assert adapter.page.evaluate('window.replyInputs')==0 and adapter.page.evaluate('window.closeInputs')==0
+        assert adapter.page.locator('input[type=password]').is_visible()
 
 
 def test_unavailable_lookup_is_local_and_does_not_claim_confirmation(setup,monkeypatch):
@@ -397,9 +398,10 @@ def test_foreign_quote_highlight_after_pre_input_timeout_is_rejected(setup,monke
                 raise TimeoutError('before native quote input')
             return original(self,*args,**kwargs)
         monkeypatch.setattr(ElementHandle,'click',click)
-        with pytest.raises(UIUnsafe,match='quote_destination_not_owned_native_input'):
+        with pytest.raises(UIUnsafe,match='quote_input_evidence_unconfirmed'):
             confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',guard=lambda:None)
         assert adapter.page.evaluate('window.nativeQuoteInputs')==0
+        assert adapter.page.locator('.bubble--highlighted').count()==1
 
 
 def test_quote_timeout_after_native_effect_is_not_replayed(setup,monkeypatch):

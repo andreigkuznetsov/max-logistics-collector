@@ -468,3 +468,10 @@ independent review on its exact final commit before the authorized real run.
 
 
 Дополнительный контроль #85 выявил ту же границу в controls/context trigger при transport timeout и полностью скрытом capture: оба старых пути повторяли3 native цикла. Общий invocation/witness guard распространён и на них; прежний guard72 остаётся отдельным и сохраняет конкретные ошибки принадлежности. Для правой кнопки проверяется согласованный trusted down/up (обычного click при context input нет); результат popup/clipboard подтверждается отдельно. Timeout внутри вызванного context click без witness теперь глобально останавливается; только подготовительный отказ до вызова API допускает повтор.
+
+
+## Остатки независимого ревью исправленного состояния
+
+На25602dd независимый reviewer выявил неосвобождённый trigger_input: его3document listeners удерживали карточку после Copy. В обоих strategies witness теперь закрывается в том же finally, что и остальные operation-local evidence; регрессия требует0живых обработчиков после каждого из3успешныхCopy. Прежние отказы256сохранены. Три дополнительных теста согласованы с более ранним immediate global refusal; прежние0input/0close и foreign/auth поверхности сохранены. Для IO-fault теста47 отдельно фиксируются counters в точке отказа: разрешённые bounded rescans ДОотказа не считаются replay ПОСЛЕошибкизаписи; последние counters обязаны остаться неизменными. Номинальный сценарий по-прежнему требуетровно2freshkeys, дедлайны/guardусловиянеизменны.
+
+Все независимые releases выполняются однократно даже при secondary cleanup failure: trigger/copy evidence, dialog binding, interaction listeners/handle и собственные marker. Cleanup не выполняет новый native input. Исходные StorageError/auth/unsafe сохраняются с notes; cleanup после успеха/обычной recoverable ошибки приводит к глобальному stop. InputEvidence делает dispose даже после ошибки stop.

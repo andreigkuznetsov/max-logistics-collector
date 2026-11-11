@@ -820,29 +820,35 @@ class BrowserAdapter:
                 self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
         finally:
-            original=sys.exception()
-            try:
-                if copy_input is not None:copy_input.close()
-                if copy_guard is not None:copy_guard.close()
-                if interaction is not None:
-                    try:
-                        interaction.evaluate('state => state.stop()')
-                    finally:
-                        interaction.dispose()
-                # Remove only our own local marker, including from a detached card.
-                node.evaluate('''(node, token) => {
-                    if (node.getAttribute('data-e1-copy-target') === token)
-                        node.removeAttribute('data-e1-copy-target');
-                }''', token)
-                self.page.locator(f'[data-e1-copy-target="{token}"]').evaluate_all(
-                    "nodes => nodes.forEach(node => node.removeAttribute('data-e1-copy-target'))")
-            except BaseException as cleanup:
+            original=sys.exception();cleanup_errors=[]
+            def clean(label,action):
+                try:action()
+                except BaseException as error:cleanup_errors.append((label,error))
+            if trigger_input is not None:clean('trigger_input',trigger_input.close)
+            if copy_input is not None:clean('copy_input',copy_input.close)
+            if copy_guard is not None:clean('copy_guard',copy_guard.close)
+            if interaction is not None:
+                def stop_interaction():
+                    try:interaction.evaluate('state => state.stop()')
+                    finally:interaction.dispose()
+                clean('interaction',stop_interaction)
+            # Each independent release runs once, even if another release failed.
+            clean('target_marker',lambda:node.evaluate('''(node, token) => {
+                if (node.getAttribute('data-e1-copy-target') === token)
+                    node.removeAttribute('data-e1-copy-target');
+            }''',token))
+            clean('duplicate_markers',lambda:self.page.locator(f'[data-e1-copy-target="{token}"]').evaluate_all(
+                "nodes => nodes.forEach(node => node.removeAttribute('data-e1-copy-target'))"))
+            if cleanup_errors:
                 from .ui_recovery import recoverable,UIUnsafe
                 if original is not None and (not self.recovery_enabled or not recoverable(original)):
-                    original.add_note('copy_cleanup_failed: '+type(cleanup).__name__+': '+str(cleanup))
+                    for label,error in cleanup_errors:
+                        original.add_note('copy_cleanup_failed: '+label+': '+type(error).__name__+': '+str(error))
                 elif self.recovery_enabled:
-                    raise UIUnsafe('copy_cleanup_unconfirmed') from cleanup
-                else:raise
+                    unsafe=UIUnsafe('copy_cleanup_unconfirmed')
+                    for label,error in cleanup_errors:unsafe.add_note('copy_cleanup_failed: '+label+': '+type(error).__name__+': '+str(error))
+                    raise unsafe from cleanup_errors[0][1]
+                else:raise cleanup_errors[0][1]
 
     def _day_for(self, node):
         raw = node.evaluate('''(node, c) => {

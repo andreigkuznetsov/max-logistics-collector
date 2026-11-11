@@ -238,11 +238,17 @@ class InputEvidence:
         original=sys.exception();unsafe=None
         try:self.require_retry_safe()
         except BaseException as error:unsafe=error
-        try:self.handle.evaluate('v=>v.stop()');self.handle.dispose()
+        cleanup=None
+        try:self.handle.evaluate('v=>v.stop()')
+        except BaseException as error:cleanup=error
+        try:self.handle.dispose()
         except BaseException as error:
+            if cleanup is None:cleanup=error
+            else:cleanup.add_note('input_evidence_dispose_failed: '+type(error).__name__)
+        if cleanup is not None:
             primary=original if original is not None else unsafe
-            if primary is None:raise
-            primary.add_note('input_evidence_cleanup_failed: '+type(error).__name__)
+            if primary is None:raise cleanup
+            primary.add_note('input_evidence_cleanup_failed: '+type(cleanup).__name__)
         if unsafe is not None:
             if original is None or recoverable(original):raise unsafe
             original.add_note('native_input_evidence_failed: '+type(unsafe).__name__+': '+str(unsafe))
