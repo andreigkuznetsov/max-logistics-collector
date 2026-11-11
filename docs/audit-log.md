@@ -1353,3 +1353,47 @@ Development не подтверждён: отключение autoclose пров
 подробные protection/rulesets403. Merge/Issue closures не выполняются; #62/#64
 не меняются. Перед merge требуются82, точное review, свежая сверка и отдельное
 разрешение пользователя.
+
+
+## Завершённый общий аудит #82 и интеграция #60 — 11.11.2026
+
+Проверенная точка **49cea212f7190eea046fb41154a052a7ff54686c**, tree
+85ce300f490a3e47ca6fd7d033ca9b5c7a7bdbbb, base main
+c61727d2e134b1170119def82ddd7da73b5a66ca. Независимый /root/system_audit82,
+fork_turns=none, без участия в реализации; completed подтверждён инструментом.
+[Полный отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793777177),
+[самодостаточные probes](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793775154),
+[результаты/provenance](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793775751),
+[карта всех50модулей](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793776471).
+29различных собственных проверок:15новых crossmodule+14целевых. Две исходные
+ошибки assertions внешнего стенда раскрыты и affected cases перепроверены;
+не являются дефектами приложения. Новых подтверждённых findings нет, условие
+общего аудита для merge60 выполнено. Все170tracked файлов/head/tree неизменны.
+
+Reuse79: checked7f11ffe3ab3017e7f1e0613a7fa5678a402b4fae и отдельный fix80
+checked7a5ba199123af7ded5d2d3fa447c5806fadac251.42из50runtime identical7a,
+6modified+2new; конкретные blobs/границы в inventory. Новая оркестрация/Store/B5,
+частичные/неопределённые исходы, reconciliation, checkpoint/restore/обеExcel,
+период/граф/reopen проверены отдельно. Guards71–73/80 сохранены. Managed_open
+и standalone copies не выдаются за полный lifecycle B5; coverage unknown,
+missing fragment не deletion. MAX/пользовательские данные не открывались.
+
+Прежняя mainc617 до merge60:1рабочий PR после7f11 (#59=1,#81=0), без прямых
+first-parent commits. После принятия82 новый checked-point — **49cea212**,
+а не дата публикации/документальный commit. Будущий обычный merge60 того же
+проверенного runtime станет **первым (=1) рабочего интервала от49**; отдельный
+docs-only commit в60 не считается дополнительным PR. Старый вариант60→2
+относился к периоду7f11 ДО завершения82. Прежние записи не удаляются.
+
+Пользователь разрешил ready/обычныйmerge60 и closure82послекритериев.
+Документационная добавка этого этапа не меняет source/tests/R01–R22 и проходит
+отдельное независимое review новогоhead; runtime equality49 подтверждается.
+Точный фактический mergeSHA, closure82 и состав новой main сохраняются
+[в регистрации результата](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793807774),
+обновляемой только после действия. Эта запись до merge не объявляет его выполненным.
+
+#41/#58 остаются OPEN, Refs сохраняются, потенциально закрывающая связь
+не добавляется при неподтверждённом отключении автозакрытия. Защиты не обходятся.
+#62/#64 пока не сливаются; перенос71–73/80, отдельныеreview итоговыхSHA и
+оценка нового общего аудита их состояний обязательны. Проверка806 — отдельная
+приёмка после интеграции исправленного сборщика, не новый запускMAX сейчас.
