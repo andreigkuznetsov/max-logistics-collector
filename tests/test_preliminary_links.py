@@ -287,4 +287,4 @@ def test_unwitnessed_native_input_is_not_eligible_for_preliminary_continue(setup
         },true)""")
         with pytest.raises(Exception,match='copy_menu_open_result_uncertain'):collect(adapter,store,run)
         assert not handler.journal.pending()
-        assert {o.key.source_message_id for o in store.list_run_observations(run)}=={'REPLY'}
+        assert {o.source_message_id for o in store.list_run_observations(run)}=={'REPLY'}
