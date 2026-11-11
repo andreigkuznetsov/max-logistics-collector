@@ -1303,3 +1303,97 @@ recheck, тестов traversal/window states/coverageunknown/limits/graph/Excel
 Полная приёмка58/41 и полнота поздних ответов не заявлены. Runtime-тесты не
 повторяются из-за docs-only интеграции: дерево59 идентично checked7a,81не меняеткод.
 MAX/пользовательские БД/HTML/книги/профили/авторизация не открывались.
+
+## Подготовка полного обхода истории — 2026-11-08
+
+Отдельная зависимая ветка от проверенного PR59, без merge. Main остаётся
+eeacf85b789ddcc7a1425585f773177bb2139afd; baseline/counter3(#37/#22/#45) и все
+прежние отчёты сохранены, открытые PR не прибавлены. Контракт:
+[два прохода истории](full-history.md). Схема/Store/справочник не меняются.
+Новые orchestration states, границы и взаимодействие браузера/Store/отчёта требуют
+независимого feature review и досрочной системной delta-проверки до реального
+исполнения. План не считается завершённой проверкой и не сбрасывает историю.
+
+## Итог первой проверки полного обхода
+
+Независимые проверяющие `/root/full_history_feature_review` и
+`/root/full_history_system_delta` завершили перепроверку runtime SHA
+`0c34d1061641ee8cb701b858d41be060a578a2a5` (completed, удаления не заявляется).
+Полные отчёты: [feature](https://github.com/andreigkuznetsov/max-logistics-collector/pull/60#pullrequestreview-5817191579),
+[system delta](https://github.com/andreigkuznetsov/max-logistics-collector/pull/60#pullrequestreview-5817191531).
+Первые отрицательные раунды сохранены, новые результаты не подменяют прежние.
+Это ограниченная delta к зависимому PR59, не аудит будущего merge/release commit.
+Реальный запуск остановлен в первом проходе, частичные данные и reopen сохранены;
+подробности/границы — [full-history](full-history.md#фактический-первый-запуск).
+Main повторно получена из origin и остаётся eeacf85b789ddcc7a1425585f773177bb2139afd;
+учитываемые #37/#22/#45=3, открытые PR53/55/59/60 не считаются слитыми.
+История и счётчик не обнуляются, regular collection не принимается.
+
+
+## Интеграционная подготовка #60 — 11.11.2026
+
+База main c61727d2e134b1170119def82ddd7da73b5a66ca, исходный head60
+06c7417eeec003e02ad4e8d691b43843eca73173. Обычный merge main в ветку60 сохраняет
+полный журнал main и исторические добавки60. R01–R22 и все audit79/80 blobs
+не меняются; guards71–73/80 сохранены и проверяются на новых textless/quote стыках.
+[Полный scope/проверки/условия](pr60-integration.md), exact SHA и независимый отчёт
+публикуются в PR60 после freeze. Прежние0c34/06c7/79 результаты отделены от новых.
+
+First-parent diff59/02da317 содержит рабочуюv4 и считается1;81/c61727d содержит
+только документы и считается0. От checked7f11 счётчик1, возможный60даст2, прямых
+commits нет. Старая история не обнуляется. Досрочный **общий аудит82 до merge60**
+нужен из-за нового full_history и существенных состояний traversal/checkpoints/
+enrichment/backup/reopen плюс общего адаптера/Excel. PR-review его не заменяет;
+reuse79 на7f11 и80 на7a допустим только для неизменённых файлов/границ.
+#82 — план, не завершённый аудит; релиз проверяется на точном releaseSHA.
+
+Все новые проверки synthetic/TEMP; MAX и пользовательские данные не открывались.
+Development не подтверждён: отключение autoclose проверить не удалось; Refs41/58/46
+сохранены без потенциально закрывающей связи. Settings/защиты не меняются,
+подробные protection/rulesets403. Merge/Issue closures не выполняются; #62/#64
+не меняются. Перед merge требуются82, точное review, свежая сверка и отдельное
+разрешение пользователя.
+
+
+## Завершённый общий аудит #82 и интеграция #60 — 11.11.2026
+
+Проверенная точка **49cea212f7190eea046fb41154a052a7ff54686c**, tree
+85ce300f490a3e47ca6fd7d033ca9b5c7a7bdbbb, base main
+c61727d2e134b1170119def82ddd7da73b5a66ca. Независимый /root/system_audit82,
+fork_turns=none, без участия в реализации; completed подтверждён инструментом.
+[Полный отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793777177),
+[самодостаточные probes](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793775154),
+[результаты/provenance](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793775751),
+[карта всех50модулей](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793776471).
+29различных собственных проверок:15новых crossmodule+14целевых. Две исходные
+ошибки assertions внешнего стенда раскрыты и affected cases перепроверены;
+не являются дефектами приложения. Новых подтверждённых findings нет, условие
+общего аудита для merge60 выполнено. Все170tracked файлов/head/tree неизменны.
+
+Reuse79: checked7f11ffe3ab3017e7f1e0613a7fa5678a402b4fae и отдельный fix80
+checked7a5ba199123af7ded5d2d3fa447c5806fadac251.42из50runtime identical7a,
+6modified+2new; конкретные blobs/границы в inventory. Новая оркестрация/Store/B5,
+частичные/неопределённые исходы, reconciliation, checkpoint/restore/обеExcel,
+период/граф/reopen проверены отдельно. Guards71–73/80 сохранены. Managed_open
+и standalone copies не выдаются за полный lifecycle B5; coverage unknown,
+missing fragment не deletion. MAX/пользовательские данные не открывались.
+
+Прежняя mainc617 до merge60:1рабочий PR после7f11 (#59=1,#81=0), без прямых
+first-parent commits. После принятия82 новый checked-point — **49cea212**,
+а не дата публикации/документальный commit. Будущий обычный merge60 того же
+проверенного runtime станет **первым (=1) рабочего интервала от49**; отдельный
+docs-only commit в60 не считается дополнительным PR. Старый вариант60→2
+относился к периоду7f11 ДО завершения82. Прежние записи не удаляются.
+
+Пользователь разрешил ready/обычныйmerge60 и closure82послекритериев.
+Документационная добавка этого этапа не меняет source/tests/R01–R22 и проходит
+отдельное независимое review новогоhead; runtime equality49 подтверждается.
+Точный фактический mergeSHA, closure82 и состав новой main сохраняются
+[в регистрации результата](https://github.com/andreigkuznetsov/max-logistics-collector/issues/82#issuecomment-6793807774),
+обновляемой только после действия. Эта запись до merge не объявляет его выполненным.
+
+#41/#58 остаются OPEN, Refs сохраняются, потенциально закрывающая связь
+не добавляется при неподтверждённом отключении автозакрытия. Защиты не обходятся.
+#62/#64 пока не сливаются; перенос71–73/80, отдельныеreview итоговыхSHA и
+оценка нового общего аудита их состояний обязательны. Проверка806 — отдельная
+приёмка после интеграции исправленного сборщика, не новый запускMAX сейчас.

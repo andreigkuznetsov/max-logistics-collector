@@ -257,7 +257,7 @@ def write_register(sheets, output, *, generated_at):
     return output
 
 
-def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, manual_authors=False, diagnostics_output=None, with_replies=False, formatting_accepted=False):
+def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, manual_authors=False, diagnostics_output=None, with_replies=False, formatting_accepted=False, history_report=None):
     """Reuse the explicit existing run manifest, managed owner and public snapshot.
 
     Registration metadata is checked only to bind the exact input path. All
@@ -276,8 +276,9 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
         if saved!=snapshot(store,info['run_ids']):raise RegisterError('source_snapshot_changed')
         if with_replies:
             from .reply_reporting import snapshot_relations
-            relation_bundle=snapshot_relations(store,tuple(saved['messages']))
-            if relation_bundle!=snapshot_relations(store,tuple(saved['messages'])):raise RegisterError('reply_snapshot_changed')
+            limit=max(1000,2*len(saved['messages'])) if history_report is not None else 1000
+            relation_bundle=snapshot_relations(store,tuple(saved['messages']),max_nodes=limit)
+            if relation_bundle!=snapshot_relations(store,tuple(saved['messages']),max_nodes=limit):raise RegisterError('reply_snapshot_changed')
     if before!=source_state():raise RegisterError('source_file_changed')
     generated_at=datetime.now(UTC)
     sheets,stats=build_register(saved,RunScope('max','max_link',info['chat_id']),
@@ -291,9 +292,16 @@ def export_trial(root, output, *, ui_zone, expected_count, manual_set=False, man
         from .reply_reporting import project_replies,add_business_replies
         period=RequestedPeriod(info['requested_from'],info['requested_to']);offset=parse_offset(info['ui_offset'])
         sheets,reply_stats,reply_context=project_replies(sheets,saved,relation_bundle,offset=offset,period=period,terminal_codes={r.code for r in terminals} if terminals else None)
+        if history_report is not None:
+            from .history_register import assess_reply_context
+            assess_reply_context(reply_context,history_report)
+            reply_stats['reply_count_complete']=reply_context['complete']
         stats.update(reply_stats)
     business=business_register(sheets,terminals)
     if with_replies:business=add_business_replies(business,reply_context,offset=offset,period=period)
+    if history_report is not None:
+        from .history_register import annotate_history
+        annotate_history(business,history_report)
     if formatting_accepted:
         business['О выгрузке'].append(('Приёмка оформления','Четыре правки оформления приняты пользователем; не приёмка связей или полноты периода'))
     output=Path(output)

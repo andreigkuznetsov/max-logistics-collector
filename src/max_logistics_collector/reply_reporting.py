@@ -1,5 +1,5 @@
 """Derived reply detail and counts from public Store snapshots, never inference."""
-from collections import Counter
+from collections import Counter,deque
 from .flight_candidates import parse_candidates,REASONS
 from .message_register import message_link,_local,RegisterError
 
@@ -15,12 +15,15 @@ REASONS.update(EXTRA_REASONS)
 INCOMPLETE_REPLIES='Ответы проверены не полностью. Повторите проверку в приложении'
 
 
-def snapshot_relations(store,keys):
-    queue=list(keys);records={};observations={};versions={};contexts={};runs={}
+def snapshot_relations(store,keys,*,max_nodes=1000):
+    if type(max_nodes) is not int or max_nodes<1:raise RegisterError('reply_graph_limit')
+    keys=set(keys)
+    if len(keys)>max_nodes:raise RegisterError('reply_graph_limit')
+    queue=deque(keys);queued=set(keys);records={};observations={};versions={};contexts={};runs={}
     while queue:
-        key=queue.pop(0)
+        key=queue.popleft()
         if key in records:continue
-        if len(records)>=1000:raise RegisterError('reply_graph_limit')
+        if len(records)>=max_nodes:raise RegisterError('reply_graph_limit')
         record=store.get_reply_relation(key);records[key]=record
         observations[key]=store.list_reply_observations(key)
         versions[key]=store.list_reply_versions(key)
@@ -30,7 +33,7 @@ def snapshot_relations(store,keys):
             source=record.current.source
             if source not in keys:
                 contexts[source]=store.get_message(source)
-            if source not in records and source not in queue:queue.append(source)
+            if source not in queued:queue.append(source);queued.add(source)
     return {'records':records,'observations':observations,'versions':versions,'contexts':contexts,'runs':runs}
 
 
@@ -132,7 +135,8 @@ def add_business_replies(business,context,*,offset,period):
             return values[0] if len(values)==1 else '\n\n'.join(f'{i}. {value}' for i,value in enumerate(values,1))
         text=blocks(texts) if replies else 'Ответа нет'
         if not context['complete']:
-            text=text+'\n\n'+INCOMPLETE_REPLIES if replies else INCOMPLETE_REPLIES
+            warning=context.get('incomplete_warning',INCOMPLETE_REPLIES)
+            text=text+'\n\n'+warning if replies else warning
         return text,blocks(links) if replies else '—'
     retained=(0,1,2,3,4,5,7)
     business['Сообщения']=[(*(business['Сообщения'][0][i] for i in retained),'Ответы на сообщение','Ссылка на ответ'),

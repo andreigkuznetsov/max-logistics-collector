@@ -1,0 +1,260 @@
+"""Two bounded history traversals using the existing adapter and public Store API."""
+from dataclasses import asdict,replace
+from datetime import datetime,UTC,timedelta
+from pathlib import Path
+import argparse,hashlib,json,os,re,time
+from .access import session_gate
+from .experiment import ExperimentError
+
+CHECKPOINT_EVERY=100
+from .history_probe import _outside,load_probe_config
+from .history_reply_probe import ensure_reviewed_source,require_authenticated,AuthRequired
+from .max_browser import browser_session,message_key
+from .managed import managed_open
+from .period_trial import prepare as prepare_trial,snapshot,_json,_storage_uncertain
+from .private_files import private_directory,check_private
+from .reply_session import SafeReplyAdapter
+from .reply_diagnostics import ReplyDiagnostics
+from .reply_author import ReplyAuthorResolver
+from .reply_author_session import NoTextNavigation
+from .reply_ui import EDITOR_JS,DEFAULT_SETTINGS,assert_empty
+from .history_reply import confirm_relation
+from .storage import RequestedPeriod,MessageKey,MessageObservation,TextReading,ReplyReading
+from .terminal_catalog import CatalogSource
+from .message_register import message_link,_local,export_trial
+from .reply_reporting import snapshot_relations
+
+
+class HistoryDiagnostics(ReplyDiagnostics):
+    def failure(self,stage,error,page=None,timeline=None,node=None):
+        # No screenshot/attachment files; keep the full exception and buffered DOM evidence.
+        if page is not None and node is not None:
+            self.copy_state('failure_'+stage,page,node,menu_button=getattr(self,'menu_button',None))
+        return super().failure(stage,error)
+
+
+class HistoryAdapter(SafeReplyAdapter):
+    def _fields(self,node,**kwargs):
+        text,_,clock=super()._fields(node,**kwargs)
+        name=ReplyAuthorResolver(self).own_header(node)
+        return text,name,clock
+
+    def _copy_key(self,node):
+        require_authenticated(self.page)
+        capture=node.evaluate_handle('''n=>{
+          const events=[];
+          const take=e=>{const r=n.getBoundingClientRect(),t=e.target;
+            events.push({event:e.type,at:performance.now(),connected:n.isConnected,
+              inside:n.contains(t),tag:t?.tagName,classes:t?.className?.baseVal??t?.className,
+              x:e.clientX,y:e.clientY,card:{x:r.x,y:r.y,w:r.width,h:r.height},
+              menus:document.querySelectorAll('[role="menu"]').length});
+            if(events.length>32)events.shift();};
+          for(const type of ['pointerdown','pointerup','click','contextmenu'])document.addEventListener(type,take,true);
+          return {events,stop:()=>{for(const type of ['pointerdown','pointerup','click','contextmenu'])document.removeEventListener(type,take,true);}};
+        }''')
+        failure=None
+        try:return super()._copy_key(node)
+        except BaseException as error:
+            failure=error;raise
+        finally:
+            try:
+                capture.evaluate('c=>c.stop()')
+                self._event('native_copy_events',events=capture.evaluate('c=>c.events'))
+                capture.dispose()
+            except BaseException as error:
+                if failure is not None:failure.add_note('native_event_diagnostic_failed: '+type(error).__name__)
+                else:raise
+
+
+def prepare(root,browser_root,catalog_root,*,chat_id,chat_title,entry_link,first_link):
+    """Fresh empty Store, unchanged approved catalog snapshot; never copies old messages."""
+    cutoff=datetime.now(UTC).replace(second=0,microsecond=0)
+    period=RequestedPeriod('2000-01-01T00:00:00+00:00',cutoff)
+    prepare_trial(root,browser_root,period,chat_id,chat_title,'+03:00')
+    root=Path(root);info=json.loads((root/'trial.json').read_text())
+    _,contract,scope,_=load_probe_config(Path(browser_root))
+    if scope.chat_id!=chat_id:raise ExperimentError('full_history_scope_mismatch')
+    message_key(entry_link,contract.link_pattern,scope)
+    first=message_key(first_link,contract.link_pattern,scope)
+    _json(root/'full-scope.json',{'entry_link':entry_link,'first_key':asdict(first),
+        'first_evidence':'user_supplied_first_message','comparison_rule':'equal_stable_ID_sets_assume_no_gaps'})
+    source=Path(catalog_root);catalog_info=json.loads((source/'trial.json').read_text())
+    with managed_open(catalog_info['storage_id'],profile_dir=source/'control') as store:
+        terminals=store.list_terminals()
+        origin=store.list_terminal_imports()
+    if not terminals:raise ExperimentError('approved_catalog_required')
+    data=[asdict(t) for t in terminals];_json(root/'approved-catalog-snapshot.json',data)
+    _json(root/'catalog-origin.json',{'source_storage_id':catalog_info['storage_id'],'original_imports':origin})
+    with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        store.enable_reply_authors(root/'before-v2.sqlite3')
+        store.enable_terminal_catalog(root/'before-v3.sqlite3')
+        digest=hashlib.sha256((root/'approved-catalog-snapshot.json').read_bytes()).hexdigest()
+        plan=store.preview_terminal_import(CatalogSource('approved-catalog-snapshot.json',digest),tuple(enumerate(terminals,2)))
+        _json(root/'catalog-plan.json',plan.payload())
+        store.apply_terminal_import(plan,confirmation=plan.digest)
+        if store.list_terminals()!=terminals:raise ExperimentError('catalog_snapshot_mismatch')
+        store.enable_reply_relations(root/'before-v4.sqlite3')
+        proof=store.backup_to(root/'initial-verified.sqlite3',timeout=30)
+        _json(root/'initial-backup.json',asdict(proof))
+    return root
+
+
+def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=10000,quiet_limit=3,max_messages=10000):
+    if not 30<=budget_s<=7200 or not 1<=scroll_limit<=200 or not 100<=window_wait_ms<=10000 or not 1<=quiet_limit<=3 or not 1<=max_messages<=10000:
+        raise ExperimentError('full_history_limits')
+    ensure_reviewed_source(source_sha)
+    root=_outside(root);info=json.loads((root/'trial.json').read_text())
+    settings=json.loads((root/'full-scope.json').read_text())
+    for path in (root,root/'trial.json',root/'full-scope.json'):check_private(path)
+    if (root/'full-report.json').exists():raise ExperimentError('full_history_already_started_no_automatic_repeat')
+    browser_root=Path(info['browser_workspace']);config,contract,scope,offset=load_probe_config(browser_root)
+    check_private(browser_root/'browser-profile')
+    if scope.chat_id!=info['chat_id'] or config['chat_title']!=info['chat_title']:raise ExperimentError('full_history_scope_mismatch')
+    if offset.utcoffset(None)!=timedelta(hours=3) or info['ui_offset']!='+03:00':raise ExperimentError('full_history_ui_zone_changed')
+    fields=('message','day','text','clock','menu_button','chat_title','context_target','context_media')
+    contract=replace(contract,**{f:re.sub(r'\.svelte-[A-Za-z0-9_-]+','',getattr(contract,f)) for f in fields if getattr(contract,f) is not None},
+        timeline='.history .scrollListScrollable',author=None,calendar_year=None,max_scrolls=scroll_limit)
+    period=RequestedPeriod(info['requested_from'],info['requested_to'])
+    directory=root/'diagnostics';private_directory(directory,exclusive=True)
+    save=lambda name,value:_json(directory/name,value)
+    report={'source_sha':source_sha,'status':'prepared','stage':'admission','cutoff':period.requested_to.isoformat(),
+        'budget_s':budget_s,'scroll_limit':scroll_limit,'quiet_limit':quiet_limit,'window_wait_ms':window_wait_ms,
+        'max_messages':max_messages,'collected':0,'enriched':0,'windows':0,'run_ids':[],'coverage':'unknown',
+        'beginning_proven':False,'continuity_proven':False,'upper_boundary_proven':False,'browser_closed':False}
+    report.update(first_anchor_passes=[],passes=[],comparison_rule=settings['comparison_rule'],sets_equal=None)
+    persist=lambda:_json(root/'full-report.json',report)
+    persist();diag=HistoryDiagnostics(directory);diag.menu_button=contract.menu_button
+    start=time.monotonic();deadline=start+budget_s;page=None;active=None;quote_key=None;quote_saved=False;writes=0
+    windows=[];last_keys={};failure=None;final=None
+    try:
+      with session_gate(profile_dir=browser_root,mode='maintenance',timeout=0):
+       with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+        if info['run_ids']:raise ExperimentError('fresh_full_history_store_required')
+        def begin(stage):
+            nonlocal active
+            active=store.start_run(scope,'browser',period);info['run_ids'].append(active);report['run_ids'].append(active)
+            report['stage']=stage;_json(root/'trial.json',info);persist()
+        def recorded():
+            nonlocal writes
+            writes+=1;report['observations_saved']=writes
+            if writes%CHECKPOINT_EVERY==0:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise ExperimentError('collection_deadline')
+                proof=store.backup_to(directory/f'checkpoint-{writes}.sqlite3',timeout=min(30,remaining))
+                save(f'checkpoint-{writes}.json',asdict(proof))
+        def window(data):
+            keys=set(data['keys']);number=data['pass_number'];previous=last_keys.get(number,set());last_keys[number]=keys
+            state=adapter._timeline().evaluate('n=>({top:n.scrollTop,height:n.clientHeight,extent:n.scrollHeight,busy:n.getAttribute("aria-busy"),cards:n.querySelectorAll(".messageWrapper").length})')
+            windows.append({**data,'keys':[asdict(k) for k in data['keys']],'overlap':len(previous&keys),'layout':state,
+                'meaning':'observed_ID_overlap_not_complete_enumeration'})
+            report['windows']=len(windows);save('windows.json',windows);persist()
+            unknown=adapter._timeline().evaluate('''(root,selector)=>{
+                const nodes=[...root.querySelectorAll('.messageWrapper')].filter(n=>!n.matches(selector));
+                return {count:nodes.length,matches:nodes.slice(0,5).map(n=>({attributes:Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),html:n.outerHTML.slice(0,6000)}))};
+            }''',adapter.contract.message)
+            if unknown['count']:
+                save('unsupported-cards.json',unknown)
+                raise ExperimentError('unclassified_message_card')
+            if not data['stable']:return
+            if any(asdict(k)==settings['first_key'] for k in keys):
+                anchor=MessageKey(**settings['first_key']);anchor_time=_local(store.get_message(anchor),offset)
+                if any(_local(store.get_message(k),offset)<anchor_time for k in keys):
+                    raise ExperimentError('user_first_anchor_time_conflict')
+                return 'user_first_message_anchor_reached'
+        with browser_session(browser_root/'browser-profile','https://web.max.ru',deadline=deadline) as page:
+          try:
+            require_authenticated(page)
+            state=page.evaluate(EDITOR_JS,DEFAULT_SETTINGS);assert_empty(state,configured=bool(state['global_editor_count']))
+            adapter=HistoryAdapter(page,contract,scope,period,offset,expected_title=config['chat_title'],deadline=deadline,
+                scroll_limit=scroll_limit,diagnostics=diag,ui_zone='Europe/Moscow',quiet_limit=quiet_limit,
+                transition_wait_ms=window_wait_ms,window_observer=window)
+            adapter.card_limit=max_messages
+            nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),initial_transitions=1,save=lambda v:save('navigation.json',v))
+            report['stage']='navigation';persist();nav.open(settings['entry_link']);adapter.deadline=deadline
+            pass_sets=[];unique=set()
+            for number in (1,2):
+                if number==2:
+                    nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save('second-navigation.json',v))
+                    nav.open(settings['entry_link']);adapter.deadline=deadline
+                begin(f'collection_{number}');seen=set()
+                for observation in adapter.read_pass(number):
+                    unique.add(observation.key)
+                    if len(unique)>max_messages:raise ExperimentError('full_history_message_limit')
+                    store.observe(active,observation.key.source_message_id,observation)
+                    recorded()
+                    seen.add(observation.key);report['collected']=len(unique);report['last_saved_message']=observation.key.source_message_id;persist()
+                report['passes'].append({'number':number,'count':len(seen),'stop':adapter.pass_stops.get(number),'newest_stop':getattr(adapter,'newest_stop',None)})
+                if adapter.pass_stops.get(number)=='user_first_message_anchor_reached':
+                    report['first_anchor_passes'].append(number);report['beginning_proven']=True
+                    report['beginning_evidence']='user_first_ID_fresh_link_seen_in_stable_traversal_window'
+                store.finish_run(active,'succeeded',coverage_status='unknown');active=None;pass_sets.append(seen);persist()
+            report['sets_equal']=pass_sets[0]==pass_sets[1]
+            save('pass-comparison.json',{'sets_equal':report['sets_equal'],'only_first':[asdict(k) for k in pass_sets[0]-pass_sets[1]],'only_second':[asdict(k) for k in pass_sets[1]-pass_sets[0]]})
+            saved=snapshot(store,info['run_ids']);begin('authors_and_quotes');outcomes=[]
+            keys=sorted(saved['messages'],key=lambda k:(_local(saved['messages'][k],offset),k.source_message_id),reverse=True)
+            for index,key in enumerate(keys,1):
+                quote_key=None;quote_saved=False
+                adapter._budget();require_authenticated(page);assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
+                nav=NoTextNavigation(adapter,deadline=min(deadline,time.monotonic()+30),save=lambda v:save(f'enrich-navigation-{index}.json',v))
+                nav.open(message_link(key));adapter.deadline=deadline
+                current=store.get_message(key).current_version;text=current.text;unknown=None
+                if not current.author_name:
+                    result=ReplyAuthorResolver(adapter,save=lambda n,v:save(f'enrich-{index}-{n}',v)).resolve(key,text)
+                    unknown=result.unknown_reason
+                    if result.author:
+                        store.observe(active,'author-'+key.source_message_id,MessageObservation(key,datetime.now(UTC),TextReading('absent'),result.author));recorded()
+                quote_key=key
+                result=confirm_relation(adapter,key,text,guard=lambda:require_authenticated(page),save=lambda n,v:save(f'quote-{index}-{n}',v))
+                assert_empty(page.evaluate(EDITOR_JS,DEFAULT_SETTINGS))
+                state='failed' if result['state']=='unresolved' else result['state']
+                store.observe_reply(active,key.source_message_id,ReplyReading(key,datetime.now(UTC),state,result['source'],result['reason'] if state=='failed' else None,source_sha))
+                quote_saved=True
+                recorded()
+                outcomes.append({'message':key.source_message_id,'author_unknown_reason':unknown,'reply_state':state})
+                report['enriched']=index;save('enrichment.json',outcomes);persist()
+            store.finish_run(active,'succeeded',coverage_status='unknown');active=None
+            report['status']='processing_finished_pending_verification'
+          except BaseException as error:
+            if not _storage_uncertain(error):
+                if active is None:begin(report['stage'])
+                if quote_key is not None and not quote_saved:
+                    store.observe_reply(active,'failure-'+quote_key.source_message_id,ReplyReading(quote_key,datetime.now(UTC),'failed',reason=type(error).__name__,source_sha=source_sha))
+                store.finish_run(active,'failed',error_code=type(error).__name__,coverage_status='unknown');active=None
+            diag.failure(report['stage'],error);raise
+        report['browser_closed']=True
+    except BaseException as error:
+        failure=error;report.update(status='stopped',failed_stage=report['stage'],error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error),auth_required=isinstance(error,AuthRequired) or str(error)=='manual_auth_required')
+        if page is not None:
+            try:report['browser_closed']=page.is_closed()
+            except BaseException:pass
+    finally:
+        report['elapsed_s']=time.monotonic()-start;persist()
+    try:
+      if not report.get('storage_uncertain') and info['run_ids']:
+        report['stage']='final_backup_and_reopen';persist()
+        with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+          saved=snapshot(store,info['run_ids']);limit=max(1000,2*len(saved['messages']))
+          final=(saved,snapshot_relations(store,tuple(saved['messages']),max_nodes=limit))
+          proof=store.backup_to(root/'final-verified.sqlite3',timeout=30);_json(root/'final-backup.json',asdict(proof))
+        with managed_open(info['storage_id'],profile_dir=root/'control') as store:
+          reopened=(snapshot(store,info['run_ids']),snapshot_relations(store,tuple(final[0]['messages']),max_nodes=limit))
+          if reopened!=final:raise ExperimentError('full_history_public_reopen_mismatch')
+        report['reopen_verified']=True
+        if failure is None:report.update(status='finished_bounded_unknown',stage='finished')
+        else:report['stage']=report['failed_stage']
+        persist()
+    except BaseException as error:
+        report.update(status='stopped',failed_stage='final_backup_and_reopen',error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error))
+        diag.failure('final_backup_and_reopen',error);persist()
+    return report,final
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(allow_abbrev=False);parser.add_argument('--root',type=Path,required=True);parser.add_argument('--source-sha',required=True)
+    args=parser.parse_args(argv)
+    if os.environ.get('DEBUG') or os.environ.get('PWDEBUG'):raise ExperimentError('debug_logging_forbidden')
+    report,_=execute(args.root,source_sha=args.source_sha)
+    print(json.dumps({k:report[k] for k in ('status','collected','enriched','coverage','browser_closed')}))
+    return 0 if report['status']=='finished_bounded_unknown' else 1
+
+if __name__=='__main__':raise SystemExit(main())

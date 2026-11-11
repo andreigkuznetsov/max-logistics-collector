@@ -63,6 +63,15 @@ class ReplyAuthorResolver:
         finally:
             for element in elements:element.dispose()
 
+    def expected_text(self,node,text):
+        if text is not None:return self.text(node)
+        elements=node.query_selector_all(self.a.contract.text)
+        try:
+            if elements:raise ExperimentError('author_target_changed')
+            return None
+        finally:
+            for element in elements:element.dispose()
+
     def find(self,key,text,*,allow_scroll=True,diagnostic_prefix=''):
         """Text narrows work only; each matching card must yield its full fresh key."""
         while True:
@@ -70,16 +79,18 @@ class ReplyAuthorResolver:
             timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
             selected=[];keep=None
             try:
-                if len(nodes)>100:raise ExperimentError('author_card_limit')
+                if len(nodes)>getattr(self.a,'card_limit',100):raise ExperimentError('author_card_limit')
                 for node in nodes:
                     matches=node.query_selector_all(self.a.contract.text)
                     try:
-                        if not any(value.inner_text()==text for value in matches):continue
+                        if text is None:
+                            if matches:continue
+                        elif not any(value.inner_text()==text for value in matches):continue
                     finally:
                         for value in matches:value.dispose()
-                    if self.text(node)!=text:continue
+                    if text is not None and self.text(node)!=text:continue
                     candidate=self.a._copy_key(node)
-                    if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
+                    if not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
                         raise ExperimentError('author_target_changed')
                     if candidate==key:selected.append(node)
                 self.save(diagnostic_prefix+'lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
@@ -135,11 +146,14 @@ class ReplyAuthorResolver:
             self.safe();node=self.find(key,text)
             name=self.own_header(node)
             if name:
-                if not node.evaluate('n=>n.isConnected') or self.text(node)!=text:
+                if not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
                     raise ExperimentError('author_target_changed')
                 self.safe()
                 self.confirm_author_target(node,key,text,own_name=name)
                 return AuthorResult(AuthorReading(name,'message_header'))
+            if text is None:
+                self.safe()
+                return AuthorResult(None,'own_text_absent_for_safe_reply_author_check')
             # Repeat identity immediately before native Reply input.
             if self.a._copy_key(node)!=key:raise ExperimentError('author_target_changed')
             self.safe()

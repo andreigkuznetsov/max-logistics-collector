@@ -80,7 +80,8 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
             arg={'timeline':adapter.contract.timeline,'marker':TARGET_BUBBLE},timeout=adapter._budget())
         buttons=node.query_selector_all(QUOTE_SELECTOR)
         try:
-            if len(buttons)!=1 or not node.evaluate('n=>n.isConnected') or resolver.text(node)!=text:
+            current_text=resolver.expected_text(node,text)
+            if len(buttons)!=1 or not node.evaluate('n=>n.isConnected') or current_text!=text:
                 raise ExperimentError('reply_relation_target_changed_before_input')
             guard();resolver.safe()
             recheck_reply(resolver,node,key,text,evidence)

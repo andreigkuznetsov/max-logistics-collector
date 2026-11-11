@@ -1,5 +1,8 @@
 # Техническая документация
 
+Подготавливаемый PR #60: [интеграция ограниченного обхода истории](pr60-integration.md),
+целевые synthetic-проверки и обязательный ранний общий аудит #82.
+
 Актуальная сводка: [статус реализации, доказательства и ограничения](implementation-status.md).
 [Договор MVP](analytics-reporting-requirements.md#требования-mvp),
 [матрица требований](mvp-requirements-status.md), [порядок PR](integration-plan.md),
