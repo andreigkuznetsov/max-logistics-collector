@@ -58,10 +58,13 @@ Store согласованы; открытые вопросы будущей к�
 [самодостаточные доказательства](audits/2026-11-11-audit-79-evidence.md) и
 [source inventory](audits/2026-11-11-audit-79-source-inventory.json).
 Проверен exact7f11ffe3ab3017e7f1e0613a7fa5678a402b4fae относительно mainfb2be96.
-Проверка завершена с новым блокером [#80/P2](https://github.com/andreigkuznetsov/max-logistics-collector/issues/80):
-после финального reply-key copy перед quote click отсутствует повторный safety guard.
-Условие аудита для merge #59 ещё не выполнено; результаты/остаток/история записаны
-в журнале. Это аудит фиксированного кандидата, v4 пока не интегрирована в main.
+Исходная проверка7f11 выявила [#80/P2](https://github.com/andreigkuznetsov/max-logistics-collector/issues/80).
+[Независимая перепроверка исправления](audits/2026-11-11-audit-79-issue-80-verification.md)
+на7a5ba199123af7ded5d2d3fa447c5806fadac251 подтверждает устранение #80 и выполнение
+условия общего аудита #79 для merge #59. Исходный отчёт/результаты7f11 сохранены,
+новые доказательства и точка отсчёта отдельно записаны в журнале. Open Issue и
+разрешение merge — отдельные состояния; merge не выполнялся. Это проверенный
+кандидат: v4 пока не интегрирована в main.
 
 Обязательные правила: [AGENTS.md](../AGENTS.md), [ревью и аудит](review-process.md),
 [журнал аудитов](audit-log.md), [переносимый шаблон нового проекта](project-start-template.md).
