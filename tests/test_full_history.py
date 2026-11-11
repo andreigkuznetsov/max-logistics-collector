@@ -34,8 +34,11 @@ def setup(scenario,monkeypatch):
         with native(*args,**kwargs) as page:
             script=r"""document.addEventListener('DOMContentLoaded',()=>{
               const root=document.querySelector('.history .scrollListContent');
+              root.querySelectorAll(':scope > .day').forEach(n=>n.remove());
               const day=document.createElement('div');day.className='day';day.textContent='2026-11-01';root.prepend(day);
               document.querySelectorAll('.history .messageWrapper').forEach((c,i)=>{
+                const own=c.querySelector('.bubble');
+                own.querySelectorAll(':scope > .meta,:scope > .bubbleContent > .meta').forEach(n=>n.remove());
                 const meta=document.createElement('div');meta.className='meta';meta.innerHTML='<span class="text">09:0'+[1,0,2][i]+'</span>';c.querySelector('.bubble').append(meta);
                 if(!c.querySelector('.bubbleContent > .header')){const h=document.createElement('div');h.className='header';h.innerHTML='<span class="name">Synthetic author</span>';c.querySelector('.bubbleContent').prepend(h);}
               });

@@ -14,9 +14,9 @@ def owned_menu(adapter,mode='normal'):
       const card=document.querySelectorAll('.history .messageWrapper')[1];
       const trigger=card.querySelector('.messageControls button:not([aria-label])');
       trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls','');trigger.setAttribute('aria-expanded','false');
-      document.addEventListener('click',e=>{
-        if(!trigger.contains(e.target))return;
-        e.stopImmediatePropagation();
+      // The selected trigger owns the popup effect after native capture.
+      trigger.onclick=e=>{
+        window.sourceInputs++;
         const box=document.createElement('div');box.innerHTML=markup;
         const dialog=box.firstElementChild;document.body.append(dialog);dialog.showPopover();
         trigger.setAttribute('aria-controls',mode==='wrong_id'?'unrelated-id':dialog.id);trigger.setAttribute('aria-expanded','true');
@@ -33,7 +33,7 @@ def owned_menu(adapter,mode='normal'):
         if(mode==='auth'){const n=document.createElement('input');n.type='password';document.body.append(n);}
         if(mode==='draft')document.querySelector('[data-lexical-editor]').textContent='USER DRAFT';
         if(mode==='target_lost')card.replaceWith(card.cloneNode(true));
-      },true);
+      };
       document.addEventListener('keydown',e=>{
         if(e.key==='Escape')for(const d of document.querySelectorAll('[role=dialog][popover=manual]')){
           window.ownedDialogCloses++;d.hidePopover();d.remove();trigger.setAttribute('aria-controls','');trigger.setAttribute('aria-expanded','false');
@@ -168,3 +168,18 @@ def test_same_copy_label_in_message_does_not_escape_owned_menu(setup):
         assert copy_source(a).source_message_id=='SOURCE'
         assert a.page.evaluate('window.copyItemInputs')==1
         assert a.page.evaluate('window.sourceInputs')==1
+
+
+def test_popover_without_completed_native_witness_is_not_owned(setup):
+    with local(setup,recovery=True) as (a,*rest):
+        owned_menu(a)
+        a.page.evaluate("""()=>{
+          const trigger=document.querySelectorAll('.history .messageWrapper')[1].querySelector('.messageControls button:not([aria-label])');
+          document.addEventListener('click',e=>{
+            if(trigger.contains(e.target)){e.stopImmediatePropagation();trigger.onclick(e);}
+          },true);
+        }""")
+        with pytest.raises(Exception,match='foreign_dialog|copy_native_input_state_unconfirmed'):copy_source(a)
+        assert a.page.evaluate('window.copyItemInputs')==0
+        assert a.page.evaluate('window.sourceInputs')==1
+        assert a.page.evaluate('window.ownedDialogCloses')==0

@@ -1,5 +1,9 @@
 # Local link failures and preliminary records
 
+Актуальная [интеграция62кmainпосле60](pr62-integration.md): сохранены guards71–73/80,
+исправлена потеря StorageError при cleanup; требуется independentreview и общий84.
+Ниже исходный scope/история, не результат новогоMAX.
+
 Atomic follow-up to PR60, Issue61. This step does not run MAX, change exports,
 change message/reply classification, or investigate every historical timeout.
 

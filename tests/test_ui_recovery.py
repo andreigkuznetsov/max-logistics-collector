@@ -52,17 +52,18 @@ def install(adapter,failures=0,*,quote_fail=False,empty_name=False,replace=False
     adapter.page.evaluate(r"""c=>{
       window.badMenuCount=1;window.sourceInputs=0;window.replyInputs=0;window.closeInputs=0;
       const cards=[...document.querySelectorAll('.history .messageWrapper')];
-      document.addEventListener('click',e=>{
-        const card=e.target.closest('.messageWrapper');
-        const dots=e.target.closest('.messageControls button:not([aria-label])');
-        if(card===cards[1]&&dots){
-          window.sourceInputs++;
-          if(window.sourceInputs<=c.failures){
-            e.preventDefault();e.stopImmediatePropagation();
-            if(c.auth){const p=document.createElement('input');p.type='password';document.body.append(p);}
-          }
+      // Native ownership is captured before the selected trigger's handler.
+      const source=cards[1].querySelector('.messageControls button:not([aria-label])');
+      const openSource=source.onclick;
+      source.onclick=e=>{
+        window.sourceInputs++;
+        if(window.sourceInputs<=c.failures){
+          e.preventDefault();
+          if(c.auth){const p=document.createElement('input');p.type='password';document.body.append(p);}
+          return;
         }
-      },true);
+        return openSource.call(source,e);
+      };
       // Actual MAX evidence has role=menu; add that contract to this synthetic
       // menu and native Escape behavior, not a synthetic locator alternative.
       document.addEventListener('click',()=>{

@@ -17,20 +17,24 @@ from max_logistics_collector.private_files import private_directory
 
 
 def install_failure(page,mode,title):
+    # Let main's document-level native ownership witness observe the trusted
+    # event; the selected target's handler then fails to open its copy item.
     page.evaluate("""([mode,title])=>{
       window.badMenuCount=0;window.copiedCards=[];
       document.addEventListener('click',e=>{
         const card=e.target.closest('.messageWrapper');
-        if(!card||!e.target.closest('.messageControls'))return;
-        window.copiedCards.push(card.getAttribute('data-key'));
-        if(card===document.querySelectorAll('.history .messageWrapper')[1]&&!window.badMenuCount){
-          window.badMenuCount++;e.preventDefault();e.stopImmediatePropagation();
-          if(mode==='draft')document.querySelector('[data-lexical-editor]').textContent='USER DRAFT';
-          if(mode==='menu'){const m=document.createElement('div');m.role='menu';m.textContent='Unknown menu';document.body.append(m);}
-          if(mode==='auth'){const n=document.createElement('input');n.type='password';document.body.append(n);}
-          if(mode==='chat')document.querySelector(title).textContent='OTHER CHAT';
-        }
+        if(card&&e.target.closest('.messageControls'))window.copiedCards.push(card.getAttribute('data-key'));
       },true);
+      const card=document.querySelectorAll('.history .messageWrapper')[1];
+      const trigger=card.querySelector('.messageControls button'),open=trigger.onclick;
+      trigger.onclick=e=>{
+        if(window.badMenuCount)return open.call(trigger,e);
+        window.badMenuCount++;e.preventDefault();
+        if(mode==='draft')document.querySelector('[data-lexical-editor]').textContent='USER DRAFT';
+        if(mode==='menu'){const m=document.createElement('div');m.role='menu';m.textContent='Unknown menu';document.body.append(m);}
+        if(mode==='auth'){const n=document.createElement('input');n.type='password';document.body.append(n);}
+        if(mode==='chat')document.querySelector(title).textContent='OTHER CHAT';
+      };
     }""",[mode,title])
 
 
@@ -272,3 +276,15 @@ def test_legacy_without_handler_still_stops_at_failed_middle_menu(setup):
         assert len(store.list_run_observations(run))==1
         assert adapter.page.evaluate('window.copiedCards')==['REPLY','SOURCE']
         assert not handler.journal.pending()
+
+
+def test_unwitnessed_native_input_is_not_eligible_for_preliminary_continue(setup):
+    with local(setup) as (adapter,handler,store,run,root,progress):
+        adapter.page.evaluate("""()=>document.addEventListener('click',e=>{
+          if(e.target.closest('[data-key=SOURCE] .messageControls')){
+            e.preventDefault();e.stopImmediatePropagation();
+          }
+        },true)""")
+        with pytest.raises(Exception,match='copy_menu_open_result_uncertain'):collect(adapter,store,run)
+        assert not handler.journal.pending()
+        assert {o.key.source_message_id for o in store.list_run_observations(run)}=={'REPLY'}

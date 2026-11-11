@@ -148,7 +148,7 @@ class ReplyAuthorResolver:
         finally:
             for node in current:node.dispose()
 
-    def find(self,key,text,*,allow_scroll=True,expected_time=None,match_saved_text=True):
+    def find(self,key,text,*,allow_scroll=True,expected_time=None,match_saved_text=True,diagnostic_prefix=''):
         """Text narrows work only; each matching card must yield its full fresh key."""
         minute=None
         if type(match_saved_text) is not bool:raise ValueError('lookup_text_filter_boolean_required')
@@ -166,7 +166,7 @@ class ReplyAuthorResolver:
         while True:
             self.safe();self.a._budget()
             timeline=self.a._timeline();nodes=timeline.locator(self.a.contract.message).element_handles()
-            selected=[];keep=None;text_candidates=[];candidate_texts={}
+            selected=[];keep=None;self.lookup_key_checks=0;text_candidates=[];candidate_texts={}
             try:
                 if len(nodes)>getattr(self.a,'card_limit',100):raise ExperimentError('author_card_limit')
                 include_text=text is not None or not match_saved_text
@@ -191,6 +191,7 @@ class ReplyAuthorResolver:
                         'identity_checks_passed':False,'matches_expected':False,'budget_before':budget_snapshot(self.a)}
                     try:
                         if minute:self._same_lookup_card(node,time_candidates[node],live_text)
+                        self.lookup_key_checks+=1
                         candidate=self.a._copy_key(node);result['obtained_key']=asdict(candidate)
                         if minute:self._same_lookup_card(node,time_candidates[node],live_text)
                         elif not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
@@ -205,7 +206,7 @@ class ReplyAuthorResolver:
                         except BaseException as diagnostic:
                             if candidate_error is None:raise
                             candidate_error.add_note('candidate_diagnostic_failed: '+type(diagnostic).__name__)
-                self.save('lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
+                self.save(diagnostic_prefix+'lookup.json',{'card_count':len(nodes),'matched_key_count':len(selected),
                     'match_saved_text':match_saved_text,
                     'expected_ui_minute':minute.isoformat() if minute else None,
                     'time_candidate_count':len(time_candidates) if minute else None,
@@ -235,8 +236,11 @@ class ReplyAuthorResolver:
                     elif recovery:raise UIUnsafe('lookup_cleanup_unconfirmed') from cleanup
                     else:raise
             if not allow_scroll:
-                from .ui_recovery import UIExhausted
-                raise UIExhausted('message_lookup',1)
+                if getattr(self.a,'recovery_enabled',False):
+                    from .ui_recovery import UITargetLost,UIExhausted
+                    if diagnostic_prefix:raise UITargetLost('message_lookup_target_changed',1)
+                    raise UIExhausted('message_lookup',1)
+                raise ExperimentError('author_target_changed')
             # Existing navigation/scroll machinery, bounded by the adapter's
             # shared wall and scroll budgets. No history-completeness inference.
             if getattr(self.a,'recovery_enabled',False):
@@ -261,6 +265,26 @@ class ReplyAuthorResolver:
         self.save('own-header.json',value)
         return value['name'] or None
 
+    def confirm_author_target(self,node,key,text,*,own_name=None,expected_time=None):
+        """Re-enumerate and recopy after reading; text/DOM identity are not keys.
+
+        Keep the old reference only as an identity witness. All fresh fields and
+        input use the newly resolved handle, and no neighbour/replacement is
+        accepted after the Reply boundary. Recheck diagnostics stay separate.
+        """
+        fresh=self.find(key,text,allow_scroll=False,diagnostic_prefix='author-recheck-',expected_time=expected_time)
+        try:
+            if not node.evaluate('(old,current)=>old.isConnected&&old===current',fresh):
+                raise ExperimentError('author_target_changed')
+            if own_name is not None and self.own_header(fresh)!=own_name:
+                raise ExperimentError('author_target_changed')
+            self.safe()
+            self.a._budget()
+            self.save('author-association.json',{'key':asdict(key),
+                'fresh_full_key_reconfirmed':True,'same_physical_card':True,
+                'own_header_reconfirmed':own_name is not None})
+        finally:fresh.dispose()
+
     def resolve(self,key,text,*,force_panel=False,expected_time=None):
         if getattr(self.a,'recovery_enabled',False):return self._resolve_recovering(key,text,force_panel,expected_time)
         node=None;panel=None
@@ -271,6 +295,7 @@ class ReplyAuthorResolver:
                 if not node.evaluate('n=>n.isConnected') or self.expected_text(node,text)!=text:
                     raise ExperimentError('author_target_changed')
                 self.safe()
+                self.confirm_author_target(node,key,text,own_name=name,expected_time=expected_time)
                 return AuthorResult(AuthorReading(name,'message_header'))
             if text is None:
                 self.safe()
@@ -297,8 +322,8 @@ class ReplyAuthorResolver:
                 # A click exception has an unknown outcome and is never retried.
                 button.click(timeout=self.a._budget())
             finally:button.dispose()
-            # The source handle must never cross the Reply/close UI boundary.
-            node.dispose();node=None
+            # Retain only an identity witness across the Reply/close boundary;
+            # confirm_author_target re-enumerates before any new source input.
             panel=self.page.locator(self.settings['composer']).locator(self.settings['panel'])
             panel.wait_for(state='visible',timeout=self.a._budget())
             root=self.page.locator(self.settings['composer']).element_handle()
@@ -314,9 +339,11 @@ class ReplyAuthorResolver:
                 quote=panel.locator(':scope > .content')
                 if quote.count()!=1 or read_quote_text(quote).strip()!=text.strip():raise
                 self.close(panel,expected_quote=text)
+                self.confirm_author_target(node,key,text,expected_time=expected_time)
                 return AuthorResult(None,'reply_name_absent')
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
             self.close(panel,expected_quote=text,expected_name=reading['name'])
+            self.confirm_author_target(node,key,text,expected_time=expected_time)
             return AuthorResult(AuthorReading(reading['name'],'reply_panel'))
         except BaseException:
             # Capture before the outer browser owner closes. Never clean an
@@ -377,16 +404,29 @@ class ReplyAuthorResolver:
             if quote.count()!=1 or read_quote_text(quote).strip()!=text.strip():
                 raise UIUnsafe('reply_panel_association_lost')
             return True
+        def confirm_final(own_name=None):
+            nonlocal identity_confirmed
+            identity_confirmed=False
+            try:self.confirm_author_target(node,key,text,own_name=own_name,expected_time=expected_time)
+            except ExperimentError as error:
+                if str(error)!='author_target_changed':raise
+                raise UITargetLost('author_target_changed',1,error) from error
+            identity_confirmed=True
         try:
             self.safe();node=self.find(key,text,expected_time=expected_time);identity_confirmed=True
             header={}
             def read_header():header['name']=self.own_header(node)
             run_ui(self.a,'author_header',read_header,lambda wait:header if 'name' in header else None,lambda error:self.safe())
             name=header['name']
-            if name and not force_panel:return AuthorResult(AuthorReading(name,'message_header'))
+            if name and not force_panel:
+                confirm_final(own_name=name)
+                return AuthorResult(AuthorReading(name,'message_header'))
             if text is None:
                 from .reply_causality import resolve_textless
-                return resolve_textless(self,key,node)
+                confirm_final()
+                result=resolve_textless(self,key,node)
+                if result.author is not None:confirm_final()
+                return result
             if self.a._copy_key(node)!=key:raise UITargetLost('reply_target',1)
             from .ui_recovery import InputEvidence
             input_evidence=InputEvidence(node,'.messageControls button[aria-label]')
@@ -411,7 +451,7 @@ class ReplyAuthorResolver:
                     input_evidence.require_retry_safe();self.safe()
             run_ui(self.a,'reply_open',open_reply,panel_probe,restore_open)
             input_evidence.close();input_evidence=None
-            node.dispose();node=None
+            # Retain only the identity witness until final full-key recheck.
             def name_probe(wait_ms=0):
                 import time
                 end=time.monotonic()+wait_ms/1000
@@ -426,6 +466,7 @@ class ReplyAuthorResolver:
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
             self.close(panel,expected_quote=text,expected_name=reading['name'],expected_panel=panel_identity)
             owned=False
+            confirm_final()
             return AuthorResult(AuthorReading(reading['name'],'reply_panel'))
         except UIExhausted as error:
             # Keep text/link; only close a panel proven to be ours.

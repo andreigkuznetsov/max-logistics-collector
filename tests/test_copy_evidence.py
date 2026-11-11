@@ -29,8 +29,8 @@ def test_before_after_popup_actual_native_target_and_returned_key(setup):
         assert native['returned_full_key']['source_message_id']==key.source_message_id
         # The shared fixture's existing capture handler stops propagation of
         # the control click, while its visible effect/key are still confirmed.
-        assert native['summary']['completed_primary_cycles']==1
-        assert native['summary']['capture_sequence_status']=='unconfirmed_from_capture'
+        assert native['summary']['completed_primary_cycles']==2
+        assert native['summary']['capture_sequence_status']=='complete_observed_cycles'
         assert all(e['trusted'] and e['input_target'] for e in native['events'])
 
 def test_missing_item_and_owned_recovery_keep_original_cause(setup):

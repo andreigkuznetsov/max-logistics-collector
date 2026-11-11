@@ -471,7 +471,7 @@ class BrowserAdapter:
                 require_authenticated(self.page);safe_copy();check_target()
                 if name in ('controls_click','context_click'):
                     copy_guard.reset()
-                    interaction.evaluate('s=>{s.inputStarted=false;s.inputCompleted=false;s.trigger=null;}')
+                    interaction.evaluate('s=>{s.inputStarted=false;s.inputCompleted=false;s.trigger=null;s.ownedPointer=false;s.ownedClick=false;s.error=null;}')
             observed=name in ('controls_click','context_click','copy_action_click','copy_action_visible')
             from .copy_evidence import record
             if observed and name!='copy_action_visible' and self.diagnostics is not None:
@@ -561,7 +561,10 @@ class BrowserAdapter:
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
-                buttons = target.locator(self.contract.menu_button)
+                # Syntax was checked with native querySelectorAll before input.
+                # Force CSS here as well: no Playwright engine chaining / XPath
+                # may escape this pinned card while a locator is re-resolved.
+                buttons = target.locator('css=' + self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
                 # removes its controls. All slices come from the SAME deadline.
                 attempt_deadline = time.monotonic() + remaining() / (1 if self.recovery_enabled else (3-attempt)) / 1000
@@ -582,10 +585,18 @@ class BrowserAdapter:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
                     action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
+                    ownership_error = interaction.evaluate('state => state.error')
+                    if ownership_error:
+                        raise ExperimentError(ownership_error)
+                    if not interaction.evaluate('state => state.ownedClick'):
+                        raise ExperimentError('copy_menu_open_result_uncertain')
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_controls_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 except BrowserError as error:
+                    ownership_error = interaction.evaluate('state => state.error')
+                    if ownership_error:
+                        raise ExperimentError(ownership_error) from None
                     check_target()
                     if buttons.count() > 1:
                         raise ExperimentError('menu_trigger_not_unique') from None
@@ -628,26 +639,84 @@ class BrowserAdapter:
                 media_context=node.evaluate('(n,s)=>n.querySelector(s)!==null',self.contract.context_media)
                 if media_context:use_controls=False
             self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
-            interaction = node.evaluate_handle('''(node, selector) => {
-                const state = {inputStarted: false,inputCompleted:false,trigger:null};
-                const input = event => {
-                    const button = event.target instanceof Element && (selector ? event.target.closest(selector) : event.target);
-                    if (button && node.contains(button)){
-                        state.inputStarted=true;
-                        if(event.type==='pointerdown')state.trigger=button;
-                        if((event.type==='click'||event.type==='pointerup')&&state.trigger===button)state.inputCompleted=true;
-                    }
-                };
-                node.addEventListener('pointerdown', input, true);
-                node.addEventListener('pointerup', input, true);
-                node.addEventListener('click', input, true);
-                state.stop = () => {
-                    node.removeEventListener('pointerdown', input, true);
-                    node.removeEventListener('pointerup', input, true);
-                    node.removeEventListener('click', input, true);
-                };
-                return state;
-            }''', self.contract.menu_button if use_controls else None)
+            if use_controls:
+                stage = 'menu_trigger_selector'
+                selector_error = node.evaluate('''(node, {selector, message}) => {
+                    try { node.querySelectorAll(selector); }
+                    catch { return 'invalid_menu_trigger_selector'; }
+                    try { node.matches(message); }
+                    catch { return 'invalid_message_selector'; }
+                    return null;
+                }''', {'selector': self.contract.menu_button, 'message': self.contract.message})
+                if selector_error:
+                    raise ExperimentError(selector_error)
+                root = timeline.element_handle()
+                try:
+                    interaction = node.evaluate_handle('''(node, {selector, message, token, root}) => {
+                        const state = {inputStarted: false, ownedPointer: false, ownedClick: false, inputCompleted: false, trigger: null, error: null};
+                        // Capture before descendant handlers. A locator may
+                        // rerender between our last check and native input;
+                        // never let that input activate a different card.
+                        const input = event => {
+                            if (state.ownedClick || !event.isTrusted) return;
+                            state.inputStarted = true;
+                            const pinned = root.querySelectorAll('[data-e1-copy-target="' + token + '"]');
+                            const cards = [...root.querySelectorAll(message)];
+                            const buttons = node.querySelectorAll(selector);
+                            const path = event.composedPath();
+                            let error = state.error;
+                            if (!node.isConnected || !root.isConnected || !root.contains(node))
+                                error ||= 'message_target_lost';
+                            else if (pinned.length !== 1 || pinned[0] !== node || !cards.includes(node))
+                                error ||= 'message_target_not_unique';
+                            else if (buttons.length !== 1)
+                                error ||= 'menu_trigger_not_unique';
+                            else if (!path.includes(buttons[0]) || !node.contains(buttons[0]) ||
+                                     cards.some(card => card !== node && node.contains(card) && path.includes(card)))
+                                error ||= 'menu_trigger_not_owned';
+                            if (error) {
+                                state.error = state.ownedPointer ? 'copy_menu_open_result_uncertain' : error;
+                                event.preventDefault();
+                                event.stopImmediatePropagation();
+                            } else if (event.type === 'pointerdown') {
+                                state.ownedPointer = true; state.trigger = buttons[0];
+                            } else if (event.type === 'click') {
+                                state.ownedClick = true; state.inputCompleted = true;
+                            }
+                        };
+                        document.addEventListener('pointerdown', input, true);
+                        document.addEventListener('click', input, true);
+                        state.stop = () => {
+                            document.removeEventListener('pointerdown', input, true);
+                            document.removeEventListener('click', input, true);
+                        };
+                        return state;
+                    }''', {'selector': self.contract.menu_button, 'message': self.contract.message,
+                          'token': token, 'root': root})
+                finally:
+                    root.dispose()
+            else:
+                interaction = node.evaluate_handle('''(node, selector) => {
+                    const state = {inputStarted: false,inputCompleted:false,trigger:null};
+                    const input = event => {
+                        if (!event.isTrusted) return;
+                        const button = event.target instanceof Element && (selector ? event.target.closest(selector) : event.target);
+                        if (button && node.contains(button)){
+                            state.inputStarted=true;
+                            if(event.type==='pointerdown')state.trigger=button;
+                            if((event.type==='click'||event.type==='pointerup')&&state.trigger===button)state.inputCompleted=true;
+                        }
+                    };
+                    node.addEventListener('pointerdown', input, true);
+                    node.addEventListener('pointerup', input, true);
+                    node.addEventListener('click', input, true);
+                    state.stop = () => {
+                        node.removeEventListener('pointerdown', input, true);
+                        node.removeEventListener('pointerup', input, true);
+                        node.removeEventListener('click', input, true);
+                    };
+                    return state;
+                }''', self.contract.menu_button if use_controls else None)
             runner=None
             if self.recovery_enabled:
                 from .ui_recovery import run_ui,UIFieldUnavailable,UIUnsafe,UITargetLost,UIExhausted,recoverable
@@ -685,7 +754,14 @@ class BrowserAdapter:
                     except ExperimentError as error:
                         if str(error) in ('message_target_lost','message_target_not_unique'):
                             raise UITargetLost('copy_link_target',1,error) from error
-                        if str(error) in ('menu_rerender_limit','copy_menu_open_result_uncertain','copy_deadline_exceeded'):
+                        if str(error)=='copy_menu_open_result_uncertain':
+                            # No observed native cycle is not proof that input
+                            # never happened. Only resume a positively owned,
+                            # completed trigger; otherwise stop without replay.
+                            completed=interaction.evaluate('s=>s.inputCompleted&&'+('s.ownedClick' if use_controls else 'true'))
+                            if not completed:raise UIUnsafe('copy_native_input_state_unconfirmed') from error
+                            raise UIFieldUnavailable(str(error)) from error
+                        if str(error) in ('menu_rerender_limit','copy_deadline_exceeded'):
                             raise UIFieldUnavailable(str(error)) from error
                         raise
                 runner=lambda action,probe:run_ui(self,'copy_link',lambda:once(action),probe,restore,deadline=deadline)

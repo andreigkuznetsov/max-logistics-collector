@@ -59,6 +59,26 @@ def inspect_quote(node):
 TARGET_BUBBLE='.bubble.bubble--highlighted'
 
 
+def recheck_reply(resolver,node,key,text,evidence,*,expected_time=None):
+    """Re-read the full key and evidence on the same physical card, without scroll.
+
+    Connected state and equal text do not prove identity after a UI yield.
+    This is also required for absence evidence and the calibration input path.
+    """
+    from .experiment import ExperimentError
+    fresh=resolver.find(key,text,allow_scroll=False,diagnostic_prefix='reply-recheck-',expected_time=expected_time)
+    try:
+        if not node.evaluate('(old,current)=>old.isConnected&&old===current',fresh):
+            raise ExperimentError('reply_relation_identity_changed')
+        if inspect_quote(fresh)!=evidence:
+            raise ExperimentError('reply_relation_quote_changed')
+        # Inspection itself can yield to a connected-card reuse. Copy again
+        # after the fields, rather than treating find's earlier key as final.
+        if resolver.a._copy_key(fresh)!=key:
+            raise ExperimentError('reply_relation_identity_changed')
+    finally:fresh.dispose()
+
+
 def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expected_time=None):
     """Confirm the native quote destination by its OWN fresh full message key.
 
@@ -71,10 +91,17 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
     resolver=ReplyAuthorResolver(adapter,save=save)
     page=adapter.page;node=None;target=None
     from .quote_input import click_quote
+    input_evidence=None
     def before_input():
+        if getattr(adapter,'recovery_enabled',False) and adapter._timeline().locator(TARGET_BUBBLE).count():
+            from .ui_recovery import UIUnsafe
+            raise UIUnsafe('quote_destination_not_owned_native_input')
         if not node.evaluate('n=>n.isConnected') or resolver.expected_text(node,text)!=text:
             raise ExperimentError('reply_relation_target_changed_before_input')
+        recheck_reply(resolver,node,key,text,evidence,expected_time=expected_time)
+        # Final native copy may expose draft/auth/chat changes.
         guard();resolver.safe()
+        if input_evidence is not None:input_evidence.begin()
     guard();resolver.safe()
     try:
         node=resolver.find(key,text,expected_time=expected_time)
@@ -87,7 +114,10 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
                 inspection['value']=inspect_quote(node);save('history-quote.json',inspection['value'])
             evidence=run_ui(adapter,'quote_inspection',inspect,lambda wait:inspection.get('value') if inspection.get('value',{}).get('state') in ('quote_present','no_quote_checked') else None,lambda error:(guard(),resolver.safe()))
         else:evidence=inspect_quote(node);save('history-quote.json',evidence)
-        if evidence['state']!='quote_present':return {'state':evidence['state'],'source':None,'reason':evidence['reason']}
+        if evidence['state']!='quote_present':
+            recheck_reply(resolver,node,key,text,evidence,expected_time=expected_time)
+            guard();resolver.safe()
+            return {'state':evidence['state'],'source':None,'reason':evidence['reason']}
         timeline=adapter._timeline()
         # Clear an earlier link-navigation highlight before the new native action.
         if getattr(adapter,'recovery_enabled',False):
@@ -116,7 +146,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
                 native_proof={}
                 def action():
                     if not node.evaluate('n=>n.isConnected'):raise UITargetLost('quote_target',1)
-                    guard();resolver.safe();input_evidence.begin()
+                    guard();resolver.safe()
                     click_quote(adapter,buttons[0],guard=before_input,save=save,proof=native_proof)
                 def probe(wait_ms=0):
                     resolver.safe()
@@ -132,7 +162,14 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
                         from .ui_recovery import UIUnsafe
                         raise UIUnsafe('quote_destination_not_owned_native_input')
                     return True if count==1 else None
-                try:run_ui(adapter,'quote_transition',action,probe,lambda error:(input_evidence.require_retry_safe(),guard(),resolver.safe()))
+                # Rechecking all same-text candidates is required for identity.
+                # Account for that measured scan, one final key copy and the
+                # quote primitive. The owner still has only three attempts,
+                # nested helpers run once, and run_ui clamps the wall deadline.
+                scan_checks=max(1,getattr(resolver,'lookup_key_checks',1))
+                transition_budget=(scan_checks+2)*adapter._budget()
+                adapter._event('quote_transition_budget',identity_candidates=scan_checks,primitive_budget_ms=adapter._budget(),combined_budget_ms=transition_budget)
+                try:run_ui(adapter,'quote_transition',action,probe,lambda error:(input_evidence.require_retry_safe(),guard(),resolver.safe()),budget_ms=transition_budget)
                 finally:input_evidence.close()
             else:click_quote(adapter,buttons[0],guard=before_input,save=save)
         finally:
@@ -178,6 +215,8 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None,expect
         # the same connected physical card throughout its fresh-link operation.
         source=adapter._copy_key(target)
         if not destination_live():raise ExperimentError('reply_navigation_target_lost')
+        if adapter._copy_key(target)!=source:raise ExperimentError('reply_navigation_target_changed')
+        guard();resolver.safe()
         if source==key:raise ExperimentError('reply_navigation_self_target')
         guard();resolver.safe()
         return {'state':'confirmed','source':source,'reason':None}
