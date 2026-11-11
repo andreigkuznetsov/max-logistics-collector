@@ -1,0 +1,58 @@
+{
+  "head": "5c2c0bc6a68137d504de433b93743b1212abf3d6",
+  "exit_code": 0,
+  "summary": {
+    "name": "pytest",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "246",
+    "time": "303.775",
+    "timestamp": "2026-11-10T22:18:55.650042+03:00",
+    "hostname": "DESKTOP-HBHKSG0"
+  },
+  "command": [
+    "D:\\git\\max-logistics-collector\\build\\audit-fixes-venv\\Scripts\\python.exe",
+    "-m",
+    "pytest",
+    "tests/test_reply_author.py",
+    "tests/test_author_association.py",
+    "tests/test_menu_ownership.py",
+    "tests/test_max_browser.py",
+    "tests/test_collection_uncertainty.py",
+    "tests/test_collection_workflow.py",
+    "tests/test_run_recovery.py",
+    "tests/test_history_probe.py::test_shared_deadline_stops_before_more_input_and_saves",
+    "tests/test_history_probe.py::test_visible_preflight_card_is_bound_once_not_replaced_after_loss",
+    "tests/test_history_probe.py::test_target_loss_does_not_switch_to_neighbor_and_report_is_redacted",
+    "tests/test_history_probe.py::test_wrong_chat_title_stops_before_input",
+    "tests/test_history_probe.py::test_context_region_keeps_same_media_card_through_preflight_and_sample",
+    "tests/test_history_probe.py::test_context_region_ambiguity_never_clicks_neighbor",
+    "tests/test_history_probe.py::test_context_region_cannot_escape_bound_card",
+    "tests/test_history_probe.py::test_copy_diagnostic_captures_portal_action_and_page_before_close",
+    "tests/test_history_probe.py::test_prefix_edit_clock_dom_full_preflight_two_passes_and_reopen",
+    "-q",
+    "--tb=short",
+    "-ra",
+    "-p",
+    "no:cacheprovider",
+    "--import-mode=importlib",
+    "--basetemp",
+    "C:\\Users\\andrey\\AppData\\Local\\Temp\\integrated-combined-5d8797c9-data",
+    "--junitxml",
+    "D:\\git\\max-logistics-collector\\build\\audit-fixes-integration\\combined.xml"
+  ],
+  "imports": [
+    "D:\\git\\max-logistics-collector\\build\\audit-fixes-main\\src\\max_logistics_collector\\max_browser.py",
+    "D:\\git\\max-logistics-collector\\build\\audit-fixes-main\\src\\max_logistics_collector\\reply_author.py",
+    "D:\\git\\max-logistics-collector\\build\\audit-fixes-main\\src\\max_logistics_collector\\collection_workflow.py"
+  ],
+  "max_started": false,
+  "user_data_used": false,
+  "runtime_hashes_revalidated": true,
+  "files": {
+    "combined-meta.json": "ff497de9942f774f235052aafd73f24148321f0924eade8e4883ac7879ee6f6b",
+    "combined.xml": "0530a1a866ed138cbbb4e1e35a26f1ac082ee9707e0640482e3e2c0aea5460d2",
+    "combined.log": "8c073a97ef34b727e2eda3ea7766c216440834f60ad49a1468bb35d73766e19a"
+  }
+}

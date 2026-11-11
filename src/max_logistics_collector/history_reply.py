@@ -33,6 +33,27 @@ def inspect_quote(node):
 TARGET_BUBBLE='.bubble.bubble--highlighted'
 
 
+
+def recheck_reply(resolver,node,key,text,evidence):
+    """Re-read the full key and evidence on the same physical card, without scroll.
+
+    Connected state and equal text do not prove identity after a UI yield.
+    This is also required for absence evidence and the calibration input path.
+    """
+    from .experiment import ExperimentError
+    fresh=resolver.find(key,text,allow_scroll=False,diagnostic_prefix='reply-recheck-')
+    try:
+        if not node.evaluate('(old,current)=>old.isConnected&&old===current',fresh):
+            raise ExperimentError('reply_relation_identity_changed')
+        if inspect_quote(fresh)!=evidence:
+            raise ExperimentError('reply_relation_quote_changed')
+        # Inspection itself can yield to a connected-card reuse. Copy again
+        # after the fields, rather than treating find's earlier key as final.
+        if resolver.a._copy_key(fresh)!=key:
+            raise ExperimentError('reply_relation_identity_changed')
+    finally:fresh.dispose()
+
+
 def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
     """Confirm the native quote destination by its OWN fresh full message key.
 
@@ -50,7 +71,9 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
         if adapter._copy_key(node)!=key:raise ExperimentError('reply_relation_identity_changed')
         guard();resolver.safe()
         evidence=inspect_quote(node);save('history-quote.json',evidence)
-        if evidence['state']!='quote_present':return {'state':evidence['state'],'source':None,'reason':evidence['reason']}
+        if evidence['state']!='quote_present':
+            recheck_reply(resolver,node,key,text,evidence)
+            return {'state':evidence['state'],'source':None,'reason':evidence['reason']}
         timeline=adapter._timeline()
         # Clear an earlier link-navigation highlight before the new native action.
         page.wait_for_function('v=>document.querySelector(v.timeline)?.querySelectorAll(v.marker).length===0',
@@ -60,6 +83,9 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
             current_text=resolver.expected_text(node,text)
             if len(buttons)!=1 or not node.evaluate('n=>n.isConnected') or current_text!=text:
                 raise ExperimentError('reply_relation_target_changed_before_input')
+            guard();resolver.safe()
+            recheck_reply(resolver,node,key,text,evidence)
+            # The final native copy can restore a draft or expose auth UI.
             guard();resolver.safe()
             buttons[0].click(timeout=adapter._budget())
         finally:
@@ -81,6 +107,7 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
         # the same connected physical card throughout its fresh-link operation.
         source=adapter._copy_key(target)
         if not target.evaluate('n=>n.isConnected'):raise ExperimentError('reply_navigation_target_lost')
+        if adapter._copy_key(target)!=source:raise ExperimentError('reply_navigation_target_changed')
         if source==key:raise ExperimentError('reply_navigation_self_target')
         guard();resolver.safe()
         return {'state':'confirmed','source':source,'reason':None}
