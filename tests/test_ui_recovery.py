@@ -277,7 +277,7 @@ def test_recovery_never_accepts_old_clipboard_link(setup):
         adapter.page.evaluate(r"""()=>{
           navigator.clipboard.writeText('https://max.ru/c/TEST-CHAT/STALE');
           document.querySelectorAll('.history .messageWrapper')[1].querySelector('.messageControls button:not([aria-label])').onclick=()=>{
-            const m=document.createElement('div');m.role='menu';
+            window.sourceInputs++;const m=document.createElement('div');m.role='menu';
             const b=document.createElement('button');b.textContent='\u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0441\u0441\u044b\u043b\u043a\u0443 \u043d\u0430 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435';
             b.onclick=()=>m.remove();m.append(b);document.body.append(m);
           };
@@ -441,7 +441,7 @@ def test_actual_partial_native_input_still_stops_before_retry(setup,monkeypatch)
         install(adapter);original=Locator.click;partial=[]
         def click(self,*args,**kwargs):
             if self.evaluate('n=>n.matches(".messageControls button:not([aria-label])")'):
-                partial.append(True);self.dispatch_event('pointerdown')
+                partial.append(True);self.hover();adapter.page.mouse.down()
                 raise TimeoutError('after pointerdown, before completion')
             return original(self,*args,**kwargs)
         monkeypatch.setattr(Locator,'click',click)
@@ -495,7 +495,7 @@ def test_prior_completed_input_cannot_mask_later_partial_input(setup,monkeypatch
             if self.evaluate('n=>n.matches(".messageControls button:not([aria-label])")'):
                 calls.append(1)
                 if len(calls)==partial_attempt:
-                    self.dispatch_event('pointerdown')
+                    self.hover();adapter.page.mouse.down()
                     raise TimeoutError('partial later controls input')
             return original(self,*args,**kwargs)
         monkeypatch.setattr(Locator,'click',click)

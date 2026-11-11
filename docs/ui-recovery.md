@@ -460,3 +460,8 @@ independent review on its exact final commit before the authorized real run.
 Вызов native API учитывается независимо от DOM-capture. После входа в click пустой capture не доказывает отсутствия ввода; без завершённого согласованного trusted pointerdown/pointerup/click workflow останавливается глобально, включая последнюю попытку и disposal. Проверяются физическая принадлежность цели, primary button, pointer id и координаты. Синтетический dispatch_event не подтверждает завершение native input.
 
 Общий InputEvidence.click используется Copy item, Reply open/close и выбором чата; quote проверяет аналогичную границу своим более подробным proof. Подтверждённый завершённый effect после transport timeout читается без повторного клика. Подготовительные отказы до вызова click сохраняют возможность безопасного восстановления; budgets и число попыток не увеличиваются. Исходная критическая ошибка сохраняется, вторичные ошибки evidence/cleanup добавляются как notes. Результаты до/после и независимая перепроверка точного SHA публикуются отдельно.
+
+
+## Согласование синтетических проверок #87
+
+Пять известных отказов относились к test inputs/assertions: matching dialog останавливается раньше с точным copy_native_input_state_unconfirmed; три partial controls сценария теперь используют настоящий mouse.down, сохраняя прежние safety/counter ожидания; заменённый stale-clipboard handler снова учитывает реальный source input. Исходные негативные ограничения не ослаблены, production guards этим коммитом не меняются. Старые red runs и внешний контроль с trusted input сохраняют свои SHA/границы.

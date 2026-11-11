@@ -155,9 +155,10 @@ def test_matching_dialog_after_pre_native_timeout_is_not_adopted(setup,monkeypat
                 raise TimeoutError('before any native input')
             return original(self,*args,**kwargs)
         monkeypatch.setattr(Locator,'click',click)
-        with pytest.raises(RuntimeError,match='foreign_dialog'):copy_source(a)
+        with pytest.raises(UIUnsafe,match='copy_native_input_state_unconfirmed'):copy_source(a)
         assert a.page.evaluate('window.sourceInputs')==0 and a.page.evaluate('window.copyItemInputs')==0
         assert a.page.evaluate('window.ownedDialogCloses')==0
+        assert a.page.locator('[role=dialog]').count()==1
 
 
 def test_same_copy_label_in_message_does_not_escape_owned_menu(setup):
