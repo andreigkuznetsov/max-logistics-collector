@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import time
 import traceback
+from uuid import uuid4
 
 from .private_files import check_private
 
@@ -26,6 +27,64 @@ class PrivateDiagnostics:
     def event(self, stage, **details):
         with (self.directory/'events.jsonl').open('a',encoding='utf-8') as stream:
             stream.write(json.dumps({'monotonic':time.monotonic(),'stage':stage,**details})+'\n')
+
+    def history_state(self, stage, page, selector, *, count_at_failure=None):
+        """Fresh private evidence, independent of a pinned message handle.
+
+        Counts/descriptors come from one synchronous DOM read. The earlier guard
+        count remains separate because the UI can change between protocol calls.
+        No screenshot, credential field, input value or network request.
+        """
+        started=time.monotonic()
+        value={'stage':stage,'selector':selector,'count_at_failure':count_at_failure,
+               'monotonic':started,'capture_status':'pending'}
+        try:
+            value.update(page.evaluate('''(selector)=>{
+                const auth=('''+_AUTH_UI_JS+''')();
+                if(auth)return {capture_status:'skipped_auth'};
+                const attributes=n=>Object.fromEntries([...n.attributes].filter(a=>
+                    ['class','role','data-testid','hidden','aria-hidden'].includes(a.name)).map(a=>[a.name,a.value]));
+                const fragment=(n,limit)=>{
+                    const clone=n.cloneNode(true);
+                    clone.querySelectorAll('input,textarea,script,style,iframe').forEach(e=>e.remove());
+                    for(const e of [clone,...clone.querySelectorAll('*')])
+                        for(const a of [...e.attributes])if(!['class','role','data-testid','hidden','aria-hidden'].includes(a.name))e.removeAttribute(a.name);
+                    const html=clone.outerHTML;
+                    return {html:html.slice(0,limit),truncated:html.length>limit};
+                };
+                const describe=n=>{
+                    const r=n.getBoundingClientRect(),s=getComputedStyle(n),ancestry=[];
+                    for(let p=n.parentElement;p&&ancestry.length<12;p=p.parentElement){
+                        const ps=getComputedStyle(p);
+                        ancestry.push({tag:p.tagName,attributes:attributes(p),display:ps.display,visibility:ps.visibility});
+                    }
+                    return {tag:n.tagName,attributes:attributes(n),connected:n.isConnected,
+                        display:s.display,visibility:s.visibility,
+                        rect:{x:r.x,y:r.y,width:r.width,height:r.height},
+                        in_opened_chat:!!n.closest('.openedChat'),in_aside:!!n.closest('aside'),
+                        in_history:!!n.closest('.history'),message_count:n.querySelectorAll('.messageWrapper').length,
+                        highlighted_count:n.querySelectorAll('.bubble.bubble--highlighted').length,
+                        ancestry,dom:fragment(n,8192)};
+                };
+                const roots=[...document.querySelectorAll(selector)];
+                return {capture_status:'captured',count:roots.length,matches:roots.map(describe),
+                    global_scroll_count:document.querySelectorAll('.scrollListScrollable').length,
+                    body_dom:roots.length||!document.body?null:fragment(document.body,32768),
+                    regions:[...document.querySelectorAll('main,aside,.openedChat,[role="dialog"]')].map(describe)};
+            }''',selector))
+        except Exception as error:
+            value.update(capture_status='unavailable',capture_error_type=type(error).__name__,
+                         capture_error=str(error))
+        value['capture_elapsed_s']=time.monotonic()-started
+        path=self.directory/('history-state-'+str(uuid4())+'.json')
+        write_started=time.monotonic()
+        with path.open('x',encoding='utf-8') as stream:
+            json.dump(value,stream,ensure_ascii=True,indent=2);stream.flush();os.fsync(stream.fileno())
+        # The event measures persistence separately; no operation deadline reset.
+        self.event('history_state_saved',diagnostic_stage=stage,selector=selector,
+                   capture_elapsed_s=value['capture_elapsed_s'],write_elapsed_s=time.monotonic()-write_started,
+                   file=path.name)
+        return value
 
     def clock_failure(self, *, stage, selector, raw, count, context, rule, node):
         """Persist the original parser input BEFORE auxiliary live DOM queries.
@@ -65,6 +124,10 @@ class PrivateDiagnostics:
             json.dump(value,stream,ensure_ascii=True,indent=2);stream.flush();os.fsync(stream.fileno())
         os.replace(pending,path)
 
+    def copy_input_state(self,*args,**kwargs):
+        from .copy_evidence import capture
+        return capture(self,*args,**kwargs)
+
     def copy_state(self, stage, page, node, *, token=None, menu_button=None):
         """Bounded post-login UI evidence, private only; never masks a source error."""
         try:
@@ -87,7 +150,8 @@ class PrivateDiagnostics:
             for candidate in state['copy_texts']:
                 raw=candidate['element']['raw'];candidate['raw_ascii']=ascii(raw)
                 candidate['unicode_code_points']=[f'U+{ord(x):04X}' for x in raw]
-            name='copy-state-'+(token or str(self.failures))+'-'+stage+'.json'
+            self._copy_snapshot_serial=getattr(self,'_copy_snapshot_serial',0)+1
+            name='copy-state-'+(token or str(self.failures))+'-'+stage+'-'+str(self._copy_snapshot_serial)+'.json'
             with (self.directory/name).open('x',encoding='utf-8') as stream:
                 json.dump(state,stream,ensure_ascii=True,indent=2)
         except BaseException as error:

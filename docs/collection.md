@@ -123,3 +123,7 @@ deleted_confirmed не отменяет нарушение автоматиче�
 задаёт будущие правила границ, непрерывности, coverage и диагностики. Это проект,
 не реализация. Через нынешний DOM complete недоказуем; E1 остаётся unknown.
 Store/B5 и схема v1 не меняются.
+
+## State-aware UI recovery
+
+The default full-history adapter follows the [three-attempt recovery contract](ui-recovery.md). A bounded successful traversal is separate from complete coverage. Local unknown fields remain explicit; authentication, storage and unconfirmed safe-state failures stop the run.

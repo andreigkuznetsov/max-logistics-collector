@@ -93,6 +93,13 @@ def ready(state):
     except RuntimeError:return False
     return True
 
+def read_quote_text(quote):
+    from .message_text import read_message_text
+    element=quote.element_handle()
+    try:return read_message_text(element,plain='textContent')
+    finally:element.dispose()
+
+
 def read_reply(page,settings,expected_text=None):
     import re
     candidates=page.locator(settings['composer'])
@@ -109,10 +116,12 @@ def read_reply(page,settings,expected_text=None):
     raw_title=title.inner_text();match=re.fullmatch(r'Ответ для\s+(.+)',raw_title.strip())
     if not match or not match[1].strip():raise RuntimeError('reply_name_unconfirmed')
     raw_quote=quote.text_content() or ''
-    if expected_text is not None and raw_quote.strip()!=expected_text.strip():
+    semantic_quote=read_quote_text(quote)
+    if expected_text is not None and semantic_quote.strip()!=expected_text.strip():
         raise RuntimeError('reply_quote_mismatch')
     return {'name':match[1].strip(),'title_raw':raw_title,'quote_raw':raw_quote,'quote_rendered':quote.inner_text(),
-            'quote_matches':expected_text is None or raw_quote.strip()==expected_text.strip(),
+            'quote_semantic':semantic_quote,
+            'quote_matches':expected_text is None or semantic_quote.strip()==expected_text.strip(),
             'panel_html':panels.evaluate('n=>n.outerHTML'),
             'panel_attributes':panels.evaluate('n=>Object.fromEntries([...n.attributes].map(a=>[a.name,a.value]))'),
             'panel_links':panels.locator('a[href]').evaluate_all('ns=>ns.map(n=>n.getAttribute("href"))'),

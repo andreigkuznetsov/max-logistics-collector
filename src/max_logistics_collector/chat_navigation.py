@@ -5,7 +5,10 @@ Selectors for the sidebar come from observed MAX structure, not message content.
 """
 from dataclasses import dataclass
 import re
+import sys
 import time
+from uuid import uuid4
+from urllib.parse import urlsplit, urlunsplit
 
 from .experiment import ExperimentError
 from .max_browser import message_key,validate_chat_url
@@ -21,27 +24,52 @@ class NavigationContract:
 class ChatNavigator:
     def __init__(self,adapter,*,deadline,contract=None,save=lambda report:None,initial_transitions=0):
         self.adapter=adapter;self.page=adapter.page;self.deadline=deadline
-        self.contract=contract or NavigationContract();self.save=save
+        self._defer_saves=False;self._save_pending=False
+        self.contract=contract or NavigationContract();self._save_callback=save
+        self.save=self._save_report
         if type(initial_transitions) is not int or not 0<=initial_transitions<=4:
             raise ExperimentError('navigation_initial_transition_count')
-        self.report={'stage':'navigation','confirmed':False,'transitions':initial_transitions,
+        self.report={'navigation_id':str(uuid4()),'stage':'navigation','confirmed':False,'transitions':initial_transitions,
                      'startup_transitions':initial_transitions,'actions':[]}
 
-    def _remaining(self,cap=1500):
+    def _save_report(self,value):
+        if self._defer_saves:
+            self._save_pending=True;return
+        # A later recovery may reuse a caller's legacy summary filename. Keep
+        # the original lookup separately under this navigation's unique ID.
+        directory=getattr(getattr(self.adapter,'diagnostics',None),'directory',None)
+        if directory is not None:
+            from pathlib import Path
+            from .period_trial import _json
+            _json(Path(directory)/('navigation-'+self.report['navigation_id']+'.json'),value)
+        self._save_callback(value)
+
+    def _remaining(self,cap=None):
+        if getattr(self.adapter,'recovery_enabled',False):
+            from .history_reply_probe import require_authenticated
+            require_authenticated(self.page)
         left=int((self.deadline-time.monotonic())*1000)
         if left<=0:raise ExperimentError('navigation_deadline')
-        self.page.set_default_timeout(min(cap,left));return min(cap,left)
+        if cap is None:cap=self.adapter.contract.timeout_ms if getattr(self.adapter,'recovery_enabled',False) else 1500
+        value=min(cap,left)
+        if getattr(self.adapter,'recovery_enabled',False):
+            from .ui_recovery import limit_ms
+            value=limit_ms(value)
+        self.page.set_default_timeout(value);return value
 
     def _event(self,name):
         self.report['actions'].append(name);self.save(self.report)
 
     def _goto(self,url):
         self._remaining()
-        if self.report['transitions']>=4:raise ExperimentError('navigation_transition_limit')
+        if self.report['transitions']>=(3 if getattr(self.adapter,'recovery_enabled',False) else 4):raise ExperimentError('navigation_transition_limit')
         validate_chat_url(url)
         self.report['transitions']+=1;self._event('goto')
         from playwright.sync_api import Error as BrowserError,TimeoutError as BrowserTimeout
-        try:self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(10000))
+        try:
+            response=self.page.goto(url,wait_until='domcontentloaded',timeout=self._remaining(30000 if getattr(self.adapter,'navigation_budget_s',30)>30 else 10000))
+            self.report.setdefault('transport',[]).append({'requested_url':url,'final_url':self.page.url,'status':response.status if response is not None else None})
+            self.save(self.report)
         except BrowserError as error:
             if self.page.is_closed():raise
             self.report.setdefault('navigation_errors',[]).append({'type':type(error).__name__,'call_log':str(error)})
@@ -51,7 +79,7 @@ class ChatNavigator:
         try:
             self.page.wait_for_function('s=>!!document.querySelector(s)',
                 arg='.scrollListScrollable,input[type="password"],input[type="tel"],'+self.adapter.contract.chat_title,
-                timeout=self._remaining(3000))
+                timeout=self._remaining(10000 if getattr(self.adapter,'navigation_budget_s',30)>30 else 3000))
         except BrowserTimeout:
             self._event('client_not_observed')  # Permitted fallback, not identity proof.
 
@@ -61,6 +89,41 @@ class ChatNavigator:
         nodes=self.page.locator(selector)
         if nodes.count()>1:raise ExperimentError('navigation_header_not_unique')
         return nodes.count()==1 and nodes.is_visible() and nodes.inner_text()==self.adapter.expected_title
+
+    def _history_wait_safe(self):
+        """Read-only preparation permits a not-yet-created history, never input."""
+        from .history_reply_probe import require_authenticated
+        from .reply_ui import EDITOR_JS,DEFAULT_SETTINGS,assert_empty
+        require_authenticated(self.page)
+        state=self.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)
+        assert_empty(state,configured=bool(state['global_editor_count']))
+        if not self._target_title():raise ExperimentError('navigation_target_title_missing')
+        if self.page.locator(self.adapter.contract.timeline).count()>1:self.adapter._timeline()
+
+    def _wait_message_history(self):
+        from .private_diagnostics import _AUTH_UI_JS
+        from .history_reply_probe import require_authenticated
+        selector=self.adapter.contract.timeline;started=time.monotonic()
+        record={'initial_count':None,'waited':False,'ready':False}
+        self.report.setdefault('history_readiness',[]).append(record)
+        try:
+            record['initial_count']=self.page.locator(selector).count()
+            if record['initial_count']==0:
+                self._history_wait_safe()
+                record['waited']=True
+                self.page.wait_for_function('s=>document.querySelectorAll(s).length!==0||('+_AUTH_UI_JS+')()',
+                    arg=selector,timeout=self._remaining())
+            require_authenticated(self.page)
+            self.adapter._timeline() # Same strict guard; two roots never become an allowed state.
+            record['ready']=True
+        finally:
+            original=sys.exception();record['elapsed_s']=time.monotonic()-started
+            try:
+                record['final_count']=self.page.locator(selector).count()
+                self.save(self.report)
+            except BaseException as diagnostic_error:
+                if original is None:raise
+                original.add_note('history_readiness_save_failed: '+type(diagnostic_error).__name__)
 
     def _confirm(self):
         if not self._target_title():raise ExperimentError('navigation_target_title_missing')
@@ -127,7 +190,11 @@ class ChatNavigator:
             if visible[0].get_attribute('type') not in (None,'text','search'):
                 raise ExperimentError('navigation_search_field_unsafe')
             self._event('search_exact_title')
-            visible[0].fill(self.adapter.expected_title,timeout=self._remaining())
+            if getattr(self.adapter,'recovery_enabled',False):
+                from .ui_recovery import run_ui
+                run_ui(self.adapter,'chat_search',lambda:visible[0].fill(self.adapter.expected_title,timeout=self._remaining()),
+                    lambda wait:True if visible[0].input_value()==self.adapter.expected_title else None)
+            else:visible[0].fill(self.adapter.expected_title,timeout=self._remaining())
             # A short observation interval is not evidence that all matches exist.
             self.page.wait_for_timeout(min(600,self._remaining()))
             rows=self._rows()
@@ -145,7 +212,22 @@ class ChatNavigator:
             finally:
                 for title in titles:title.dispose()
             self._event('open_unique_exact_title')
-            row.click(timeout=self._remaining())
+            if getattr(self.adapter,'recovery_enabled',False):
+                from .ui_recovery import run_ui,InputEvidence,UITargetLost
+                evidence=InputEvidence(row,self.contract.chat_buttons)
+                def action():
+                    if not row.evaluate('n=>n.isConnected'):raise UITargetLost('chat_row',1)
+                    evidence.begin();evidence.click(row,timeout=self._remaining())
+                def probe(wait_ms=0):
+                    if wait_ms:
+                        try:self.page.locator(self.adapter.contract.chat_title).wait_for(state='visible',timeout=max(1,wait_ms))
+                        except Exception as error:
+                            from playwright.sync_api import TimeoutError
+                            if not isinstance(error,TimeoutError):raise
+                    return True if self._target_title() else None
+                try:run_ui(self.adapter,'chat_open',action,probe,lambda error:evidence.require_retry_safe())
+                finally:evidence.close()
+            else:row.click(timeout=self._remaining())
         finally:row.dispose()
         header=self.page.locator(self.adapter.contract.chat_title).filter(
             has_text=re.compile('^'+re.escape(self.adapter.expected_title)+'$'))
@@ -157,3 +239,116 @@ class ChatNavigator:
         message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
         self._goto(link)
         return self._confirm()
+
+    def open_message(self,link,text,*,expected_time=None,match_saved_text=True):
+        """Resolve under the unchanged UI budget; persist captured proof afterward."""
+        from contextlib import nullcontext
+        from .ui_recovery import recoverable,UIUnsafe
+        diag=getattr(self.adapter,'diagnostics',None)
+        scope=diag.deferred_writes() if hasattr(diag,'deferred_writes') else nullcontext()
+        previous=self._defer_saves;self._defer_saves=True;failure=None
+        try:
+            with scope:
+                started=time.monotonic()
+                try:return self._open_message(link,text,expected_time=expected_time,match_saved_text=match_saved_text)
+                finally:self.report['lookup_action_elapsed_s']=time.monotonic()-started
+        except BaseException as error:
+            failure=error
+            if str(error)=='diagnostic_persistence_unconfirmed':
+                self.report.update(confirmed=False,message_confirmed=False,diagnostic_persistence_failed=True)
+            raise
+        finally:
+            self._defer_saves=previous
+            if not previous and self._save_pending:
+                try:self._save_report(self.report);self._save_pending=False
+                except BaseException as error:
+                    self.report.update(confirmed=False,message_confirmed=False,diagnostic_persistence_failed=True)
+                    if failure is not None and not recoverable(failure):
+                        failure.add_note('navigation_diagnostic_failed: '+type(error).__name__+': '+str(error))
+                    else:raise UIUnsafe('navigation_diagnostics_unpersisted') from error
+
+    def _open_message(self,link,text,*,expected_time=None,match_saved_text=True):
+        """Address one canonical key, never fall back to a latest-chat traversal.
+
+        The observed client route is /c/[chatId]/[messageId]. Its existence or
+        the page URL is not identity evidence: the selected DOM card must still
+        produce its own fresh full key. Ordinary open() keeps its chat contract.
+        """
+        from .reply_author import ReplyAuthorResolver
+        from .ui_recovery import run_ui,restore_after_error,UIExhausted,UITargetLost
+        if type(match_saved_text) is not bool:raise ValueError('lookup_text_filter_boolean_required')
+        expected=message_key(link,self.adapter.contract.link_pattern,self.adapter.scope)
+        self.report['expected_message_id']=expected.source_message_id
+        self.report['message_confirmed']=False
+        parts=urlsplit(link)
+        if parts.hostname=='max.ru':
+            if not re.fullmatch(r'/c/[^/]+/[^/]+',parts.path) or parts.query or parts.fragment:
+                raise ExperimentError('navigation_message_route_unsupported')
+            link=urlunsplit(('https','web.max.ru',parts.path,'',''))
+        self._goto(link)
+        header=self.page.locator(self.adapter.contract.chat_title).filter(
+            has_text=re.compile('^'+re.escape(self.adapter.expected_title)+'$'))
+        header.wait_for(state='visible',timeout=self._remaining())
+        if not self._target_title():raise ExperimentError('navigation_target_title_missing')
+        self.adapter.deadline=self.deadline
+        resolver=ReplyAuthorResolver(self.adapter,save=lambda name,value:self._lookup_evidence(name,value))
+        found=None;previous=None;lookup_started=False
+        def action():
+            nonlocal found,previous,lookup_started
+            lookup_started=False
+            try:self._wait_message_history()
+            except ExperimentError as error:
+                if str(error)=='timeline_not_unique_or_not_logged_in' and getattr(error,'history_count',None)==0:
+                    from .ui_recovery import UIFieldUnavailable
+                    raise UIFieldUnavailable('history_not_ready_before_lookup') from error
+                raise
+            lookup_started=True
+            try:
+                options={'match_saved_text':False} if not match_saved_text else {}
+                found=resolver.find(expected,text,allow_scroll=False,expected_time=expected_time,**options)
+            except UIExhausted as error:
+                if not isinstance(error,UITargetLost) and error.operation=='message_lookup':
+                    try:previous=self.adapter._timeline().inner_html()
+                    except Exception as capture_error:
+                        error.add_note('lookup_context_capture_failed: '+type(capture_error).__name__)
+                raise
+        def probe(wait_ms=0):
+            if found is not None:return found
+            if wait_ms and previous is not None:
+                from playwright.sync_api import TimeoutError
+                try:self.page.wait_for_function('v=>document.querySelector(v.selector)?.innerHTML!==v.html',
+                    arg={'selector':self.adapter.contract.timeline,'html':previous},timeout=self._remaining(max(1,int(wait_ms))))
+                except TimeoutError:pass
+            return None
+        def restore(error):
+            if not lookup_started:
+                # The failed attempt only waited/read; no controls input exists
+                # to replay or dismiss. Retry preparation within the SAME cap.
+                self._history_wait_safe()
+            else:
+                restore_after_error(self.adapter,error);resolver.safe()
+        try:
+            run_ui(self.adapter,'message_lookup',action,probe,
+                restore,deadline=self.deadline)
+            resolver.safe()
+            if not match_saved_text:
+                if not found.evaluate('n=>n.isConnected'):raise UITargetLost('message_lookup_target_changed',1)
+                self.report['current_own_text']=resolver.current_text(found)
+            self.report.update(confirmed=True,message_confirmed=True,stage='message_confirmed',fresh_message_id=expected.source_message_id)
+            self._event('fresh_exact_message_link_confirmed')
+            return self.report
+        except BaseException as error:
+            self.report.update(stage='message_unconfirmed',error_type=type(error).__name__,error=str(error))
+            try:self.save(self.report)
+            except BaseException as diagnostic_error:
+                error.add_note('navigation_failure_save_failed: '+type(diagnostic_error).__name__)
+            raise
+        finally:
+            if found is not None:found.dispose()
+
+    def _lookup_evidence(self,name,value):
+        # Existing lookup diagnostics contain count/attributes/minimal DOM.
+        if name.startswith('lookup-candidate-'):
+            self.report.setdefault('candidate_results',[]).append(value)
+        else:self.report['lookup']=value;self.report['lookup_stage']=name
+        self.save(self.report)

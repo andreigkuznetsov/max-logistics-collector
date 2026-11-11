@@ -107,6 +107,7 @@ def execute(root,browser_root,*,source_sha,expected_count=14,budget_s=600,scroll
                         save=lambda v:save(f'pass-{number}-navigation-{index}.json',v),initial_transitions=0)
                     navigation.open(message_link(key));adapter.deadline=deadline
                 run,outcomes=process_set(store,adapter,keys,baseline['messages'],navigate=navigate,source_sha=source_sha,
+                    confirmed_ui_offset=info['ui_offset'],
                     save=lambda name,value:save(f'pass-{number}-{name}',value),run_started=started)
                 state=snapshot_relations(store,keys)
                 report['passes'].append({'number':number,'run_id':run,'checked':len(outcomes),'results':{s:sum(o['state']==s for o in outcomes) for s in ('confirmed','no_quote_checked','failed')},

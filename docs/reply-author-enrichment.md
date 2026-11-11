@@ -205,3 +205,13 @@ Coverage stays unknown. No additional MAX launch was used for this acceptance.
 The author step is complete and stops here. Overall PR readiness, the historical
 five deadline failures and unfulfilled #41 criteria are assessed in
 [the acceptance record](pr45-acceptance.md).
+
+## Subsequent textless-author provenance contract
+
+The historical 14-message result above is unchanged. The later recovery-enabled
+path for a message without own text uses the separately documented
+[native Reply causal chain](reply-causality.md): no old panel, verified native
+command on the freshly identified card, one new panel, safe close, and the same
+full key on the same physical card after close. It does not compare absent text
+or infer identity from an author's name or media preview. Its synthetic and
+real results are reported independently from the accepted historical set.

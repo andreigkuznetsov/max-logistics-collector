@@ -1434,3 +1434,164 @@ reviewed e5/runtime checked49.82completed; журнал/отчёты82 сохр�
 Счётчик действующей main остаётся **1** от проверенной точки82 `49cea212…`: учитывается только рабочий merge #60 `4186605…`; #62/#64 ещё не слиты. Ни кандидат f33 вне main, ни публикация отчёта не обнуляют этот счётчик. После будущего слияния пересчитать от реально достижимого проверенного commit и перечислить фактические рабочие PR. Старые записи сохранены.
 
 [Независимое PR-review62](https://github.com/andreigkuznetsov/max-logistics-collector/pull/62#issuecomment-6794379957) относится к f33 и отделено от системного аудита. До merge необходимы свежая сверка main/head/проверок/ограничений, независимая проверка регистрационного head и отдельное разрешение пользователя. Потенциально закрывающая Development-связь с61 снята после преобразования при смене базы: отключение автозакрытия подтвердить не удалось. Сохраняются обычные Refs #61/#41/#58; эти Issue открыты.
+
+## Unified UI recovery and headless gate (Issue63)
+
+Dependent atomic change from reviewed PR62 bb055c6. Main baseline remains
+eeacf85b789ddcc7a1425585f773177bb2139afd; general audit reference
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49. Counted working merges #37/#22/#45=3.
+Open dependent PRs are not counted and history is not reset.
+State-aware attempts, input ownership and the headless/traversal gate require
+independent feature review and early scoped system delta before real use.
+No future merge/release commit is accepted by this preparation.
+Contract: [UI recovery and headless gate](ui-recovery.md).
+
+
+## Addressed continuation within Issue63
+
+Main remains eeacf85b789ddcc7a1425585f773177bb2139afd after fetch. General audit
+baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49; counted working merges remain
+#37/#22/#45 = 3. No merge or counter reset. The addressed state/sidecar delta
+requires independent feature and early scoped state-management review on its
+final SHA. It is not a new general/release audit. Contract:
+[addressed history](addressed-history.md).
+
+The addressed emoji extraction correction retains the same main and general
+audit references and count of three. It changes neither schema nor authorization
+nor the recovery state machine; independent feature review includes comparison,
+lookup, native-input and Store/reopen implications on the exact corrected SHA.
+Contract: [message text](message-text.md). No audit history is reset.
+
+The follow-up fresh history-state diagnostics retain the same main/general-audit
+references and counted working merges (three). Selector uniqueness, identity,
+schema and retry rules are unchanged. Independent review covers capture privacy,
+exception preservation and native-quote diagnostics on the exact follow-up SHA;
+this is not a new general/release audit. Contract:
+[history diagnostics](history-state-diagnostics.md).
+
+The native quote hit correction retains these same main/general-audit references
+and count of three. Its bounded native-event/selection delta requires independent
+review of hit ownership, unsafe-input rejection and continuation recovery before
+MAX use. No audit history is reset. Contract: [quote input](quote-input.md).
+
+The follow-up owned-copy cleanup budget correction retains main
+eeacf85b789ddcc7a1425585f773177bb2139afd after fetch and the same completed
+general-audit baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49. Counted working
+merges remain #37/#22/#45 = 3; open PRs are not counted and history is not reset.
+Its scoped state-management review must cover separate bounded cleanup time,
+live dialog ownership, shared three-attempt limits, session expiry and saved
+progress before real continuation. This is not a general or release audit.
+Contract: [owned-copy cleanup time](ui-recovery.md#cleanup-time-after-an-expired-copy-attempt).
+
+The saved-minute lookup correction retains the same fetched main/general-audit
+baseline and count of three working merges. It changes candidate filtering and
+private navigation evidence, not Store schema or authorization. Independent
+review covers source/UI time provenance, physical-card/full-key uniqueness,
+unreliable clocks, midnight conversion and preserved lookup/restore evidence
+on the final SHA. It is a focused follow-up, not a new general/release audit.
+Contract: [saved-minute message lookup](message-lookup.md).
+
+The textless Reply-author provenance follow-up retains fetched main
+eeacf85b789ddcc7a1425585f773177bb2139afd, general-audit baseline
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and counted working merges
+#37/#22/#45 = 3. No merge or reset occurs. Its focused independent review must
+cover native-input provenance, physical card/panel continuity, final fresh-key
+confirmation, bounded cleanup and unchanged Store/reply phases. This scoped
+guard adds no schema/authentication mechanism and is not a new general/release
+audit. Contract: [Reply causality](reply-causality.md).
+
+The addressed residual-queue diagnostics retain the same fetched main,
+completed general-audit baseline and counted working merges (#37/#22/#45 = 3).
+The change observes copy/candidate/recovery state; it changes no Store schema,
+authorization, input permission, parser or retry limits. Focused exact-head
+review includes diagnostic error isolation, buffering, timing and stage masks.
+No audit history/count is reset and no merge is performed. Contract:
+[copy input diagnostics](copy-input-diagnostics.md).
+
+The observed quote-preview correction retains fetched main
+eeacf85b789ddcc7a1425585f773177bb2139afd, completed general-audit baseline
+c1feb5b3b67f9a9335ac083ba389e70f5186ce49 and counted working merges
+#37/#22/#45 = 3. It changes preview recognition only; Store, authorization,
+native-input ownership and recovery limits are unchanged. Exact-head independent
+review covers the saved shapes and guarded full-key transition before real use.
+No audit history is reset. Contract: [quote previews](quote-preview-variants.md).
+
+The final three-address lookup follow-up retains the same main/general-audit
+baseline and count of three merged working PRs. Its exact-head review covers
+minute-only explicit navigation, fresh full-key/physical-card uniqueness,
+preservation of stored text and guarded quote-route reuse. No schema, auth or
+retry-budget change; no audit reset. Contract:
+[addressed residual lookup](addressed-residual-lookup.md).
+
+## Локальное исправление регрессии #66 — 10.11.2026
+
+Fetched main остаётся `eeacf85b789ddcc7a1425585f773177bb2139afd`; проверенный
+commit последнего завершённого общего аудита —
+`c1feb5b3b67f9a9335ac083ba389e70f5186ce49`. Из ранее проверенных фактических
+merge-diff после него учитываются #37/#22/#45 = **3**;
+#38/#36/#40/#43/#44/#49 — документы, 0. Новых слияний и прямых first-parent
+commits нет, история не обнуляется. После возможных #53/#55 счётчик станет 4/5;
+до следующего рабочего PR нужен завершённый общий аудит интегрированного состояния.
+
+Дельта #66 исправляет только входы и содержательность локальных тестов связей
+и их документацию. Исполняемый код приложения, зависимости, схема, авторизация
+и лимиты не меняются; нового досрочного или релизного основания этой дельтой нет.
+Весь PR #64 остаётся рабочим и при будущем merge учитывается один раз, независимо
+от тестового характера этого исправления. Прежние досрочные проверки схемы и
+состояний, требование общего аудита и аудита точного release SHA сохраняются.
+Независимая проверка итогового SHA — отдельное ревью, не общий аудит.
+
+Проверки используют текущий src через PYTHONPATH, обезличенный DOM/перехваченный
+HTTP и новые временные тестовые БД. MAX, действующие профили и пользовательские
+данные не открываются; merge и закрытие Issue не разрешаются этим результатом.
+
+
+## Локальная подготовка #64 поверх #62 — 11.11.2026
+
+Main4186605;готовящийся62f33d1af;original64 1503712a. [Полныйscope/диагнозы](pr64-integration.md).
+История62/mainиoriginal64сохранены, R01–R22/схема/библиотекиStore/B5не меняются.
+Guards71–73/80перенесенывrecovery/nativeпути;слепойretryunwitnessedinput
+запрещён,финальнаяauthorassociationтребуетfullkey+samephysicalпослечтения/close.
+Общий84долженраздельнопроверить62иexactintegration64сreuse82поGitblobs;
+проверка62неаудит64,новыйпланнесбрасываетсчётчик. Послеmerge60currentmaincount1
+отchecked49. [806приёмка83](https://github.com/andreigkuznetsov/max-logistics-collector/issues/83)
+отдельноипослеисправленнойинтеграции. ТочныхфинальныхSHA/результатов,которых
+ещёнетвэтомcommit,невыдумывать:онипубликуютсявPR64/84послеfreeze.
+MAX/userdataнетронуты, GitHubmerge62/64иclosure41/58/61/63не выполняются.
+
+
+## Общий аудит #84: результат итоговой цепочки #62 → #64 — 11.11.2026
+
+Точная проверенная точка — локальный интеграционный commit **ac2f564a3506a094167e912f96029a454c8e9bd1**, построенный от main4186605 через локальный merge62 **2e6582850094207cc878f445aa8a4218669a764b** и затем64. Полный tree ac2 равен фактическому проверенному head64 **e6b1f3d9cbf222e3603a1f85d77ad96e626c30d7**: **6960a3f7049edd2da9c5f0d97f5198e3b956b841**; промежуточный tree62 равен f33. Это локальная модель последовательности, не GitHub merge или новая main.
+
+Независимый `/root/system_audit84`, отдельный контекст без участия в реализации: [полный отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6795951200), [регистрация полного пакета и приложений](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6795965283). Общий аудит проверяемого состояния завершён; **условие аудита для слияния64/итоговой цепочки НЕ выполнено** из-за подтверждённых блокеров. Положительный результат фазы62 наf33 сохраняет свои границы и не подтверждает64.
+
+Собственные проверки аудитора:44 различных успешных сценария (2 новых системных и42 целевых);6 отрицательных probes выявили production defects;1 tracked fixture отказала по несогласованному счётчику. Первоначальная ошибка внешней fixture последней partial попытки раскрыта отдельно и affected case воспроизведён после её исправления. Никакого единого зелёного suite не заявляется. Старые82checked49/84phase62f33 применены только по проверенной карте неизменённых blobs/поведения; в отчёте сохранены SHA и ограничения.
+
+Блокеры: [#85](https://github.com/andreigkuznetsov/max-logistics-collector/issues/85) — неизвестный native результат допускает повтор в quote/Copy item/Reply и последняя partial Reply попытка теряется при local unknown; [#86](https://github.com/andreigkuznetsov/max-logistics-collector/issues/86) — addressed cleanup маскирует StorageError и разрешает final backup/reopen. Пять несогласованных synthetic checks зарегистрированы отдельно в [#87](https://github.com/andreigkuznetsov/max-logistics-collector/issues/87). Авторский воспроизводимый адресный отказ сохраняется в [#47](https://github.com/andreigkuznetsov/max-logistics-collector/issues/47#issuecomment-6795693507); его первопричина не установлена и не выдается за дефект Store или причины старого MAX. Это препятствия готовности реализованного поведения/проверок; запланированные возможности MVP отдельно перечислены в отчёте.
+
+[Полное PR-review64](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64#issuecomment-6795644073) и [публичные7 probes проверяющего](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64#issuecomment-6795694544) сохранены отдельно от системного аудита; [авторские раунды](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64#issuecomment-6795693981) не подменяют их. Эта регистрация и перенос18строк docs62 после8fbb не меняют source/tests/dependencies/нормативы проверенногоe6. Новый документационный head и его итоговый diff проверяются независимо; exact SHA фиксируется в PR/дополнении аудитора без переноса результатов на иной runtime.
+
+Счётчик действующей main **1 от82checked49**: только рабочий merge60/4186605. Публикация отрицательного аудита84, кандидаты62/64 внеmain и локальные моделирующие merges не сбрасывают и не увеличивают этот счётчик. Issue84 остаётся открытой, её закрытие не разрешено. После исправлений обязательны независимое review новогоSHA/всего diff и системная перепроверка изменённых границ; после будущих разрешённых merge — свежий фактический пересчёт, перед релизом точный release commit.
+
+#64 остаётся draft; merge62/64 и закрытие61/63/41/58 не выполняются. Перед последовательным merge64 база переводится с ветки62 наmain и проверяются новыйdiff/head/checks/ограничения/closingsemantics. Потенциально closing ссылки не добавлять без подтверждённого отключения auto-close. MAX/пользовательские данные/806 не открывались; отдельная [приёмка83](https://github.com/andreigkuznetsov/max-logistics-collector/issues/83) зависит от интеграции исправленного сборщика.
+
+
+## Merge #62 и исправления замечаний #84 в PR #64 — 11.11.2026
+
+Свежая предсливная сверка подтвердила head62 **8fbb47bfcbc7a404915441e0a7b6a2096f750a84**, main4186605, положительные независимые review/применимость84, отсутствие блокирующих замечаний и closing references. Пользователь отдельно разрешил merge. Обычный merge без обхода защит — **b22d9e45905d19650eed9f389b6e803d552c4fda**; полный tree равен8fbb. Свободный main обновлён, существующий untracked архив сохранён. Issue61/41/58 остаются открытыми.
+
+Последний положительно проверенный общий commit, теперь достижимый из main, — **f33d1afae53a3d7ea9c4055fe248171fbd8396ea**, фаза62 аудита84. First-parent log f33..main содержит только рабочий merge62: счётчик **1**. Старый интервал от82/49 содержит60 и62 (=2), но не является актуальной точкой после принятия положительного84/f33. Документационная регистрация8fbb не отдельный рабочий PR. Отрицательный кандидат64/ac2 и ещё не слитые исправления64 счётчик main не сбрасывают. Перед будущим merge снова проверить actualmain/достижимый checked point и все новые слияния.
+
+PR64 обновлён обычным merge main d06d9f785563e8767fb1b3d17a3ebce1b0348aa1 и переведён наmain. R01–R22, AGENTS, Store v4/B5/миграции, calibration80 и исходные файлы аудитов сохранены. Исправления:15ef559/5c20abe/5cbbc2b —85(native API invocation, trusted cycle, unknown triggers, last partial evidence);2113487 —86(primaryStorageError/secondarycleanup);c87daed —87(пять fixture/assert mismatches);94aa08b —конкретный47(deferred diagnostic persistence без повышения timeout/deadline). Отказы на прежнем коде воспроизведены, новые регрессии и контроли прошли; авторские ошибки стенда раскрыты отдельно.
+
+[Фактическая регистрация новых результатов и полных независимых отчётов](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6797091021) сохраняет точный итоговый SHA, собственные проверки reviewer/auditor, применение прежних82/84 и прямое заключение о готовности. Этот журнал не объявляет положительный результат заранее: он определяется опубликованными независимыми отчётами на замороженном итоговом состоянии. Прежние отрицательные84/ac2/e6 и регистрационные9269/8ee остаются историческими доказательствами своих состояний. Срок досрочной системной перепроверки обусловлен изменением input/recovery, diagnostic persistence и Store uncertainty; обычное PR-review её не заменяет.
+
+MAX и пользовательские данные/806 не открывались. #83 остаётся отдельной приёмкой после интеграции исправленного сборщика. #64 не сливать, Issue не закрывать без отдельного указания; #41/#58 открыты. Potential closing ссылки без подтверждения auto-close не добавляются.
+
+
+### Перепроверка исправлений25602dd и конкретные остатки ревью
+
+[Полное независимое PR-review25602dd](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64#issuecomment-6798301142) подтвердило основные85/86 и исходные87/конкретный47, но нашло пропущенный trigger_input.close и три дополнительных reason-assert mismatches. [Системная перепроверка256](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6798301892) дала47различных successfulcases, однако её первоначальный положительный scope не отменяет известный resourceblocker; [дополнение аудитора](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6798349445) сохраняет собственные2negative resourceprobes и ограничивает готовность256. Оба исходных отчёта/хэши неизменны.
+
+Ресурсный отказ воспроизведён перед исправлением на256: после3successCopy остаются3/6/9documentlisteners вcontrols/context. Новый finally выполняет все независимые releases однократно, даже если одинclose ошибся; InputEvidence.dispose вызывается после stop failure. Новая регрессия требует0обработчиков/0markers и сохранение того жеprimaryStorageError приsecondaryclose. Три safe-refusal теста сохраняют0input/0close/auth/foreignsurface; дляflushfault сохраняются точныеcountersвмоментfault и отсутствиепоследующеговвода, тогдакакноминальныйlookupпо-прежнему требуетровно2freshkeys. Авторскиеtargetedраунды10Pи8Pне подменяют новую независимуюперепроверку итоговогоSHA; её actualreport/результат фиксируется в[новойрегистрации84](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6797091021). Mainb22/counter1от84f33не изменились;64не слит,MAX/806не открывались.

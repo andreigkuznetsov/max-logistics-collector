@@ -180,3 +180,7 @@ reopen сохранены. Частичная книга прочитана об
 Вся история не собрана, coverage unknown, ручная приёмка нового набора не заявляется.
 Приватные пути, ссылки и переписка в PR не публикуются. Реальные повторы до
 появления новых диагностических оснований не выполняются.
+
+## Follow-up: state-aware recovery and optional headless gate
+
+[Unified recovery](ui-recovery.md) supersedes the failure/attempt policy for the default full-history mode. A single pass can be selected explicitly; it does not prove completeness. The headless experiment is gated before collection, keeps the same browser and allows completion work only for identified gaps.

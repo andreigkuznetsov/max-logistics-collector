@@ -90,3 +90,5 @@ existing Playwright/Store mechanisms. Synthetic success is not real MAX evidence
 
 No real run, no old database/profile changes, no historical failure cause claimed,
 no merge or Issue closure.
+
+The default full-history mode now follows [the unified recovery policy](ui-recovery.md). The narrow legacy stage whitelist above describes the pre-policy compatibility path.
