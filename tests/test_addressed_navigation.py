@@ -24,6 +24,12 @@ def client(seeded,monkeypatch,script=''):
     end=time.monotonic()+30
     with full.browser_session(browser/'browser-profile','https://web.max.ru',deadline=end,headless=True) as page:
         page.route('https://max.ru/c/**',lambda route:route.fulfill(status=404,body='<h1>Public link landing</h1>'))
+        # Match the existing native menu contract in this synthetic navigation page.
+        page.context.add_init_script("""document.addEventListener('DOMContentLoaded',()=>{
+          document.addEventListener('click',()=>{for(const b of document.querySelectorAll('body > div > button'))
+            if(b.textContent==='Скопировать ссылку на сообщение')b.parentElement.role='menu';});
+          document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('[role=menu]').forEach(n=>n.remove());});
+        });""")
         if script:page.context.add_init_script(script)
         a=addressed.AddressedAdapter(page,contract,scope,full.RequestedPeriod(info['requested_from'],info['requested_to']),offset,
             expected_title=config['chat_title'],deadline=end,scroll_limit=12,diagnostics=diag)
@@ -264,3 +270,77 @@ def test_lookup_handle_cleanup_preserves_partial_input_stop(seeded,monkeypatch):
         with pytest.raises(UIUnsafe,match='copy_native_input_state_unconfirmed'):
             nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
         assert failed and clicks==[1] and a.copy_calls==1 and not nav.report['message_confirmed']
+
+
+def test_lookup_persists_only_after_the_bounded_ui_operation(seeded,monkeypatch):
+    from pathlib import Path
+    from max_logistics_collector.ui_recovery import budget_snapshot
+    with client(seeded,monkeypatch) as (page,a,keys):
+        diag=a.diagnostics;opened=[];original=Path.open
+        def observed(path,*args,**kwargs):
+            mode=args[0] if args else kwargs.get('mode','r')
+            if any(v in mode for v in 'wax') and path.is_relative_to(diag.directory):
+                assert budget_snapshot(a)['operation_id'] is None
+                opened.append(path.name)
+            return original(path,*args,**kwargs)
+        monkeypatch.setattr(Path,'open',observed)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10);deadline=nav.deadline
+        result=nav.open_message(message_link(keys['DUPLICATE']),'Reply own body')
+        assert result['fresh_message_id']=='DUPLICATE' and a.copy_calls==2
+        assert opened and (diag.directory/('navigation-'+nav.report['navigation_id']+'.json')).exists()
+        events=[json.loads(row) for row in (diag.directory/'events.jsonl').read_text().splitlines()]
+        copies=[row['returned_full_key']['source_message_id'] for row in events if row['stage']=='native_copy_events' and row['returned_full_key']]
+        assert copies==['REPLY','DUPLICATE']
+        assert nav.deadline==deadline and a.deadline==deadline
+        assert not diag.pending and not diag.events
+
+
+def test_lookup_diagnostic_flush_failure_stops_without_replaying_input(seeded,monkeypatch):
+    from max_logistics_collector.ui_recovery import UIUnsafe
+    with client(seeded,monkeypatch) as (page,a,keys):
+        diag=a.diagnostics;native=diag.flush
+        def failure():
+            if diag._defer_depth:return native()
+            raise OSError('synthetic diagnostic persistence failure')
+        monkeypatch.setattr(diag,'flush',failure)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(UIUnsafe,match='diagnostic_persistence_unconfirmed'):
+            nav.open_message(message_link(keys['DUPLICATE']),'Reply own body')
+        assert a.copy_calls==2 and page.evaluate('window.menuClicks')==2
+        assert a.ui_operations['message_lookup']['attempts']==1
+        assert diag.pending and not nav.report['message_confirmed']
+        assert nav.report['diagnostic_persistence_failed']
+        # Explicitly restore diagnostic IO; no browser input is repeated.
+        monkeypatch.setattr(diag,'flush',native);native()
+        assert not diag.pending and (diag.directory/'events.jsonl').exists()
+
+
+def test_lookup_failure_evidence_is_saved_before_browser_close(seeded,monkeypatch):
+    script="""document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelectorAll('.history .messageWrapper')[1].remove();});"""
+    with client(seeded,monkeypatch,script) as (page,a,keys):
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(UIExhausted):nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        saved=json.loads((a.diagnostics.directory/('navigation-'+nav.report['navigation_id']+'.json')).read_text())
+        assert saved['stage']=='message_unconfirmed' and saved['lookup']['text_candidate_count']==0
+        assert 'scrollListScrollable' in saved['lookup']['context']
+        assert not page.is_closed() and not a.diagnostics.events and not a.diagnostics.pending
+
+
+def test_lookup_primary_storage_error_survives_diagnostic_flush_error(seeded,monkeypatch):
+    from max_logistics_collector.storage import StorageError
+    with client(seeded,monkeypatch) as (page,a,keys):
+        diag=a.diagnostics;native_flush=diag.flush;native_copy=a._copy_key;calls=[]
+        primary=StorageError('synthetic uncertain primary')
+        def copy(node):
+            calls.append(1);native_copy(node);raise primary
+        def flush():
+            if diag._defer_depth:return native_flush()
+            raise OSError('synthetic secondary diagnostic flush')
+        monkeypatch.setattr(a,'_copy_key',copy);monkeypatch.setattr(diag,'flush',flush)
+        nav=ChatNavigator(a,deadline=time.monotonic()+10)
+        with pytest.raises(StorageError) as caught:
+            nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
+        assert caught.value is primary and calls==[1]
+        assert any('diagnostic_flush_failed' in note for note in primary.__notes__)
+        monkeypatch.setattr(diag,'flush',native_flush);native_flush()

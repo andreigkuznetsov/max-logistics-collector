@@ -24,6 +24,7 @@ class NavigationContract:
 class ChatNavigator:
     def __init__(self,adapter,*,deadline,contract=None,save=lambda report:None,initial_transitions=0):
         self.adapter=adapter;self.page=adapter.page;self.deadline=deadline
+        self._defer_saves=False;self._save_pending=False
         self.contract=contract or NavigationContract();self._save_callback=save
         self.save=self._save_report
         if type(initial_transitions) is not int or not 0<=initial_transitions<=4:
@@ -32,6 +33,8 @@ class ChatNavigator:
                      'startup_transitions':initial_transitions,'actions':[]}
 
     def _save_report(self,value):
+        if self._defer_saves:
+            self._save_pending=True;return
         # A later recovery may reuse a caller's legacy summary filename. Keep
         # the original lookup separately under this navigation's unique ID.
         directory=getattr(getattr(self.adapter,'diagnostics',None),'directory',None)
@@ -238,6 +241,33 @@ class ChatNavigator:
         return self._confirm()
 
     def open_message(self,link,text,*,expected_time=None,match_saved_text=True):
+        """Resolve under the unchanged UI budget; persist captured proof afterward."""
+        from contextlib import nullcontext
+        from .ui_recovery import recoverable,UIUnsafe
+        diag=getattr(self.adapter,'diagnostics',None)
+        scope=diag.deferred_writes() if hasattr(diag,'deferred_writes') else nullcontext()
+        previous=self._defer_saves;self._defer_saves=True;failure=None
+        try:
+            with scope:
+                started=time.monotonic()
+                try:return self._open_message(link,text,expected_time=expected_time,match_saved_text=match_saved_text)
+                finally:self.report['lookup_action_elapsed_s']=time.monotonic()-started
+        except BaseException as error:
+            failure=error
+            if str(error)=='diagnostic_persistence_unconfirmed':
+                self.report.update(confirmed=False,message_confirmed=False,diagnostic_persistence_failed=True)
+            raise
+        finally:
+            self._defer_saves=previous
+            if not previous and self._save_pending:
+                try:self._save_report(self.report);self._save_pending=False
+                except BaseException as error:
+                    self.report.update(confirmed=False,message_confirmed=False,diagnostic_persistence_failed=True)
+                    if failure is not None and not recoverable(failure):
+                        failure.add_note('navigation_diagnostic_failed: '+type(error).__name__+': '+str(error))
+                    else:raise UIUnsafe('navigation_diagnostics_unpersisted') from error
+
+    def _open_message(self,link,text,*,expected_time=None,match_saved_text=True):
         """Address one canonical key, never fall back to a latest-chat traversal.
 
         The observed client route is /c/[chatId]/[messageId]. Its existence or

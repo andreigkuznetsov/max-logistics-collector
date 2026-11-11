@@ -44,3 +44,10 @@ Anonymized actual popover fixtures and synthetic state/error checks are distinct
 from the subsequently authorized real run. Coverage remains unknown. Nothing
 here claims to establish a historical timeout's cause or add unsupported quote
 formats; a failed quote remains unfinished after the allowed attempts.
+
+
+## Конкретный адресный отказ #47: запись после целого lookup
+
+Сохранённые snapshots и ограниченный A/B показали: синхронные copy flush и navigation JSON/fsync расходовали общий attempt slice поиска двух одинаковых текстов. Тайм-ауты и общий deadline не повышаются. DOM и события захватываются в исходный момент, но существующая очередь диагностики удерживается на границе всего message_lookup; вложенные copy не сбрасывают её. Navigation summary сохраняется после bounded операции, все отложенные записи выполняются до возврата/закрытия браузера. Ошибка записи глобально прекращает workflow без повторного native ввода; первичная критическая ошибка сохраняется. Период действия измеряется отдельно от flush, session deadline не переносится.
+
+В локальной navigation fixture исправлены role=menu и Escape semantics; прежняя plain-div модель оставляла старый copy item при recovery. Нельзя исправлять count2 через first()/nth() или выбирать сообщение по тексту. Требование двух свежих полных ключей и ровно двух copy calls в успешном scan сохранено. Это установленная причина конкретного synthetic отказа, не объяснение исторических реальных MAX deadline failures.

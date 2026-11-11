@@ -1,6 +1,7 @@
 """Local probe only: capture now, persist after the bounded copy operation."""
 import io
 import time
+from contextlib import contextmanager
 from max_logistics_collector.private_diagnostics import PrivateDiagnostics
 
 
@@ -32,7 +33,29 @@ class _MemoryDirectory:
 class ReplyDiagnostics(PrivateDiagnostics):
     def __init__(self,directory):
         super().__init__(directory)
-        self.pending=[]; self.events=[]; self.copy_active=False
+        self.pending=[]; self.events=[]; self._copy_active=False; self._defer_depth=0
+
+    @property
+    def copy_active(self):return self._copy_active or self._defer_depth>0
+
+    @copy_active.setter
+    def copy_active(self,value):self._copy_active=value
+
+    @contextmanager
+    def deferred_writes(self):
+        """Capture now; persist after the entire bounded lookup, before return."""
+        self._defer_depth+=1;failure=None
+        try:yield
+        except BaseException as error:failure=error;raise
+        finally:
+            self._defer_depth-=1
+            if self._defer_depth==0:
+                try:self.flush()
+                except BaseException as error:
+                    from .ui_recovery import recoverable,UIUnsafe
+                    if failure is not None and not recoverable(failure):
+                        failure.add_note('diagnostic_flush_failed: '+type(error).__name__+': '+str(error))
+                    else:raise UIUnsafe('diagnostic_persistence_unconfirmed') from error
 
     def event(self, stage, **details):
         if self.copy_active:
@@ -60,6 +83,7 @@ class ReplyDiagnostics(PrivateDiagnostics):
 
     def flush(self):
         import json
+        if self._defer_depth:return
         # Fail visibly on persistence errors. Never repeat a browser input.
         while self.pending:
             name,value=self.pending[0]
