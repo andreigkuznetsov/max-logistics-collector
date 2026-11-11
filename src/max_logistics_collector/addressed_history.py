@@ -4,7 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from collections import Counter
 from uuid import uuid4
-import json, re, time
+import json, re, time, sys
 
 from . import full_history as full
 from .access import session_gate
@@ -242,10 +242,15 @@ def execute(root, plan, *, source_sha, headless_control, budget_s=1800,
             if active is not None and not _storage_uncertain(error):store.finish_run(active,'failed',error_code=type(error).__name__,coverage_status='unknown');active=None
             diag.failure(report['stage'],error);raise
           finally:
-            if 'preliminary' in locals():preliminary.close()
+            if 'preliminary' in locals():
+                original=sys.exception()
+                try:preliminary.close()
+                except BaseException as cleanup:
+                    if original is None:raise
+                    original.add_note('preliminary_cleanup_failed: '+type(cleanup).__name__)
         report['browser_closed']=True
     except BaseException as error:
-        failure=error;report.update(status='stopped',error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error))
+        failure=error;report.update(status='stopped',error_type=type(error).__name__,error=str(error),error_notes=list(getattr(error,'__notes__',[])),storage_uncertain=_storage_uncertain(error))
         if page is not None:
             try:report['browser_closed']=page.is_closed()
             except Exception:pass

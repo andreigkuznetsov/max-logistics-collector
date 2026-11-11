@@ -238,3 +238,8 @@ and not a diagnosis of historical MAX deadline failures. Runtime scope and all
 budgets remain unchanged. This documentation clarification changes no source or
 test behavior; its commit requires a diff/source-identity review, not another
 unchanged runtime test series. Full positive and negative reviews stay retained.
+
+
+## Исправление #86: primary StorageError при cleanup
+
+Ошибка preliminary.close не заменяет активную первичную ошибку. При StorageError/неопределённом commit исходный тип и storage_uncertain сохраняются, вторичная ошибка записывается в error_notes. Исполнитель не делает terminal finish, финальный snapshot/backup/reopen после такого исхода. Ранее сохранённые данные не откатываются догадкой; проверка и recovery выполняются только после закрытия контекста в явно новом безопасном открытии. Обычный успешный путь и известные исходы сохраняют прежнюю финализацию. Отдельная регрессия воспроизводит реальный synthetic observe/commit+lostACK и secondary cleanup failure; контроль без secondaryfailure также требует остановки.
