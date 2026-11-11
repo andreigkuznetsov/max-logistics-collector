@@ -434,7 +434,10 @@ class BrowserAdapter:
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_context_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
-                buttons = target.locator(self.contract.menu_button)
+                # Syntax was checked with native querySelectorAll before input.
+                # Force CSS here as well: no Playwright engine chaining / XPath
+                # may escape this pinned card while a locator is re-resolved.
+                buttons = target.locator('css=' + self.contract.menu_button)
                 # Reserve time for another hover if loading moves the card and
                 # removes its controls. All slices come from the SAME deadline.
                 attempt_deadline = time.monotonic() + remaining() / (3 - attempt) / 1000
@@ -455,10 +458,18 @@ class BrowserAdapter:
                         continue  # Controls disappeared after the visibility wait.
                     # Locator resolves a replacement button inside the SAME card.
                     action('controls_click', lambda: buttons.click(timeout=attempt_remaining()))
+                    ownership_error = interaction.evaluate('state => state.error')
+                    if ownership_error:
+                        raise ExperimentError(ownership_error)
+                    if not interaction.evaluate('state => state.ownedClick'):
+                        raise ExperimentError('copy_menu_open_result_uncertain')
                     if self.diagnostics is not None:
                         self.diagnostics.copy_state('after_controls_click',self.page,node,token=token,menu_button=self.contract.menu_button)
                     break
                 except BrowserError as error:
+                    ownership_error = interaction.evaluate('state => state.error')
+                    if ownership_error:
+                        raise ExperimentError(ownership_error) from None
                     check_target()
                     if buttons.count() > 1:
                         raise ExperimentError('menu_trigger_not_unique') from None
@@ -494,20 +505,61 @@ class BrowserAdapter:
                 if media_context:use_controls=False
             self._event('copy_strategy',strategy='media_context' if media_context else 'controls' if use_controls else 'context')
             if use_controls:
-                interaction = node.evaluate_handle('''(node, selector) => {
-                    const state = {inputStarted: false};
-                    const input = event => {
-                        const button = event.target instanceof Element && event.target.closest(selector);
-                        if (button && node.contains(button)) state.inputStarted = true;
-                    };
-                    node.addEventListener('pointerdown', input, true);
-                    node.addEventListener('click', input, true);
-                    state.stop = () => {
-                        node.removeEventListener('pointerdown', input, true);
-                        node.removeEventListener('click', input, true);
-                    };
-                    return state;
-                }''', self.contract.menu_button)
+                stage = 'menu_trigger_selector'
+                selector_error = node.evaluate('''(node, {selector, message}) => {
+                    try { node.querySelectorAll(selector); }
+                    catch { return 'invalid_menu_trigger_selector'; }
+                    try { node.matches(message); }
+                    catch { return 'invalid_message_selector'; }
+                    return null;
+                }''', {'selector': self.contract.menu_button, 'message': self.contract.message})
+                if selector_error:
+                    raise ExperimentError(selector_error)
+                root = timeline.element_handle()
+                try:
+                    interaction = node.evaluate_handle('''(node, {selector, message, token, root}) => {
+                        const state = {inputStarted: false, ownedPointer: false, ownedClick: false, error: null};
+                        // Capture before descendant handlers. A locator may
+                        // rerender between our last check and native input;
+                        // never let that input activate a different card.
+                        const input = event => {
+                            if (state.ownedClick || !event.isTrusted) return;
+                            state.inputStarted = true;
+                            const pinned = root.querySelectorAll('[data-e1-copy-target="' + token + '"]');
+                            const cards = [...root.querySelectorAll(message)];
+                            const buttons = node.querySelectorAll(selector);
+                            const path = event.composedPath();
+                            let error = state.error;
+                            if (!node.isConnected || !root.isConnected || !root.contains(node))
+                                error ||= 'message_target_lost';
+                            else if (pinned.length !== 1 || pinned[0] !== node || !cards.includes(node))
+                                error ||= 'message_target_not_unique';
+                            else if (buttons.length !== 1)
+                                error ||= 'menu_trigger_not_unique';
+                            else if (!path.includes(buttons[0]) || !node.contains(buttons[0]) ||
+                                     cards.some(card => card !== node && node.contains(card) && path.includes(card)))
+                                error ||= 'menu_trigger_not_owned';
+                            if (error) {
+                                state.error = state.ownedPointer ? 'copy_menu_open_result_uncertain' : error;
+                                event.preventDefault();
+                                event.stopImmediatePropagation();
+                            } else if (event.type === 'pointerdown') {
+                                state.ownedPointer = true;
+                            } else if (event.type === 'click') {
+                                state.ownedClick = true;
+                            }
+                        };
+                        document.addEventListener('pointerdown', input, true);
+                        document.addEventListener('click', input, true);
+                        state.stop = () => {
+                            document.removeEventListener('pointerdown', input, true);
+                            document.removeEventListener('click', input, true);
+                        };
+                        return state;
+                    }''', {'selector': self.contract.menu_button, 'message': self.contract.message,
+                          'token': token, 'root': root})
+                finally:
+                    root.dispose()
             key = fresh_link(self.page, copy,
                              lambda link: message_key(link, self.contract.link_pattern, self.scope),
                              self.contract.timeout_ms, deadline=deadline)

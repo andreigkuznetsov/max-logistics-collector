@@ -2,7 +2,7 @@
 from dataclasses import asdict,replace
 from datetime import datetime,UTC,timedelta
 from pathlib import Path
-import argparse,hashlib,json,os,re,time
+import argparse,hashlib,json,os,re,time,sys
 from .access import session_gate
 from .experiment import ExperimentError
 
@@ -227,7 +227,12 @@ def execute(root,*,source_sha,budget_s=7200,scroll_limit=200,window_wait_ms=1000
                 store.finish_run(active,'failed',error_code=type(error).__name__,coverage_status='unknown');active=None
             diag.failure(report['stage'],error);raise
           finally:
-            if 'preliminary' in locals():preliminary.close()
+            if 'preliminary' in locals():
+                original=sys.exception()
+                try:preliminary.close()
+                except BaseException as cleanup:
+                    if original is None:raise
+                    original.add_note('preliminary_cleanup_failed: '+type(cleanup).__name__)
         report['browser_closed']=True
     except BaseException as error:
         failure=error;report.update(status='stopped',failed_stage=report['stage'],error_type=type(error).__name__,error=str(error),storage_uncertain=_storage_uncertain(error),auth_required=isinstance(error,AuthRequired) or str(error)=='manual_auth_required')

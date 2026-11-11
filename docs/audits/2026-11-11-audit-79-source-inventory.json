@@ -1,0 +1,902 @@
+{
+  "head": "7f11ffe3ab3017e7f1e0613a7fa5678a402b4fae",
+  "tree": "8b74e639de79b5af95f761564b1161f37e186aee",
+  "base": "fb2be969e86e336bc47312aea504d81412ad686b",
+  "status": "",
+  "files": [
+    {
+      "path": "src/max_logistics_collector/__init__.py",
+      "sha256": "bdbd8a0f7375db8d5075b2ff17d48a6e5ce5be0e1a2370c58e05c643f41dec0f",
+      "lines": 1,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": []
+    },
+    {
+      "path": "src/max_logistics_collector/__main__.py",
+      "sha256": "af3e51db3d98b2aede2f3b691209f39e3a3e114f005b9deaac7e04653231b9fb",
+      "lines": 6,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "cli"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/access.py",
+      "sha256": "658b427dfba2004f3a9b9abde3eee962a6ae9031f226386aae08976857f72d2b",
+      "lines": 154,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "contextlib",
+        "ctypes",
+        "pathlib"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/author_enrichment.py",
+      "sha256": "d91bf93d35673d4d9727a297f725ce892d0807914011102f6c2164092298205b",
+      "lines": 49,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "experiment",
+        "max_browser",
+        "reply_author",
+        "reply_diagnostics",
+        "storage"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/author_resolution.py",
+      "sha256": "ee2327964c06bdfabb4e3f26c96b8391811432b9271ac42f982b4516c3dd9f82",
+      "lines": 437,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "datetime",
+        "experiment",
+        "max_browser",
+        "storage"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/backup.py",
+      "sha256": "f8a39e305032efe5c47fe1a13a5c94a887055042a79d0203add89bf1b5c75069",
+      "lines": 252,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "",
+        "contextlib",
+        "dataclasses",
+        "managed",
+        "pathlib",
+        "storage.errors",
+        "storage.health",
+        "storage.schema",
+        "storage.sqlite"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/backup_catalog.py",
+      "sha256": "bf04c162da6ba0babc72c9343bd134e636d37ecaeabf29af6201687cb5581de0",
+      "lines": 301,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "",
+        "dataclasses",
+        "datetime",
+        "importlib.metadata",
+        "managed",
+        "pathlib",
+        "private_files",
+        "storage.errors",
+        "storage.sqlite",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/business_register.py",
+      "sha256": "d81916b290ac8a672debadd7f4a1e658f3dc72d28e9fb6920a7dade4fbd442e9",
+      "lines": 39,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": []
+    },
+    {
+      "path": "src/max_logistics_collector/catalog_import.py",
+      "sha256": "0e6dcba3355e4bed1ba96fe60124deeb89031f910d6ba181423f7bb214272820",
+      "lines": 70,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "history_probe",
+        "managed",
+        "pathlib",
+        "private_files",
+        "terminal_catalog"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/chat_navigation.py",
+      "sha256": "89e710e287234f7586b1a2a33b15248799d90603fede6630bd894f422a1bc444",
+      "lines": 159,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "experiment",
+        "max_browser",
+        "playwright.sync_api"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/cli.py",
+      "sha256": "23afa6d6c124f16a9d7fa1c64b76146159aeb39c12ec87d7d69d1f9bc815b9b1",
+      "lines": 52,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "importlib.metadata"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/clock_probe_session.py",
+      "sha256": "fb17a11bfafd159f53cff422f62087ece96c1560e6b0cb33df6d686ec08937cf",
+      "lines": 110,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "access",
+        "chat_navigation",
+        "dataclasses",
+        "experiment",
+        "history_probe",
+        "max_browser",
+        "pathlib",
+        "private_diagnostics",
+        "private_files",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/collection_workflow.py",
+      "sha256": "edcb6b52aa430cf7475c12eab4d77017cf92f5e41268d3872081aac47e384698",
+      "lines": 339,
+      "same_as_audit68": false,
+      "same_as_fix_integration": true,
+      "imports": [
+        "",
+        "contextlib",
+        "dataclasses",
+        "datetime",
+        "private_files",
+        "restore_candidate",
+        "storage",
+        "storage.errors",
+        "storage.models",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/descriptor_control.py",
+      "sha256": "6c8e23ad909ee01a7fefb79b7c6382ed24be0945a3c43377352727d9b2ac2fec",
+      "lines": 77,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "",
+        "dataclasses",
+        "pathlib",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/experiment.py",
+      "sha256": "e19c8d029cfdc602d72173b265d38add8c428b1d671f16e6100f84c45faad588",
+      "lines": 242,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "access",
+        "collections",
+        "contextlib",
+        "dataclasses",
+        "managed",
+        "max_browser",
+        "pathlib",
+        "storage"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/flight_candidates.py",
+      "sha256": "99a33ccebc1be1341916bf1520ee7d8be5e1ac63b5223a3778dabc6a2c37b92a",
+      "lines": 111,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "datetime"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/history_probe.py",
+      "sha256": "2bbe881b1494d24d9ae3ea41a8f6e8e7f869e54d1f6c1c97a7225511e9e6f333",
+      "lines": 366,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "access",
+        "dataclasses",
+        "experiment",
+        "max_browser",
+        "pathlib",
+        "private_files",
+        "storage",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/history_probe_session.py",
+      "sha256": "a1bfc3bd1f653b0089b548bd6a15ac724f870c3dc66a72c59cafb49b5ea9e66b",
+      "lines": 201,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "access",
+        "experiment",
+        "history_probe",
+        "max_browser",
+        "pathlib"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/history_reply.py",
+      "sha256": "c7d0e0a0336f79062b1fc84ade68db2e829b5d756015720fa74c83b77a7c8532",
+      "lines": 113,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "experiment",
+        "reply_author"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/history_reply_probe.py",
+      "sha256": "d367315137c2f07fcae2c4d4f5c17e67a65616a670418ed91ccb5c13ea1609c9",
+      "lines": 228,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "access",
+        "author_enrichment",
+        "dataclasses",
+        "experiment",
+        "history_probe",
+        "history_reply",
+        "max_browser",
+        "message_register",
+        "pathlib",
+        "private_diagnostics",
+        "private_files",
+        "reply_author",
+        "reply_author_session",
+        "reply_diagnostics",
+        "reply_ui",
+        "storage"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/managed.py",
+      "sha256": "3f56c8a8b7358fccb31350f9b7b3a29e8a391eeb223b2a85fbd9e101589d0c74",
+      "lines": 530,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "access",
+        "backup",
+        "backup_catalog",
+        "contextlib",
+        "ctypes",
+        "dataclasses",
+        "descriptor_control",
+        "pathlib",
+        "storage",
+        "storage.errors",
+        "storage.health",
+        "storage.sqlite",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/max_browser.py",
+      "sha256": "607e5654c0f0bff63482a1ca2d84fd0aec2e114d3c4ff10e540ab28c39ae3651",
+      "lines": 691,
+      "same_as_audit68": false,
+      "same_as_fix_integration": true,
+      "imports": [
+        "author_resolution",
+        "contextlib",
+        "dataclasses",
+        "datetime",
+        "experiment",
+        "pathlib",
+        "playwright.sync_api",
+        "storage",
+        "urllib.parse",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/message_register.py",
+      "sha256": "999fd42a791825437a7184b38f0c1b422603a36f8e7c113713827f3ea8ac6da4",
+      "lines": 330,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "business_register",
+        "collections",
+        "datetime",
+        "flight_candidates",
+        "history_probe",
+        "io",
+        "managed",
+        "max_browser",
+        "openpyxl",
+        "openpyxl.styles",
+        "openpyxl.utils",
+        "openpyxl.worksheet.table",
+        "pathlib",
+        "period_trial",
+        "private_files",
+        "reply_reporting",
+        "storage",
+        "urllib.parse",
+        "uuid",
+        "zipfile"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/period_trial.py",
+      "sha256": "37db174464852dc570e4e919177dcf40404f7d30eb796e0ce25f943cf4f579e5",
+      "lines": 315,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "access",
+        "collections",
+        "dataclasses",
+        "datetime",
+        "experiment",
+        "history_probe",
+        "history_probe_session",
+        "managed",
+        "max_browser",
+        "pathlib",
+        "private_diagnostics",
+        "private_files",
+        "storage",
+        "urllib.parse"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/private_diagnostics.py",
+      "sha256": "7488f39be1827a4abbcf2f8d21f2e371c8cfb12462cf19a686bc51a87d1fb2a6",
+      "lines": 133,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "pathlib",
+        "private_files"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/private_files.py",
+      "sha256": "b3d07f155fdd080066e8b124dfdbfac25f957067500c80418dd27003f71ace1e",
+      "lines": 91,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "ctypes",
+        "pathlib"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_author.py",
+      "sha256": "39f1a68014c5fe0df2c4cab45d6dfcf0f22ddadbec40790df00fe2403499ec44",
+      "lines": 217,
+      "same_as_audit68": false,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "experiment",
+        "private_diagnostics",
+        "reply_ui",
+        "storage"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_author_session.py",
+      "sha256": "909a580d1cdfde034290e2e3f00ed6b96ac89f0b82c6d23d3492dbea05f56a8d",
+      "lines": 198,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "access",
+        "author_enrichment",
+        "chat_navigation",
+        "dataclasses",
+        "experiment",
+        "history_probe",
+        "managed",
+        "max_browser",
+        "pathlib",
+        "period_trial",
+        "private_diagnostics",
+        "private_files",
+        "reply_diagnostics",
+        "reply_ui",
+        "storage",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_diagnostics.py",
+      "sha256": "234b5fe9c4361920f5bce12ab8c6836537f63508cd1d7761035a193e35d94955",
+      "lines": 81,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "max_logistics_collector.private_diagnostics"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_processing.py",
+      "sha256": "9fdf9663408457a9633c32534cb37bbf24707f745cc4c467e7e739bdb74abc3d",
+      "lines": 39,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "datetime",
+        "history_reply",
+        "history_reply_probe",
+        "period_trial",
+        "reply_ui",
+        "storage"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_reporting.py",
+      "sha256": "e2d552c78f6c1fa6ae6dc2c344e44d06d626d28c751b207062440415e3292f61",
+      "lines": 162,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "business_register",
+        "collections",
+        "flight_candidates",
+        "message_register"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_session.py",
+      "sha256": "b875104f4f8766a9052eb553a1be946687888f4ceda6bdccbca0d7c1ad118c24",
+      "lines": 158,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "access",
+        "dataclasses",
+        "datetime",
+        "experiment",
+        "history_probe",
+        "history_reply_probe",
+        "managed",
+        "max_browser",
+        "message_register",
+        "pathlib",
+        "period_trial",
+        "private_diagnostics",
+        "private_files",
+        "reply_author_session",
+        "reply_diagnostics",
+        "reply_processing",
+        "reply_reporting",
+        "reply_ui",
+        "storage",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/reply_ui.py",
+      "sha256": "ef829bf630a27f631b0694202d65709bdabb836ca01793b24bbb69cef2a4b16a",
+      "lines": 119,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": []
+    },
+    {
+      "path": "src/max_logistics_collector/restore_activation.py",
+      "sha256": "44a922dc1da26f3720abb7c37f08565eb64e37e80a6095100fe0225aea9a0e7d",
+      "lines": 276,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "",
+        "access",
+        "contextlib",
+        "dataclasses",
+        "descriptor_control",
+        "pathlib",
+        "private_files",
+        "storage.errors"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/restore_candidate.py",
+      "sha256": "df3c062a95782112eecfd567157569d07f08162c485e0e7a0775ff6d421ab419",
+      "lines": 314,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "",
+        "access",
+        "contextlib",
+        "dataclasses",
+        "pathlib",
+        "private_files",
+        "storage.errors",
+        "storage.sqlite",
+        "uuid"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/run_recovery.py",
+      "sha256": "5b7d8da62d1879687f9ab75724eb6592b710f266a1da592dd523725e1f7edb06",
+      "lines": 168,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "",
+        "collection_workflow",
+        "contextlib",
+        "dataclasses",
+        "storage.errors",
+        "storage.models"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/__init__.py",
+      "sha256": "faea4d8181da20384c21bc7fdf34e46217117c4c237d2e3a886e10924cb47653",
+      "lines": 35,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "errors",
+        "models",
+        "observations",
+        "records",
+        "replies",
+        "sqlite"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/catalog.py",
+      "sha256": "89c953881c8e333dfb9449d142a0c5940715724634e9504df3d3623b73d6cbed",
+      "lines": 105,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "errors",
+        "models",
+        "schema",
+        "terminal_catalog"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/errors.py",
+      "sha256": "5c34791d8af64ba6347b1bbcbd56b4e9855675d338081ff834d0b11db91502c6",
+      "lines": 45,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": []
+    },
+    {
+      "path": "src/max_logistics_collector/storage/health.py",
+      "sha256": "674a09896d2884b8a00984db7409e5804ebc02c72b361becdcf6a9d657cf9ae0",
+      "lines": 127,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "catalog",
+        "dataclasses",
+        "errors",
+        "models",
+        "observations",
+        "replies",
+        "sqlite"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/merge.py",
+      "sha256": "aadec4e92ea393247a7e88c1bff25a9b89fab57d2c6ab302aba857a4827e3283",
+      "lines": 81,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "models"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/models.py",
+      "sha256": "5adc661e91854741d45f9abd32c438cfd68eadb5bf7e4099e509b18995cb47b5",
+      "lines": 88,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "datetime",
+        "enum",
+        "errors"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/observations.py",
+      "sha256": "8c4818950c0c5e2a8b2b6dcb7f6a0792e969e94d5d651a3771f84b82ddf02e56",
+      "lines": 151,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "datetime",
+        "errors",
+        "models"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/records.py",
+      "sha256": "fe8bece883153b0d84d484bff9d6d50c9e1850b5692c9cd10e77d93ec914391c",
+      "lines": 60,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "datetime",
+        "typing"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/replies.py",
+      "sha256": "c8c2b971919d3e8894a92649a9b4e9dbbbac732cfd35b2617aee1d3d77f38a9c",
+      "lines": 176,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "dataclasses",
+        "datetime",
+        "errors",
+        "models",
+        "observations",
+        "sqlite"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/storage/schema.py",
+      "sha256": "144f9a9ab5f6e2ad9d999f48bc38af5655902fa9ce203806eac2dcf9eff50bfc",
+      "lines": 201,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": []
+    },
+    {
+      "path": "src/max_logistics_collector/storage/sqlite.py",
+      "sha256": "64c8402466d6726771032eb7ae0e13779f2c5bb4452cb5a79962de091a7dea4b",
+      "lines": 614,
+      "same_as_audit68": false,
+      "same_as_fix_integration": false,
+      "imports": [
+        "catalog",
+        "contextlib",
+        "datetime",
+        "errors",
+        "functools",
+        "merge",
+        "models",
+        "observations",
+        "pathlib",
+        "records",
+        "replies",
+        "schema",
+        "typing"
+      ]
+    },
+    {
+      "path": "src/max_logistics_collector/terminal_catalog.py",
+      "sha256": "2dccb58231ddbc893ceff451863c157bff06fcc9eb413018423bcfb1af60792d",
+      "lines": 136,
+      "same_as_audit68": true,
+      "same_as_fix_integration": true,
+      "imports": [
+        "dataclasses",
+        "io",
+        "openpyxl",
+        "pathlib"
+      ]
+    }
+  ],
+  "all_tracked_sha256": {
+    ".gitignore": "b292bd4c29cbd9b0f3833ab565ea0ea36ac730a7f53daf01c675fbbe06b3bc90",
+    "AGENTS.md": "4ce93aedd351d3049244685d8d976a96da03a08e9fe4f36410f4ecd396379d01",
+    "README.md": "87b838b35ad8512bce0dfca7517d6f4986ef69b18bf973aae526a6ac362dd250",
+    "docs/README.md": "abf7cf742744a69788e124dd7ba06412213df8f229d481e28c29f1e0740961a1",
+    "docs/analytics-reporting-requirements.md": "a4b525d8627e2b905a4978d88ec07c08ecd17f53d5db25c3b003d94c36c7193b",
+    "docs/architecture.md": "68f6634d2cc795ce57dd56f272db0c349b5af8dab5ca039ef4084d6b2f91cb48",
+    "docs/audit-log.md": "a44f69281188f25a5324657a1713616850d18a6067e935068520c6ca2887e554",
+    "docs/audits/2026-11-05-first-system-audit.md": "e05e1eab39b4ab69d802144267be0179aa07264a726a41bdecdb5173180a7826",
+    "docs/audits/2026-11-10-audit-68-integration-evidence.json": "872439be1c6372b2ab7023a4866ab14ca3d3e60c8cc5add83fc43c98307546fb",
+    "docs/audits/2026-11-10-audit-68-integration.md": "9782276ed43e31f3dace50887d3f8cbdc9b37810f5f021c26f60f49c1570806d",
+    "docs/audits/2026-11-10-system-audit-68.md": "9e81aecb1880dfb8164493b80571fee58c4a7856453879a5186e3ada676d950b",
+    "docs/author-association.md": "13818f32ef6256af0775455de5729e07a62ff71095235ed4691e7d5161eb9cd5",
+    "docs/author-enrichment.md": "9f6e93b9eb9b8737fcae3f7be9d352461b499aaa947c855bf5beae08099e45b8",
+    "docs/backup-catalog.md": "739d3e140e67ca983753af692dbcf18e7b4f8746bb240e396a538f626f6ea1ba",
+    "docs/backup-restore.md": "926cd1eb4ac35085afb5c6112cf5909c756aa81fef49e90dc9d2e93a86e5910c",
+    "docs/capture-epoch-decision.md": "ab0ffd580368aad8014726113303f01a5514a70b9ad00eed1bfb8179a8c65f2b",
+    "docs/capture-epoch-protocol.md": "aa6a3a36c0adc3bb6fe9807106ff417747fc7dfab2a0d62c44b3a499ef50f900",
+    "docs/capture-namespace-research.md": "dad4e55c1083db5980eb307eb3dbea28c2f139540758866c3843bd8d6f66440e",
+    "docs/chat-navigation.md": "9da365a6e67c16131b8e3673cb2a064ab1e858dad553b1daacbe93b0781be245",
+    "docs/clock-failure-diagnostics.md": "049f5b352cb422f7f11dc50870370abddc61df4e886075438980bde4c6850c93",
+    "docs/collection-workflow.md": "d63792add899251de89fb9d7367a87fbe8ccbb2fe4245feae0097b6cd03aacc6",
+    "docs/collection.md": "a291162063eef19a69d3106336ade9705c044cc25ec7932c47d7a59941dfa24d",
+    "docs/database.md": "9395c5e2484fc1870a397a626d66bdd516bb1dea78f45f8bf9582a39d97751d6",
+    "docs/decisions/001-storage-scope.md": "8a4d9f22310033878cf80caf2b71faf1f9bb8fb0dabc854214a9af330a30e9c9",
+    "docs/decisions/002-conflicts-and-order.md": "337e0d92c89c75188a2dd238631ce8d86b4317a477584e198ca345689de7c7e9",
+    "docs/decisions/003-integrity.md": "f19fa533567f141ba1a61cceeca324d17f06d7263386032b25fa86c575c0fd85",
+    "docs/decisions/004-editing-and-availability.md": "8d2c1897a4138dbe8857b088c99723dac9bd66407ebd204dbe91b004ca39fd7f",
+    "docs/decisions/005-pending-approval.md": "8da48a9a81baa5f8fc44867b290cf497ebcc4fd41c4d2114f5f47233aced62a1",
+    "docs/decisions/006-recovery-copy.md": "5886b4601312ef5251dc8ef656a3bb09b64385cdb3bc9aa8d18f1344031ff28c",
+    "docs/decisions/007-backup-and-recollection.md": "512a222e13dd7343d13efc32b8a2a3783c2f900a374ee6bac19a7ed73ae12026",
+    "docs/e1-acceptance.md": "fd30c6eb69958283e4b93ab939bcbe5213520885454baaec600a06e191995bdf",
+    "docs/e1-resumption.md": "8b0c4d9b9cf6e929f341933c776420ce45773a6b807b2174c266a4f8363857b1",
+    "docs/e1-runtime.md": "113b540896bf0320fdb6a1845e445f94569628fb2ecdd79cde322697ce1ab2b4",
+    "docs/first-observation.md": "3d7c9bb63ff3aed37ffa0ade0b8897463e2b5b07a8ceaf0de8a5959ce9119b94",
+    "docs/history-window-probe.md": "3a36f473fd2b67df194e2e65facbcaf8308bd3d5ccb43cd5b8aa75fb3a2ab118",
+    "docs/implementation-status.md": "ea611f17ad7da7b504d80af8bb61c0f3d8aef8f43584dc9604e01fc0251096a0",
+    "docs/integration-plan.md": "94abd88e34fc6a13e85b5fc44343b76ea8616a2932c75c29b078dea2b8dee64a",
+    "docs/interface-investigation.md": "e592662da528bb14efa86046a246506f85249f9c597938a95476f015c3ff33ce",
+    "docs/managed-backup.md": "6a7c6c93e5091c276b1811af0821c31d3160f111b4d4b1a4625176a0925b1d51",
+    "docs/managed-opening.md": "0ae3a5aa770e87eafa766bc3cf2a35b059b6d258279c0bfbc48035d1dd418ddd",
+    "docs/merge-observations.md": "68407503a7c236327dd49e09f42f487793150919b47ec9f5f691f35b6a2e781c",
+    "docs/message-register.md": "9f226cfafb1278e47e915a0cacdce3d4a33b0e69ea3c908ecf6ea50fe78ea1c0",
+    "docs/module-contracts.md": "cd431141f529034f310a2d8ba7c860d7d7ae85dca19b4e6f98c8adcd1369eaba",
+    "docs/mvp-requirements-status.md": "b745bc1c1b8acf0bd28af0ca0a20cc4841dc90b1e94df7f694182bf884d9b773",
+    "docs/operations.md": "7915bc06852a6c1b5000f421c48d530abe3e11600179d8584f105911cb0419ba",
+    "docs/period-coverage-contract.md": "88edd5adf70c7aa399a7d0ca6723149e360aa83339f58c0bede968748ae9a0d0",
+    "docs/period-trial.md": "e0a7d63fb9f6a560e78be96c6d969467c9bb5c406cf8e708315f5f373edbd164",
+    "docs/playwright-sqlite-experiment.md": "b2897997bf0867f4fab0e9e902a684fcebabab3c2d71b3376d882024c0637ad9",
+    "docs/pr45-acceptance.md": "ab153d7c70b102045af3f3e76a48506f695bef9b23557262430f6b3c0bad0b6a",
+    "docs/project-start-template.md": "c80974613ca99c292da40862df9e26371f40bbcc185f38f22e9d0a5fb63b1db4",
+    "docs/read-api.md": "4185d3b2d606c2217c83109f813fe51fb33a1d22023db4d9cea6c68554e0c77a",
+    "docs/recovery-control.md": "1b3a2aa0a2b7beb2a8cda01da34869fd6ca01c62af9197fef507ad2deebb06ba",
+    "docs/recovery-design.md": "47cd65af3dace56057fbbe438bd3844b9d0b76d152f64d850b2f6586dad6f441",
+    "docs/recovery-history-checks.md": "b1b8eb7c533f8057bcc81ef40e78a779b01754bfff2ab1187bd66bc70b90c590",
+    "docs/remaining-evidence.md": "2e56fe9baa142226182515ce57dbe31b896343baae4d06fd6c29019d17a9cdad",
+    "docs/reply-author-enrichment.md": "8ac40f7fced76e854c775c75280c28df64c40b209c669bfbadedaee69a33fc6c",
+    "docs/reply-relations.md": "e8b1ce5c6a992c52c130a4f163995152e7589bb458ea364e8c829c55791af3a8",
+    "docs/reply-storage-v4.md": "b222869241b4d7020a89333da360fe941631f26f6fbcf53bb4a8ca9c7b3786e6",
+    "docs/restore-activation.md": "e76e6259963446072023d008e747090c2b986a4eed016ab239677c42ffd6286a",
+    "docs/restore-candidate.md": "8b1f7d13082f753e2eb5d2cf3e4642d0bda9277677fc7c276068d6884d35a648",
+    "docs/review-process.md": "0294dc068840d88d4c786ee6163627efa6fd51b024eed8ed458dd6d8ea3c0c74",
+    "docs/run-lifecycle.md": "cd2e2abd359a5e99e9fd32caf74b2b9bdb71ee7f14b1429f9f05b0af2c72d54b",
+    "docs/run-recovery.md": "22fc12e3de2309daf0ea4f690b9b2295549fafc09ad0758da7a1a8507588d049",
+    "docs/session-gate.md": "f056c662e6f7010b86a86fe21f7583b9002ebca5fa9b05560b610f20e4e4cdce",
+    "docs/storage-schema-v1.md": "a133a0d48393b2e0474f56438e7a2350825bd8b8caa8ca1b27dfeaf84b324f72",
+    "docs/terminal-catalog.md": "7cc6b539954ac0612a31123883467c27eb4d1a55950fd63f6171d898b2e9ec70",
+    "docs/testing.md": "2cd96c75155e5763e8f1a119824172b887a6c87248548391d07def92aa2f04a0",
+    "pyproject.toml": "8239fce6bb7359c933257f179c02d96d74d71184cad7805e34da8f0b38e625b4",
+    "src/max_logistics_collector/__init__.py": "bdbd8a0f7375db8d5075b2ff17d48a6e5ce5be0e1a2370c58e05c643f41dec0f",
+    "src/max_logistics_collector/__main__.py": "af3e51db3d98b2aede2f3b691209f39e3a3e114f005b9deaac7e04653231b9fb",
+    "src/max_logistics_collector/access.py": "658b427dfba2004f3a9b9abde3eee962a6ae9031f226386aae08976857f72d2b",
+    "src/max_logistics_collector/author_enrichment.py": "d91bf93d35673d4d9727a297f725ce892d0807914011102f6c2164092298205b",
+    "src/max_logistics_collector/author_resolution.py": "ee2327964c06bdfabb4e3f26c96b8391811432b9271ac42f982b4516c3dd9f82",
+    "src/max_logistics_collector/backup.py": "f8a39e305032efe5c47fe1a13a5c94a887055042a79d0203add89bf1b5c75069",
+    "src/max_logistics_collector/backup_catalog.py": "bf04c162da6ba0babc72c9343bd134e636d37ecaeabf29af6201687cb5581de0",
+    "src/max_logistics_collector/business_register.py": "d81916b290ac8a672debadd7f4a1e658f3dc72d28e9fb6920a7dade4fbd442e9",
+    "src/max_logistics_collector/catalog_import.py": "0e6dcba3355e4bed1ba96fe60124deeb89031f910d6ba181423f7bb214272820",
+    "src/max_logistics_collector/chat_navigation.py": "89e710e287234f7586b1a2a33b15248799d90603fede6630bd894f422a1bc444",
+    "src/max_logistics_collector/cli.py": "23afa6d6c124f16a9d7fa1c64b76146159aeb39c12ec87d7d69d1f9bc815b9b1",
+    "src/max_logistics_collector/clock_probe_session.py": "fb17a11bfafd159f53cff422f62087ece96c1560e6b0cb33df6d686ec08937cf",
+    "src/max_logistics_collector/collection_workflow.py": "edcb6b52aa430cf7475c12eab4d77017cf92f5e41268d3872081aac47e384698",
+    "src/max_logistics_collector/descriptor_control.py": "6c8e23ad909ee01a7fefb79b7c6382ed24be0945a3c43377352727d9b2ac2fec",
+    "src/max_logistics_collector/experiment.py": "e19c8d029cfdc602d72173b265d38add8c428b1d671f16e6100f84c45faad588",
+    "src/max_logistics_collector/flight_candidates.py": "99a33ccebc1be1341916bf1520ee7d8be5e1ac63b5223a3778dabc6a2c37b92a",
+    "src/max_logistics_collector/history_probe.py": "2bbe881b1494d24d9ae3ea41a8f6e8e7f869e54d1f6c1c97a7225511e9e6f333",
+    "src/max_logistics_collector/history_probe_session.py": "a1bfc3bd1f653b0089b548bd6a15ac724f870c3dc66a72c59cafb49b5ea9e66b",
+    "src/max_logistics_collector/history_reply.py": "c7d0e0a0336f79062b1fc84ade68db2e829b5d756015720fa74c83b77a7c8532",
+    "src/max_logistics_collector/history_reply_probe.py": "d367315137c2f07fcae2c4d4f5c17e67a65616a670418ed91ccb5c13ea1609c9",
+    "src/max_logistics_collector/managed.py": "3f56c8a8b7358fccb31350f9b7b3a29e8a391eeb223b2a85fbd9e101589d0c74",
+    "src/max_logistics_collector/max_browser.py": "607e5654c0f0bff63482a1ca2d84fd0aec2e114d3c4ff10e540ab28c39ae3651",
+    "src/max_logistics_collector/message_register.py": "999fd42a791825437a7184b38f0c1b422603a36f8e7c113713827f3ea8ac6da4",
+    "src/max_logistics_collector/period_trial.py": "37db174464852dc570e4e919177dcf40404f7d30eb796e0ce25f943cf4f579e5",
+    "src/max_logistics_collector/private_diagnostics.py": "7488f39be1827a4abbcf2f8d21f2e371c8cfb12462cf19a686bc51a87d1fb2a6",
+    "src/max_logistics_collector/private_files.py": "b3d07f155fdd080066e8b124dfdbfac25f957067500c80418dd27003f71ace1e",
+    "src/max_logistics_collector/reply_author.py": "39f1a68014c5fe0df2c4cab45d6dfcf0f22ddadbec40790df00fe2403499ec44",
+    "src/max_logistics_collector/reply_author_session.py": "909a580d1cdfde034290e2e3f00ed6b96ac89f0b82c6d23d3492dbea05f56a8d",
+    "src/max_logistics_collector/reply_diagnostics.py": "234b5fe9c4361920f5bce12ab8c6836537f63508cd1d7761035a193e35d94955",
+    "src/max_logistics_collector/reply_processing.py": "9fdf9663408457a9633c32534cb37bbf24707f745cc4c467e7e739bdb74abc3d",
+    "src/max_logistics_collector/reply_reporting.py": "e2d552c78f6c1fa6ae6dc2c344e44d06d626d28c751b207062440415e3292f61",
+    "src/max_logistics_collector/reply_session.py": "b875104f4f8766a9052eb553a1be946687888f4ceda6bdccbca0d7c1ad118c24",
+    "src/max_logistics_collector/reply_ui.py": "ef829bf630a27f631b0694202d65709bdabb836ca01793b24bbb69cef2a4b16a",
+    "src/max_logistics_collector/restore_activation.py": "44a922dc1da26f3720abb7c37f08565eb64e37e80a6095100fe0225aea9a0e7d",
+    "src/max_logistics_collector/restore_candidate.py": "df3c062a95782112eecfd567157569d07f08162c485e0e7a0775ff6d421ab419",
+    "src/max_logistics_collector/run_recovery.py": "5b7d8da62d1879687f9ab75724eb6592b710f266a1da592dd523725e1f7edb06",
+    "src/max_logistics_collector/storage/__init__.py": "faea4d8181da20384c21bc7fdf34e46217117c4c237d2e3a886e10924cb47653",
+    "src/max_logistics_collector/storage/catalog.py": "89c953881c8e333dfb9449d142a0c5940715724634e9504df3d3623b73d6cbed",
+    "src/max_logistics_collector/storage/errors.py": "5c34791d8af64ba6347b1bbcbd56b4e9855675d338081ff834d0b11db91502c6",
+    "src/max_logistics_collector/storage/health.py": "674a09896d2884b8a00984db7409e5804ebc02c72b361becdcf6a9d657cf9ae0",
+    "src/max_logistics_collector/storage/merge.py": "aadec4e92ea393247a7e88c1bff25a9b89fab57d2c6ab302aba857a4827e3283",
+    "src/max_logistics_collector/storage/models.py": "5adc661e91854741d45f9abd32c438cfd68eadb5bf7e4099e509b18995cb47b5",
+    "src/max_logistics_collector/storage/observations.py": "8c4818950c0c5e2a8b2b6dcb7f6a0792e969e94d5d651a3771f84b82ddf02e56",
+    "src/max_logistics_collector/storage/records.py": "fe8bece883153b0d84d484bff9d6d50c9e1850b5692c9cd10e77d93ec914391c",
+    "src/max_logistics_collector/storage/replies.py": "c8c2b971919d3e8894a92649a9b4e9dbbbac732cfd35b2617aee1d3d77f38a9c",
+    "src/max_logistics_collector/storage/schema.py": "144f9a9ab5f6e2ad9d999f48bc38af5655902fa9ce203806eac2dcf9eff50bfc",
+    "src/max_logistics_collector/storage/sqlite.py": "64c8402466d6726771032eb7ae0e13779f2c5bb4452cb5a79962de091a7dea4b",
+    "src/max_logistics_collector/terminal_catalog.py": "2dccb58231ddbc893ceff451863c157bff06fcc9eb413018423bcfb1af60792d",
+    "tests/fixtures/e1-dom-contract.synthetic.json": "0fbb6f80ab9530c4dfe538b8a36f3c2b06b1d912d29f3f464119237ee751e394",
+    "tests/fixtures/history_reply_quote.html": "f1de90d6061923cbbed4392903ac1fa1c25fdde0fa85983ef2ea5a6146f101da",
+    "tests/fixtures/menu-outside.synthetic.html": "d28dc5a920e3eaf515cbc5ffc2a5f9871c6c372f81eaa40d7c09ba30258c3d03",
+    "tests/fixtures/message-controls.closed.html": "32ebb09cb346766143fa257591ea13302235474683b93ceb31c3c8bd3abcfe8b",
+    "tests/helpers/capture_epoch_probe.py": "cfb79b6cf3d6bb889a66dee5c1ca5d0cb7a71a9ac89360075c9991d58b7cb411",
+    "tests/helpers/capture_namespace_probe.py": "45858824fc22ff2e2bfd8da9eac00e8bc3cf9212c8bc139bf0824d5ba82df965",
+    "tests/probes/issue73_runtime.py": "11592bdb2b001f74f407f17830ccd37613b58798e8466e6ccd2c1ad90cb33c65",
+    "tests/reply-author-config.json": "61b28f97d55f27561303d12a8f9a86ae11d7eb3d217c7a0cd2f3a98f72d43e9a",
+    "tests/reply-author-page.html": "0d302c9af3a5f0c5d604a85bd0544845eb17d68db75e2c9d58709efcc915bf63",
+    "tests/reply-composer-closed.html": "a0ab365d134171d7c37c6502c75eee927634910417040f6cedae50b95fb5c933",
+    "tests/reply-composer-open.html": "3ab37530ba820e95670842b7b6e76f421f0d736c35316a2e771718e1131a0c65",
+    "tests/test_access.py": "52c613bddc5f1db8e503370d9aec1fa72f2b1eaef06779b8dd08a92e49346438",
+    "tests/test_author_association.py": "510a402d2d849157bd5b45d888d43fd4b709339282f465d600d5c26716a3b9b4",
+    "tests/test_backup.py": "b4520d74199d32680cfc3932d0727c8b5d6c701f46eb1c42efa2c876f6bd2ae2",
+    "tests/test_backup_catalog.py": "4104538827591df8339964126de5820dede9521a2a6daa564a02d5b9bc46a4f1",
+    "tests/test_capture_epoch_research.py": "9d80f777592839ced2e1cf366ae82589cc36964d9ab9137cd961fa66d71c8dbd",
+    "tests/test_capture_namespace_research.py": "4f47014ee734f62977abdeef1286e1f1a35e7f432ad86d74fd2c53bd04042038",
+    "tests/test_cli.py": "7987f29aa4ccff2b5212c568bd1ec370b754177b5ad90782953d9e504056b031",
+    "tests/test_collection_uncertainty.py": "e364cc8aece4faa740b9b441e30d1c4ae40016a0bf35f3931f45172ff9364688",
+    "tests/test_collection_workflow.py": "420f1afb5e1369a7e58e2b3ae212c9626ef90819a5e38c5beed76a966242b08e",
+    "tests/test_experiment.py": "aed62c4ddc233677e4d5b7898e1d2cc88e659a513daa518d8222e62bc06d8dbc",
+    "tests/test_history_probe.py": "38776a58c9dbc0eeb8e1e49f2b9917881f503e90a98e12c69b3555e4984747a3",
+    "tests/test_history_reply.py": "c8dfc65d0964aac3a6e974a16de26efafe6e101521ba1088237eb87a5f1b8d75",
+    "tests/test_managed.py": "43df79faad0c96e92bf4a08725b202907bf289492397e134b2efb7e73a72d572",
+    "tests/test_max_browser.py": "23a8edcd8da4d2200654dd11215dd399fd711270244293b42831a4a6dcc14e2c",
+    "tests/test_menu_ownership.py": "63c53e57d85bcffd26a48f0b4b8d7ff6f4d4255b963107ccf3279b1a6facf559",
+    "tests/test_message_register.py": "bc0f1d4a58575c67180fbacbcf804c9081147317de016a6f2e4eb775d135892d",
+    "tests/test_reply_author.py": "ce99126d1d8de1627ff4ecd8babd52dab6f61e3c55d8eeb0b73663ab87f65248",
+    "tests/test_reply_reporting.py": "bc485cc426cdd7bad7ffd40bf437bae0d9aa53eed1d1eda202f7e3f8b68922d1",
+    "tests/test_reply_schema.py": "504fd08cd2c4c99d78bbe4e86699683165c59daaeb69426235de344c6ecc82c0",
+    "tests/test_reply_storage.py": "7186556edefef09f2545413966a68c49cc1a0df2ba9237f8b0abf01b7e1285c1",
+    "tests/test_restore_activation.py": "a4f4f47a2c83ac75e1589d264787c5b9532378170f27659e309149e5e342945d",
+    "tests/test_restore_candidate.py": "838caa1ece43e42c538923387ecf3ca9e9fb7ebef0edef8fbeec3639dbc14864",
+    "tests/test_run_recovery.py": "084c627139e8086c1a73677321b99ca3ea76b53f2fd152692d79a0e51e11020d",
+    "tests/test_storage_extraction_error.py": "45aeddce116a3c2bb7474c2045d74b5d031f2b3657662c0817b196ba1f54e847",
+    "tests/test_storage_merge.py": "9bb1caecfa2e200bd1510d79b29476340aa65a063305d5c7711586e7d9a27a74",
+    "tests/test_storage_observations.py": "9211bba0958117eec9b10f8b9305c603678e2a8c552ef21c380964c8968dd608",
+    "tests/test_storage_reads.py": "577087f819f79e17e4d3c53ccb242a4ad6a540a06be9557431ac818efc4bd964",
+    "tests/test_storage_runs.py": "4196f621e332d7ca6faac27a57defc49feb493000f3f8860ea409d89cfe2b848",
+    "tests/test_storage_schema.py": "f262e21c53f77ac555778b0591ed0c38b25ed7a8c0b66f8523548febef8a097b",
+    "tests/test_terminal_catalog.py": "86d08905595a5d17b548e91b6c4f435e062bbc4f175375f34d53f75b1eb12a40"
+  },
+  "environment": {
+    "python": "3.14.10 (tags/v3.14.10:b703b2c, Oct 25 2026, 17:36:52) [MSC v.1944 64 bit (AMD64)]",
+    "sqlite": "3.50.4",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "versions": {
+      "pytest": "8.4.2",
+      "openpyxl": "3.1.5",
+      "et-xmlfile": "2.0.0",
+      "playwright": "1.64.1"
+    }
+  }
+}
