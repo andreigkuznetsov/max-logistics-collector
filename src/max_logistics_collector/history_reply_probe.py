@@ -21,7 +21,7 @@ from .reply_author_session import NoTextNavigation
 from .author_enrichment import ReplyBrowserAdapter
 from .max_browser import browser_session,message_key
 from .storage import RequestedPeriod
-from .history_reply import inspect_quote,QUOTE_SELECTOR,confirm_relation
+from .history_reply import recheck_reply,inspect_quote,QUOTE_SELECTOR,confirm_relation
 from .experiment import ExperimentError
 
 WINDOW_JS=r"""s=>{const t=document.querySelector(s);return {
@@ -163,6 +163,7 @@ def execute(workspace,browser_root,*,source_sha,budget_s=180,mode="calibration")
                             if not node.evaluate('n=>n.isConnected') or resolver.text(node)!=plan['reply_text']:
                                 raise ExperimentError('quote_reply_target_changed_before_input')
                             require_authenticated(page);resolver.safe()
+                            recheck_reply(resolver,node,key,plan['reply_text'],evidence)
                             buttons[0].click(timeout=adapter._budget())
                         finally:
                             for button in buttons:button.dispose()

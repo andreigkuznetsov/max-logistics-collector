@@ -348,3 +348,60 @@ def test_native_destination_failure_preserves_accepted_pair(stored_scenario,fail
     assert result['status']=='stopped' and result['browser_closed']
     assert len(result['run_ids'])==1 and result['passes']==[]
     assert list(reports[0].parent.glob('*failure*'))
+
+
+@pytest.mark.parametrize('mode',['pair','calibration'])
+@pytest.mark.parametrize('evidence_state',['quote','absent'])
+def test_connected_reply_reuse_is_refused_before_quote_or_absence(scenario,monkeypatch,mode,evidence_state):
+    from max_logistics_collector import history_reply as relation
+    probe,workspace,browser,sha,state=scenario
+    original=relation.inspect_quote
+    changed=[]
+    def reused(node):
+        if evidence_state=='absent':node.evaluate("n=>n.querySelector('.link')?.remove()")
+        evidence=original(node)
+        node.evaluate("n=>{keys[0]='FOREIGN';n.dataset.key='FOREIGN';}")
+        changed.append(True)
+        return evidence
+    monkeypatch.setattr(relation,'inspect_quote',reused)
+    monkeypatch.setattr(probe,'inspect_quote',reused)
+    with pytest.raises(probe.ExperimentError,match='author_target_changed|reply_relation_identity_changed|quote_not_unique_or_absent'):
+        probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode=mode)
+    assert changed and state['closed'] and state['quote_clicks']==0
+    assert not list(workspace.rglob('pairs.json'))
+
+
+def test_native_destination_connected_reuse_after_copy_is_not_confirmed(scenario,monkeypatch):
+    from max_logistics_collector import history_reply as relation
+    probe,workspace,browser,sha,state=scenario
+    original=probe.QuoteProbeAdapter._copy_key
+    changed=[]
+    def copy(self,node):
+        result=original(self,node)
+        if result.source_message_id=='SOURCE' and node.evaluate("n=>!!n.querySelector('.bubble--highlighted')"):
+            node.evaluate("n=>{keys[1]='FOREIGN';n.dataset.key='FOREIGN';}")
+            changed.append(True)
+        return result
+    monkeypatch.setattr(probe.QuoteProbeAdapter,'_copy_key',copy)
+    with pytest.raises(probe.ExperimentError,match='reply_navigation_target_changed'):
+        probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='pair')
+    assert changed and state['closed'] and state['quote_clicks']==1
+    assert not list(workspace.rglob('pairs.json'))
+
+
+
+def test_changed_quote_evidence_with_same_reply_key_is_refused(scenario,monkeypatch):
+    from max_logistics_collector import history_reply as relation
+    probe,workspace,browser,sha,state=scenario
+    original=relation.inspect_quote;changed=[]
+    def edited(node):
+        evidence=original(node)
+        if not changed:
+            node.evaluate("n=>n.querySelector('.link > button.mark > .text').textContent='Changed quoted body'")
+            changed.append(True)
+        return evidence
+    monkeypatch.setattr(relation,'inspect_quote',edited)
+    with pytest.raises(probe.ExperimentError,match='reply_relation_quote_changed'):
+        probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='pair')
+    assert changed and state['closed'] and state['quote_clicks']==0
+    assert not list(workspace.rglob('pairs.json'))
