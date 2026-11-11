@@ -7,7 +7,7 @@ from .models import _utc_text
 
 
 def enabled(store):
-    return store._connection.execute('PRAGMA user_version').fetchone()[0] == CATALOG_SCHEMA_VERSION
+    return store._connection.execute('PRAGMA user_version').fetchone()[0] >= CATALOG_SCHEMA_VERSION
 
 
 def current(store):

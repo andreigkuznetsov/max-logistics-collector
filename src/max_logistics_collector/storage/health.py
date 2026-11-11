@@ -117,8 +117,11 @@ def validate_history(connection):
                 if version.author_name is not None:
                     AuthorReading(version.author_name, version.author_name_origin)
         _require(not observations)
-        if schema_version == 3:
+        if schema_version >= 3:
             from .catalog import validate
             validate(store)
+        if schema_version >= 4:
+            from .replies import validate as validate_replies
+            validate_replies(store)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         raise StorageError('Invalid stored application representation') from exc

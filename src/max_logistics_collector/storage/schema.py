@@ -170,3 +170,32 @@ CATALOG_DDL = (
         CHECK((division_code IS NULL) = (division IS NULL))
     )""",
 )
+
+
+REPLY_SCHEMA_VERSION = 4
+REPLY_TABLES = ('reply_observations','reply_versions')
+REPLY_DDL = (
+    """CREATE TABLE reply_observations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL REFERENCES runs(id),
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        observation_key TEXT NOT NULL CHECK(length(observation_key)>0),
+        observed_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+        result TEXT NOT NULL CHECK(result IN ('accepted','no_change','failed','conflict')),
+        effective_revision INTEGER,
+        UNIQUE(run_id,observation_key),
+        FOREIGN KEY(message_id,effective_revision) REFERENCES reply_versions(message_id,revision) DEFERRABLE INITIALLY DEFERRED
+    )""",
+    """CREATE TABLE reply_versions (
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        revision INTEGER NOT NULL CHECK(revision>0),
+        created_by_observation_id INTEGER NOT NULL UNIQUE REFERENCES reply_observations(id) DEFERRABLE INITIALLY DEFERRED,
+        recorded_at TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('confirmed','no_quote_checked')),
+        source_json TEXT,
+        PRIMARY KEY(message_id,revision),
+        CHECK((state='confirmed' AND source_json IS NOT NULL AND json_valid(source_json)) OR (state='no_quote_checked' AND source_json IS NULL))
+    )""",
+)

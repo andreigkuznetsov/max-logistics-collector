@@ -20,6 +20,7 @@ from .errors import StaleObservationError
 from .records import MessageRecord, MessageVersionRecord, ObservationRecord
 
 __all__ = [
+    'ReplyReading', 'ReplyRecord', 'ReplyObservationRecord', 'ReplyVersionRecord',
     'MessageRecord', 'MessageVersionRecord', 'ObservationRecord',
     'StaleObservationError',
     'MessageKey', 'TextReading', 'AuthorReading', 'MessageTimeReading', 'AvailabilityReading',
@@ -30,3 +31,5 @@ __all__ = [
     "RunNotFoundError", "RunStateError", "RunScope", "RequestedPeriod", "RunRecord",
     "Adapter", "CoverageStatus", "RunStatus",
 ]
+
+from .replies import ReplyReading,ReplyRecord,ReplyObservationRecord,ReplyVersionRecord
