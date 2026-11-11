@@ -628,7 +628,10 @@ class BrowserAdapter:
                 item_node=item.element_handle()
                 try:copy_input=InputEvidence(item_node,'*')
                 finally:item_node.dispose()
-            action('copy_action_click', lambda: item.click(timeout=remaining()))
+            def copy_item():
+                if copy_input is not None:return copy_input.click(item,timeout=remaining())
+                return item.click(timeout=remaining())
+            action('copy_action_click',copy_item)
             stage = 'clipboard_freshness'
             check_target()
 

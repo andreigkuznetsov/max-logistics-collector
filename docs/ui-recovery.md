@@ -453,3 +453,10 @@ the user answer to the blocker question; no implicit repeat is authorized.
 The next bounded step uses the [addressed history contract](addressed-history.md).
 No mass author/relation work or new full traversal is included. New code receives
 independent review on its exact final commit before the authorized real run.
+
+
+## Исправление #85: неизвестный и последний partial native input
+
+Вызов native API учитывается независимо от DOM-capture. После входа в click пустой capture не доказывает отсутствия ввода; без завершённого согласованного trusted pointerdown/pointerup/click workflow останавливается глобально, включая последнюю попытку и disposal. Проверяются физическая принадлежность цели, primary button, pointer id и координаты. Синтетический dispatch_event не подтверждает завершение native input.
+
+Общий InputEvidence.click используется Copy item, Reply open/close и выбором чата; quote проверяет аналогичную границу своим более подробным proof. Подтверждённый завершённый effect после transport timeout читается без повторного клика. Подготовительные отказы до вызова click сохраняют возможность безопасного восстановления; budgets и число попыток не увеличиваются. Исходная критическая ошибка сохраняется, вторичные ошибки evidence/cleanup добавляются как notes. Результаты до/после и независимая перепроверка точного SHA публикуются отдельно.

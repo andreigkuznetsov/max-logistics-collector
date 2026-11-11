@@ -214,7 +214,7 @@ class ChatNavigator:
                 evidence=InputEvidence(row,self.contract.chat_buttons)
                 def action():
                     if not row.evaluate('n=>n.isConnected'):raise UITargetLost('chat_row',1)
-                    evidence.begin();row.click(timeout=self._remaining())
+                    evidence.begin();evidence.click(row,timeout=self._remaining())
                 def probe(wait_ms=0):
                     if wait_ms:
                         try:self.page.locator(self.adapter.contract.chat_title).wait_for(state='visible',timeout=max(1,wait_ms))

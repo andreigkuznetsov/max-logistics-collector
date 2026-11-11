@@ -79,7 +79,7 @@ def native_completed(events):
 
 def click_quote(adapter,button,*,guard,save,proof=None):
     """One attempt; the existing operation owns all retries and its deadline."""
-    record={'token':uuid4().hex,'started_monotonic':time.monotonic(),'events':[]}
+    record={'token':uuid4().hex,'started_monotonic':time.monotonic(),'events':[],'native_invoked':False}
     if proof is not None:proof['completed']=False
     observer=None;failure=None
     try:
@@ -94,7 +94,9 @@ def click_quote(adapter,button,*,guard,save,proof=None):
         guard()
         if not button.evaluate(VERIFY_JS,position):raise UIFieldUnavailable('quote_hit_changed_before_input')
         observer=button.evaluate_handle(EVENTS_JS)
-        try:button.click(position=position,timeout=adapter._budget())
+        timeout=adapter._budget()
+        record['native_invoked']=True
+        try:button.click(position=position,timeout=timeout)
         finally:adapter._capture_history('quote_after_transition',error=sys.exception())
     except BaseException as error:
         failure=error;raise
@@ -116,7 +118,7 @@ def click_quote(adapter,button,*,guard,save,proof=None):
         events=record['events']
         if any(not e['safe'] or not e['inside_quote'] for e in events):errors.append(UIUnsafe('quote_native_hit_not_owned'))
         if events and not record['native_completed']:errors.append(UIUnsafe('quote_native_input_incomplete'))
-        if failure is None and not record['native_completed']:errors.append(UIUnsafe('quote_native_input_unconfirmed'))
+        if record['native_invoked'] and not record['native_completed']:errors.append(UIUnsafe('quote_native_input_unconfirmed'))
         if errors:
             if failure is not None and not recoverable(failure):
                 for error in errors:failure.add_note('quote_input_evidence_failed: '+type(error).__name__+': '+str(error))

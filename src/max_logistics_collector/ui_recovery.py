@@ -180,27 +180,65 @@ def restore_after_error(adapter,error):
     require_authenticated(adapter.page);resolver.safe()
 
 class InputEvidence:
-    """Read-only native event evidence on one pinned object; not a locator."""
+    """Owned trusted cycle plus API invocation; missing capture proves no absence."""
     def __init__(self,node,selector):
+        self.invoked=False
         self.handle=node.evaluate_handle("""(n,selector)=>{
-            const state={started:false,completed:false};
-            const take=e=>{const b=e.target instanceof Element?e.target.closest(selector):null;
-                if(b&&n.contains(b)){state.started=true;if(e.type==='pointerup'||e.type==='click')state.completed=true;}};
-            for(const t of ['pointerdown','pointerup','click'])n.addEventListener(t,take,true);
-            return {state,reset:()=>{state.started=false;state.completed=false;},
-                stop:()=>{for(const t of ['pointerdown','pointerup','click'])n.removeEventListener(t,take,true);}};
+            const state={started:false,completed:false,invalid:false,events:[]};
+            let target=null,pointer=null,point=null;
+            const take=e=>{
+                if(!e.isTrusted)return;
+                const b=e.target instanceof Element?e.target.closest(selector):null;
+                if(!b||!n.contains(b)){
+                    if(state.started&&!state.completed)state.invalid=true;
+                    return;
+                }
+                state.started=true;
+                if(state.events.length>=3){state.invalid=true;state.completed=false;return;}
+                state.events.push(e.type);
+                if(e.type==='pointerdown'){
+                    target=b;pointer=e.pointerId;point={x:e.clientX,y:e.clientY};
+                    if(!n.isConnected||!b.isConnected||state.events.length!==1)state.invalid=true;
+                }else if(b!==target||pointer==null||
+                    (e.type==='pointerup'?e.pointerId!==pointer:!([undefined,pointer].includes(e.pointerId))))state.invalid=true;
+                if(e.button!==0||!point||Math.abs(e.clientX-point.x)>2||Math.abs(e.clientY-point.y)>2)state.invalid=true;
+                state.completed=!state.invalid&&state.events.join(',')==='pointerdown,pointerup,click';
+            };
+            for(const t of ['pointerdown','pointerup','click'])document.addEventListener(t,take,true);
+            return {state,reset:()=>{state.started=false;state.completed=false;state.invalid=false;state.events=[];target=null;pointer=null;point=null;},
+                stop:()=>{for(const t of ['pointerdown','pointerup','click'])document.removeEventListener(t,take,true);}};
         }""",selector)
-    def begin(self):self.handle.evaluate('v=>v.reset()')
+    def begin(self):
+        self.require_retry_safe()
+        self.handle.evaluate('v=>v.reset()');self.invoked=False
     def confirmed(self):
-        state=self.handle.evaluate('v=>v.state')
-        return bool(state['started'] and state['completed'])
+        return bool(self.handle.evaluate('v=>v.state.completed&&!v.state.invalid'))
     def require_retry_safe(self):
-        state=self.handle.evaluate('v=>v.state')
-        if state['started'] and not state['completed']:raise UIUnsafe('native_input_completion_unconfirmed')
+        try:state=self.handle.evaluate('v=>v.state')
+        except Exception as error:raise UIUnsafe('native_input_evidence_unavailable') from error
+        if (self.invoked or state['started']) and not state['completed']:
+            raise UIUnsafe('native_input_completion_unconfirmed')
+    def click(self,button,**options):
+        # Callers evaluate budgets and validate identity before entering this API.
+        # A timeout raised by click itself cannot establish that no input occurred.
+        self.require_retry_safe();self.invoked=True;failure=None
+        try:return button.click(**options)
+        except BaseException as error:failure=error;raise
+        finally:
+            try:self.require_retry_safe()
+            except BaseException as error:
+                if failure is not None and not recoverable(failure):
+                    failure.add_note('native_input_evidence_failed: '+type(error).__name__+': '+str(error))
+                else:raise
     def close(self):
-        original=sys.exception()
-        try:
-            self.handle.evaluate('v=>v.stop()');self.handle.dispose()
+        original=sys.exception();unsafe=None
+        try:self.require_retry_safe()
+        except BaseException as error:unsafe=error
+        try:self.handle.evaluate('v=>v.stop()');self.handle.dispose()
         except BaseException as error:
-            if original is None:raise
-            original.add_note('input_evidence_cleanup_failed: '+type(error).__name__)
+            primary=original if original is not None else unsafe
+            if primary is None:raise
+            primary.add_note('input_evidence_cleanup_failed: '+type(error).__name__)
+        if unsafe is not None:
+            if original is None or recoverable(original):raise unsafe
+            original.add_note('native_input_evidence_failed: '+type(unsafe).__name__+': '+str(unsafe))

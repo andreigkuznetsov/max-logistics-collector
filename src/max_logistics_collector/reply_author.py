@@ -442,8 +442,8 @@ class ReplyAuthorResolver:
                 buttons=node.query_selector_all(selector)
                 try:
                     if len(buttons)!=1:raise UIFieldUnavailable('reply_button_not_unique')
-                    owned=True;self.inputs+=1
-                    buttons[0].click(timeout=self.a._budget())
+                    timeout=self.a._budget();owned=True;self.inputs+=1
+                    input_evidence.click(buttons[0],timeout=timeout)
                 finally:
                     for button in buttons:button.dispose()
             def restore_open(error):
@@ -514,7 +514,7 @@ class ReplyAuthorResolver:
             if not root.evaluate('n=>n.isConnected'):raise UIUnsafe('reply_panel_replaced_during_close')
             button=panel.locator(self.settings['close'])
             if button.count()!=1:raise UIFieldUnavailable('reply_close_not_unique')
-            evidence.begin();button.click(timeout=self.a._budget())
+            evidence.begin();evidence.click(button,timeout=self.a._budget())
         def restore(error):
             if probe() is None:evidence.require_retry_safe()
         try:return run_ui(self.a,'reply_close',action,probe,restore)
