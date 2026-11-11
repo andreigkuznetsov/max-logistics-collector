@@ -1397,3 +1397,40 @@ docs-only commit в60 не считается дополнительным PR. �
 #62/#64 пока не сливаются; перенос71–73/80, отдельныеreview итоговыхSHA и
 оценка нового общего аудита их состояний обязательны. Проверка806 — отдельная
 приёмка после интеграции исправленного сборщика, не новый запускMAX сейчас.
+
+## Preliminary local-link recovery (Issue61)
+
+Separate dependent branch from reviewed PR60; no merge or MAX execution.
+Main remains eeacf85b789ddcc7a1425585f773177bb2139afd.
+Baseline c1feb5b3b67f9a9335ac083ba389e70f5186ce49; counted working merges
+#37/#22/#45 = 3. Open53/55/59/60 and this change do not increment the count.
+History is preserved. A private sidecar and recovery state change requires
+independent feature review and a scoped early system-delta check before use.
+This does not reset the system audit counter or approve a release commit.
+Contract: [preliminary local-link recovery](preliminary-links.md).
+
+
+## Подготовка #62 после merge60 — 11.11.2026
+
+Main4186605d469ecbe6990bf04bc4fa7ed4cba4597a содержит merge60,treeравен
+reviewed e5/runtime checked49.82completed; журнал/отчёты82 сохранены,
+счётчик1от49. Original62bb055 обновлёнобычнымmerge main; полнаяисторияmain
+и стараядобавка62 сохранены. [Scope/диагноз/результаты/условия](pr62-integration.md).
+Новые privatejournal/traversalstates требуют раннего общего84 на62иfinal64
+сраздельнымиSHA; это пока план, не сброс счётчика. Runtimeguards71–73/80
+перенесены; cleanup послеStorageErrorне долженскрыватьнеопределённыйисход.
+Исторический опыт806непроверялся; отдельнаязадача83зависитотисправленнойинтеграции.
+НикакогоMAX/userdata,merge62/64/closure61/63/41/58;closingrefsне добавляются.
+
+
+## Общий аудит #84: завершённая проверка состояния PR #62 — 11.11.2026
+
+Независимый проверяющий `/root/system_audit84` (отдельный контекст, без участия в реализации) проверил **f33d1afae53a3d7ea9c4055fe248171fbd8396ea**, tree `72d19614b3e1d5d8039b31e920906d77360a5891`, относительно main `4186605d469ecbe6990bf04bc4fa7ed4cba4597a`. [Полный отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6794841370), [код probes](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6794839670), [результаты и происхождение](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6794840275), [полный inventory](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6794840838). Публикация прочитана обратно и совпала с исходным отчётом. Фаза проверки62 завершена; новых подтверждённых дефектов не найдено, условие общего аудита для этого состояния62 выполнено.
+
+Охвачены все51 модуль. Собственные20 содержательных проверок проверяющего:10 новых системных/native и10 целевых; первоначальная ошибка assertion внешнего стенда отдельно раскрыта и исправлена. Для47 неизменённых runtime-файлов применены доказательства82 на `49cea212f7190eea046fb41154a052a7ff54686c` с указанными в отчёте границами. Новые состояния sidecar, lost ACK, настоящий restore/generation, Store/B5/Excel/reopen, отсутствие ложного удаления и guards71–73/80 проверены отдельно. MAX и исторические806 записей не открывались.
+
+Это аудит кандидата62, **не аудит64 или будущего merge/release**. Дополнительная фаза84 оценивает итоговую цепочку на своём точном SHA. Issue84 остаётся открытой; закрытие не разрешено. Регистрационная документационная добавка после f33 не меняет проверенную точку и требует собственного независимого review нового head и итогового diff.
+
+Счётчик действующей main остаётся **1** от проверенной точки82 `49cea212…`: учитывается только рабочий merge #60 `4186605…`; #62/#64 ещё не слиты. Ни кандидат f33 вне main, ни публикация отчёта не обнуляют этот счётчик. После будущего слияния пересчитать от реально достижимого проверенного commit и перечислить фактические рабочие PR. Старые записи сохранены.
+
+[Независимое PR-review62](https://github.com/andreigkuznetsov/max-logistics-collector/pull/62#issuecomment-6794379957) относится к f33 и отделено от системного аудита. До merge необходимы свежая сверка main/head/проверок/ограничений, независимая проверка регистрационного head и отдельное разрешение пользователя. Потенциально закрывающая Development-связь с61 снята после преобразования при смене базы: отключение автозакрытия подтвердить не удалось. Сохраняются обычные Refs #61/#41/#58; эти Issue открыты.
