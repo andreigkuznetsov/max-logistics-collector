@@ -316,7 +316,7 @@ def test_main_forces_headless_and_never_falls_back(tmp_path,monkeypatch,capsys,m
         if len(calls)==4:(queue.parent/'progress/operator-stop.json').write_text('{}')
         return value(r)
     monkeypatch.setattr(q.core,'read_target',read)
-    code=q.main(['--runtime','D:/git/max-logistics-collector-main','--queue',str(queue),'--history',str(history),'--browsers',str(tmp_path),'--run-max'])
+    code=q.main(['--runtime',str(Path(full.__file__).resolve().parents[2]),'--queue',str(queue),'--history',str(history),'--browsers',str(tmp_path),'--run-max'])
     output=[json.loads(x) for x in capsys.readouterr().out.strip().splitlines()];completion=output[-1]
     assert launches==[True]
     if mode=='auth':assert code==1 and not calls and completion['counts']['verified']==0 and not completion['safe_to_resume']

@@ -113,7 +113,8 @@ class Budget:
 
 
 class Ledger:
-    def __init__(self, root, rows):
+    def __init__(self, root, rows, *, queue_hash=QUEUE_HASH):
+        self.queue_hash=queue_hash
         self.root=Path(root);self.rows={token(r['key']):r for r in rows};self.results={}
         self.writer=core.Writer(root)
         for path in sorted((self.root/'records').glob('*.json')):
@@ -124,7 +125,7 @@ class Ledger:
 
     def validate(self,value):
         ident=token(value['key'])
-        if ident not in self.rows or value.get('queue_sha256')!=QUEUE_HASH:
+        if ident not in self.rows or value.get('queue_sha256')!=self.queue_hash:
             raise core.Stop('ledger_queue_changed')
         row=self.rows[ident];old=row['expected_saved_version']
         if value['label']!=row['label'] or value['old_text']!=old['text'] or value['old_author']!=old['author_name']:
@@ -172,7 +173,7 @@ def read_controls(control, expected, read, writer, budget):
     return values
 
 
-def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None, emit=None, operator_stop=lambda:False):
+def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None, emit=None, operator_stop=lambda:False, target_budget_s=90):
     """Durable per-key result first; checkpoints never grant another UI budget."""
     report=dict(status='running',partial=None,counts=ledger.counts(),batches=[])
     pending=[]
@@ -189,7 +190,8 @@ def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None
             if ledger.contains(row):continue
             if operator_stop():report['status']='paused_operator';break
             if not budget.can_start():report['status']='budget_stopped';break
-            end=min(budget.action_deadline(),time.monotonic()+90)
+            end=budget.action_deadline()
+            if target_budget_s is not None:end=min(end,time.monotonic()+target_budget_s)
             report['partial']=dict(label=row['label'],key=row['key'],stage='before_read')
             writer.write('progress.json',report)
             try:
@@ -197,7 +199,7 @@ def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None
                 report['partial'].update(stage='read_returned',value=value)
                 writer.write('progress.json',report)
                 result=core.comparison(row,value,1)
-                result.update(queue_sha256=QUEUE_HASH,id_confirmed=True,safe=True)
+                result.update(queue_sha256=ledger.queue_hash,id_confirmed=True,safe=True)
             except BaseException as error:
                 # Fatal classification must precede new durable budget writes.
                 if allow_local_failure is None or not allow_local_failure(error):raise
@@ -207,7 +209,7 @@ def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None
                     raise error
                 if not has_budget:raise
                 from max_logistics_collector.copy_evidence import error_chain
-                result=dict(label=row['label'],key=row['key'],queue_sha256=QUEUE_HASH,outcome='unverified',
+                result=dict(label=row['label'],key=row['key'],queue_sha256=ledger.queue_hash,outcome='unverified',
                             old_text=row['expected_saved_version']['text'],old_author=row['expected_saved_version']['author_name'],
                             id_confirmed=False,safe_after_failure=True,reason=str(error),error_type=type(error).__name__,
                             error_notes=list(getattr(error,'__notes__',[])),error_chain=error_chain(error))
@@ -215,6 +217,7 @@ def run_portions(rows, ledger, read, writer, budget, *, allow_local_failure=None
             report['partial']=None;pending.append(result)
             # Even a crash before the twentieth checkpoint cannot lose these results.
             report['counts']=ledger.counts();writer.write('progress.json',report)
+            if emit:emit(dict(event='record_saved',label=row['label'],**report['counts']))
             if len(pending)==PORTION:checkpoint()
         else:report['status']='queue_finished'
     except BaseException as error:
@@ -312,7 +315,7 @@ def main(argv=None):
     with session_gate(profile_dir=root,mode='maintenance',timeout=0):
         resume_admission(root)
         budget=Budget(root,resume=args.resume)
-        ledger=Ledger(root,rows)
+        ledger=Ledger(root,rows,queue_hash=QUEUE_HASH)
         if not budget.can_start() or len(ledger.results)==len(rows):
             print(json.dumps(dict(event='no_launch',status='already_processed' if len(ledger.results)==len(rows) else 'budget_exhausted',counts=ledger.counts())),flush=True)
             return 0
