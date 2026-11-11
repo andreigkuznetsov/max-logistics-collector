@@ -119,11 +119,33 @@ def scenario(tmp_path,monkeypatch):
                   if(mode==='ambiguous')body.append(text.cloneNode(true));
                   if(mode==='replaced')text.addEventListener('contextmenu',e=>{e.preventDefault();card.replaceWith(card.cloneNode(true));window.sourceReplaced=true;});
                 });""".replace('MODE',json.dumps(state['source_caption_failure'])))
+            if state.get('late_quote_state'):
+                # Audit #79: only the local UI copy handler changes. Real
+                # adapter/recheck/guards/native quote input stay unpatched.
+                context.add_init_script("""document.addEventListener('DOMContentLoaded',()=>{
+                  const trigger=document.querySelector('.history .messageWrapper .messageControls button'),open=trigger.onclick;
+                  trigger.onclick=()=>{
+                    open();
+                    const button=[...document.querySelectorAll('button')].find(n=>n.textContent==='Скопировать ссылку на сообщение');
+                    const copy=button.onclick;
+                    button.onclick=async()=>{
+                      await copy();window.replyCopies=(window.replyCopies||0)+1;
+                      if(window.replyCopies===COPY_NUMBER){
+                        window.lateStateApplied=true;
+                        if(STATE==='draft')document.querySelector('[data-lexical-editor]').textContent='USER DRAFT';
+                        if(STATE==='auth'){const input=document.createElement('input');input.type='password';input.id='late-auth';document.body.append(input);}
+                      }
+                    };
+                  };
+                });""".replace('COPY_NUMBER',str(state['late_copy_number'])).replace('STATE',json.dumps(state['late_quote_state'])))
             page=context.new_page();page.goto('https://web.max.ru')
             state['page']=page
             if state.get('draft'):page.locator('[data-lexical-editor]').evaluate('n=>n.textContent="USER DRAFT"')
             try:yield page
             finally:
+                state['late_state_applied']=page.evaluate('()=>!!window.lateStateApplied')
+                state['reply_copies']=page.evaluate('()=>window.replyCopies||0')
+                state['late_auth_present']=page.locator('#late-auth').count()==1
                 state['quote_clicks']=page.evaluate('()=>window.quoteClicks||0')
                 state['draft_after']=page.locator('[data-lexical-editor]').text_content()
                 state['menu_clicks']=page.evaluate('()=>window.menuClicks||0')
@@ -405,3 +427,58 @@ def test_changed_quote_evidence_with_same_reply_key_is_refused(scenario,monkeypa
         probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='pair')
     assert changed and state['closed'] and state['quote_clicks']==0
     assert not list(workspace.rglob('pairs.json'))
+
+
+@pytest.mark.parametrize('path',['relation','calibration'])
+@pytest.mark.parametrize('ui_state',['draft','auth','normal'])
+def test_quote_safety_after_final_copy(scenario,monkeypatch,path,ui_state):
+    import json,time
+    from max_logistics_collector.history_reply import confirm_relation
+    from max_logistics_collector.history_reply_probe import AuthRequired,require_authenticated
+    from max_logistics_collector.max_browser import DomContract,parse_offset
+    from max_logistics_collector.reply_session import SafeReplyAdapter
+    from max_logistics_collector.reply_diagnostics import ReplyDiagnostics
+    from max_logistics_collector.private_files import private_directory
+    from max_logistics_collector.storage import MessageKey,RunScope
+    probe,workspace,browser,sha,state=scenario
+    state['late_quote_state']=ui_state
+    # Direct relation: four native reply copies from audit #79. Calibration
+    # first proves the chat via navigation, then performs the same four copies.
+    state['late_copy_number']=4 if path=='relation' else 5
+    if path=='relation':
+        config=json.loads((browser/'dom-contract.json').read_text());config.pop('format')
+        contract=DomContract(**config)
+        diagnostics=workspace/'relation-diagnostics';private_directory(diagnostics,exclusive=True)
+        with probe.browser_session(browser/'browser-profile','https://web.max.ru') as page:
+            adapter=SafeReplyAdapter(page,contract,RunScope('max','max_link','TEST-CHAT'),None,
+                parse_offset('+03:00'),expected_title='TEST CHAT',deadline=time.monotonic()+30,scroll_limit=0,diagnostics=ReplyDiagnostics(diagnostics))
+            def read():
+                return confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),'Reply own body',
+                    guard=lambda:require_authenticated(page))
+            if ui_state=='normal':
+                result=read();assert result['state']=='confirmed' and result['source'].source_message_id=='SOURCE'
+            else:
+                error=AuthRequired if ui_state=='auth' else RuntimeError
+                message='manual_auth_required' if ui_state=='auth' else 'user_editor_content_present'
+                with pytest.raises(error,match=message):read()
+    else:
+        waits=[]
+        def manual(page,deadline,report,save,directory):
+            assert page.locator('#late-auth').is_visible()
+            # Nothing from the auth UI may be captured as post-quote evidence.
+            assert not list(directory.glob('page-after-*'))
+            assert not list(directory.glob('window-after-*'))
+            waits.append(True)
+            return deadline
+        monkeypatch.setattr(probe,'wait_manual_auth',manual)
+        if ui_state=='draft':
+            with pytest.raises(RuntimeError,match='user_editor_content_present'):
+                probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='calibration')
+        else:
+            _,report=probe.execute(workspace,browser,source_sha=sha,budget_s=30,mode='calibration')
+            assert report['status']==('not_checked' if ui_state=='auth' else 'observed_only')
+        assert waits==([True] if ui_state=='auth' else [])
+    assert state['late_state_applied'] and state['closed']
+    assert state['quote_clicks']==(1 if ui_state=='normal' else 0)
+    assert state['draft_after']==('USER DRAFT' if ui_state=='draft' else '')
+    assert state['late_auth_present']==(ui_state=='auth')

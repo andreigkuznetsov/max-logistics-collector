@@ -84,6 +84,8 @@ def confirm_relation(adapter,key,text,*,guard,save=lambda name,value:None):
                 raise ExperimentError('reply_relation_target_changed_before_input')
             guard();resolver.safe()
             recheck_reply(resolver,node,key,text,evidence)
+            # The final native copy can restore a draft or expose auth UI.
+            guard();resolver.safe()
             buttons[0].click(timeout=adapter._budget())
         finally:
             for button in buttons:button.dispose()

@@ -164,6 +164,8 @@ def execute(workspace,browser_root,*,source_sha,budget_s=180,mode="calibration")
                                 raise ExperimentError('quote_reply_target_changed_before_input')
                             require_authenticated(page);resolver.safe()
                             recheck_reply(resolver,node,key,plan['reply_text'],evidence)
+                            # Recheck safety after the last native key copy.
+                            require_authenticated(page);resolver.safe()
                             buttons[0].click(timeout=adapter._budget())
                         finally:
                             for button in buttons:button.dispose()
