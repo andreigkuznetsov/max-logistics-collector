@@ -218,7 +218,10 @@ class InputEvidence:
         try:state=self.handle.evaluate('v=>v.state')
         except Exception as error:raise UIUnsafe('native_input_evidence_unavailable') from error
         if (self.invoked or state['started']) and not state['completed']:
-            raise UIUnsafe('native_input_completion_unconfirmed')
+            error=UIUnsafe('native_input_completion_unconfirmed')
+            import json
+            error.add_note('native_input_last_attempt: '+json.dumps({'api_invoked':self.invoked,**state},sort_keys=True))
+            raise error
     def click(self,target,**options):
         # Callers evaluate budgets and validate identity before entering this API.
         # A timeout raised by click itself cannot establish that no input occurred.

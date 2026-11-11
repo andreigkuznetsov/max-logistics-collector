@@ -127,6 +127,9 @@ def test_final_partial_reply_input_stops_globally(setup,monkeypatch):
         print(json.dumps({'final_partial_reply_error':str(caught),'result':str(result),'calls':len(calls),'completed_reply_inputs':a.page.evaluate('window.replyInputs')}))
         assert len(calls)==3
         assert isinstance(caught,UIUnsafe)
+        notes=[note for note in caught.__notes__ if note.startswith('native_input_last_attempt: ')]
+        last=json.loads(notes[0].split(': ',1)[1])
+        assert last['api_invoked'] and last['events']==['pointerdown'] and not last['completed']
 
 
 @pytest.mark.parametrize('binding',['copy_item','chat_row','close_button'])
