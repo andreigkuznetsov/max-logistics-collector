@@ -203,7 +203,7 @@ def test_technical_details_collapsed_and_time_column_clean(app,workspace):
         assert w.technical.isVisible() and 'Полный ключ' in w.technical.toPlainText()
         assert 'Версия сообщения: 1' in w.technical.toPlainText() and 'present' in w.technical.toPlainText()
         assert 'Сверка не загружена' in w.technical.toPlainText()
-        assert w.table.columnCount()==7 and all(re.fullmatch(r'\d{2}:\d{2}',w.table.item(r,1).text()) for r in range(w.table.rowCount()))
+        assert w.table.columnCount()==6 and all(re.fullmatch(r'\d{2}:\d{2}',w.table.item(r,1).text()) for r in range(w.table.rowCount()))
         footer=w.findChild(QLabel,'footer').text()
         assert 'Время:' not in footer and '+03:00' not in footer and 'МСК' not in footer
         select(w,['A','B']);assert not w.technical.toPlainText() and not w.technical_toggle.isEnabled()
@@ -227,3 +227,83 @@ def test_time_display_only_minutes_keeps_source_and_existing_conversion(value,pr
     before=vars(source).copy();sign=1 if offset[0]=='+' else -1
     target=timezone(sign*timedelta(hours=int(offset[1:3]),minutes=int(offset[4:6])))
     assert display_time(source,target)==expected and vars(source)==before
+
+
+@pytest.fixture
+def varied_messages(monkeypatch):
+    """Vary detached UI snapshots only; exercise no model writes or real data."""
+    from dataclasses import replace
+    original=DesktopSession.messages
+    def messages(session):
+        records=original(session)
+        return [replace(r,current_version=replace(r.current_version,
+            author_name={'A':'Zulu','B':'Alpha','C':'Middle','REPLY':'Reply author'}[r.source_message_id],
+            text=('Long message line\n'*60+'UNIQUE END A' if r.source_message_id=='A'
+                  else 'Message '+r.source_message_id))) for r in records]
+    monkeypatch.setattr(DesktopSession,'messages',messages)
+
+
+def test_table_fills_normal_maximized_and_restored_window_without_tall_rows(app,workspace,varied_messages):
+    _,target=workspace
+    with DesktopSession(target) as s:
+        w=show(app,s)
+        try:
+            assert [w.table.horizontalHeaderItem(c).text() for c in range(w.table.columnCount())]==[
+                'Дата','Время','Автор','Текст сообщения','Номер рейса / кандидат','Случай']
+            widths={c:w.table.columnWidth(c) for c in (0,1,2,4,5)}
+            heights=[w.table.rowHeight(r) for r in range(w.table.rowCount())]
+            text_widths=[]
+            for state in ('normal','maximized','restored'):
+                if state=='maximized':w.showMaximized()
+                else:w.showNormal();w.resize(1200 if state=='normal' else 1400,800)
+                QTest.qWait(150);app.processEvents()
+                assert w.isMaximized()==(state=='maximized')
+                assert {c:w.table.columnWidth(c) for c in widths}==widths
+                assert sum(w.table.columnWidth(c) for c in range(w.table.columnCount()))==w.table.viewport().width()
+                assert not w.table.horizontalScrollBar().isVisible()
+                assert [w.table.rowHeight(r) for r in range(w.table.rowCount())]==heights
+                assert max(heights)<60 and not w.table.wordWrap()
+                select(w,['A'])
+                assert 'Long message line\n'*60+'UNIQUE END A' in w.detail.toPlainText()
+                assert len(w.table.item(w.table.selectedItems()[0].row(),3).text())<=220
+                text_widths.append(w.table.columnWidth(3))
+            assert text_widths[0]!=text_widths[2]
+        finally:w.close()
+
+
+def test_selected_link_and_full_text_follow_search_sort_and_selection(app,workspace,varied_messages,monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QDesktopServices
+    opened=[]
+    monkeypatch.setattr(QDesktopServices,'openUrl',lambda url:opened.append(url.toString()) or True)
+    _,target=workspace
+    with DesktopSession(target) as s:
+        w=show(app,s)
+        try:
+            assert not w.open_button.isEnabled()
+            for column in (2,3,5):
+                w.search.clear();select(w,['B'])
+                header=w.table.horizontalHeader()
+                QTest.mouseClick(header.viewport(),Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,
+                    header.viewport().rect().topLeft()+QPoint(
+                        header.sectionViewportPosition(column)+header.sectionSize(column)//2,header.height()//2))
+                assert [k.source_message_id for k in w.selected_keys()]==['B']
+                click(w.open_button);assert opened[-1]=='https://max.ru/c/TEST/B'
+                w.search.setText('https://max.ru/c/TEST/B');app.processEvents()
+                assert w.table.rowCount()==1 and [k.source_message_id for k in w.selected_keys()]==['B']
+                assert 'Message B' in w.detail.toPlainText() and 'Alpha' in w.detail.toPlainText()
+                assert w.table.item(0,0).data(Qt.ItemDataRole.UserRole+1)==opened[-1]
+                click(w.open_button);assert opened[-1]=='https://max.ru/c/TEST/B'
+                w.search.setText('UNIQUE END A');assert w.table.rowCount()==1 and not w.open_button.isEnabled()
+                select(w,['A']);click(w.open_button)
+                assert opened[-1]=='https://max.ru/c/TEST/A' and 'UNIQUE END A' in w.detail.toPlainText()
+            w.search.clear();select(w,['A','C']);before=len(opened)
+            assert not w.open_button.isEnabled();click(w.open_button);assert len(opened)==before
+            select(w,['C']);row=w.table.selectedItems()[0].row()
+            QTest.mouseDClick(w.table.viewport(),Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,
+                w.table.visualItemRect(w.table.item(row,5)).center())
+            assert len(opened)==before
+            click(w.open_button);assert opened[-1]=='https://max.ru/c/TEST/C'
+            w.search.setText('no matching message');assert w.table.rowCount()==0 and not w.open_button.isEnabled()
+            assert 'Message C' not in w.detail.toPlainText()
+        finally:w.close()

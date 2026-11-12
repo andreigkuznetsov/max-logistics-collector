@@ -55,11 +55,12 @@ def make_window(session,*,display_offset='+03:00'):
             self.reload_button=QPushButton('Обновить');self.reload_button.setObjectName('reload');bar.addWidget(self.reload_button);layout.addLayout(bar)
             self.counts=QLabel();self.counts.setObjectName('counts');layout.addWidget(self.counts)
             split=QSplitter(Qt.Orientation.Vertical);layout.addWidget(split,1)
-            self.table=QTableWidget(0,7);self.table.setObjectName('messages');self.table.setHorizontalHeaderLabels(['Дата','Время','Автор','Собственный текст','Номер рейса / кандидат','Ссылка MAX','Случай'])
+            self.table=QTableWidget(0,6);self.table.setObjectName('messages');self.table.setHorizontalHeaderLabels(['Дата','Время','Автор','Текст сообщения','Номер рейса / кандидат','Случай'])
             self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.table.setAlternatingRowColors(True)
             self.table.setWordWrap(False);self.table.verticalHeader().hide();self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-            for i,width in enumerate((100,75,155,420,180,180,120)):self.table.setColumnWidth(i,width)
+            for i,width in enumerate((100,75,155,420,180,120)):self.table.setColumnWidth(i,width)
+            self.table.horizontalHeader().setSectionResizeMode(3,QHeaderView.ResizeMode.Stretch)
             split.addWidget(self.table)
             panel=QWidget();pl=QVBoxLayout(panel);pl.setContentsMargins(0,8,0,0)
             dl=QHBoxLayout();dl.addWidget(QLabel('Полный текст, источник и ответы'));self.open_button=QPushButton('Открыть ссылку в MAX');self.open_button.setObjectName('openMax');dl.addWidget(self.open_button);dl.addStretch();pl.addLayout(dl)
@@ -81,7 +82,6 @@ def make_window(session,*,display_offset='+03:00'):
             self.link_button.clicked.connect(self.link_selected);self.merge_button.clicked.connect(self.merge_selected);self.undo_button.clicked.connect(self.undo_selected)
             self.reload_button.clicked.connect(self.refresh);self.search.textChanged.connect(self.render)
             self.table.itemSelectionChanged.connect(self.selection_changed);self.open_button.clicked.connect(self.open_link)
-            self.table.cellDoubleClicked.connect(lambda r,c:self.open_link() if c==5 else None)
             self.refresh()
 
         def selected_keys(self):
@@ -128,12 +128,14 @@ def make_window(session,*,display_offset='+03:00'):
                 date,time=display_time(version,offset)
                 candidates=parse_candidates(version.text or '',None)
                 flight='; '.join(dict.fromkeys(c.normalized or c.raw for c in candidates)) or '—'
-                values=[date,time,version.author_name or 'Автор неизвестен',(version.text or ('[без текста]' if version.text is None else '[пустой текст]')).replace('\n',' ')[:220],flight,message_link(MessageKey(*k)),case_name]
-                if query and query not in '\n'.join([*values,version.text or '']).casefold():continue
+                values=[date,time,version.author_name or 'Автор неизвестен',(version.text or ('[без текста]' if version.text is None else '[пустой текст]')).replace('\n',' ')[:220],flight,case_name]
+                link=message_link(MessageKey(*k))
+                if query and query not in '\n'.join([*values,link,version.text or '']).casefold():continue
                 row=self.table.rowCount();self.table.insertRow(row)
                 for col,value in enumerate(values):
                     item=QTableWidgetItem(value);item.setToolTip(value);self.table.setItem(row,col,item)
                 self.table.item(row,0).setData(Qt.ItemDataRole.UserRole,k)
+                self.table.item(row,0).setData(Qt.ItemDataRole.UserRole+1,link)
                 if k in selected:
                     from PySide6.QtCore import QItemSelectionModel
                     self.table.selectionModel().select(self.table.model().index(row,0),QItemSelectionModel.SelectionFlag.Select|QItemSelectionModel.SelectionFlag.Rows)
