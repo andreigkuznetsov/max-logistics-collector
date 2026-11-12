@@ -202,7 +202,7 @@ REPLY_DDL = (
 
 
 CASE_SCHEMA_VERSION = 5
-CASE_TABLES = ('violation_cases', 'case_decisions', 'case_members')
+CASE_TABLES = ('violation_cases', 'case_decisions', 'case_members', 'case_noop_receipts')
 CASE_DDL = (
     """CREATE TABLE violation_cases (
         id TEXT COLLATE BINARY PRIMARY KEY CHECK(length(id)=36)
@@ -224,5 +224,12 @@ CASE_DDL = (
     """CREATE TABLE case_members (
         message_id INTEGER PRIMARY KEY REFERENCES messages(id),
         case_id TEXT COLLATE BINARY NOT NULL REFERENCES violation_cases(id)
+    ) STRICT""",
+    """CREATE TABLE case_noop_receipts (
+        operation_key TEXT COLLATE BINARY PRIMARY KEY CHECK(length(operation_key)>0),
+        recorded_at TEXT NOT NULL,
+        request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+        case_revision INTEGER NOT NULL REFERENCES case_decisions(id),
+        after_json TEXT NOT NULL CHECK(json_valid(after_json) AND json_type(after_json)='object')
     ) STRICT""",
 )

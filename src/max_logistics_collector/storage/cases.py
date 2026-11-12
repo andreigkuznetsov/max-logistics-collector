@@ -104,9 +104,14 @@ def _undoable(target,history,groups):
 def validate(store):
     """Replay only case decisions; never rewrite message/reply application history."""
     _enabled(store);sources=_sources(store);groups={};seen_cases=set();history=[]
+    receipts=defaultdict(list)
+    for row in store._connection.execute('SELECT operation_key,recorded_at,request_json,case_revision,after_json FROM case_noop_receipts'):
+        receipts[row[3]].append(row)
+    operation_keys=set()
     for d in _history(store):
         if d['id']<=0 or _utc_text(_utc(d['recorded_at']))!=d['recorded_at']:raise CaseError('Некорректная история решений.')
         _text(d['operation_key'],'ключ операции',128);_text(d['reason'],'причину');_text(d['actor'],'автора решения',200)
+        operation_keys.add(d['operation_key'])
         before,after,req=d['before'],d['after'],d['request']
         _patch_valid(before,sources);_patch_valid(after,sources)
         revisions=d['source_versions']
@@ -137,6 +142,28 @@ def validate(store):
         else:raise CaseError('Неизвестный вид решения.')
         for cid in set(before)|set(after):groups.pop(cid,None)
         groups.update(after);history.append(d)
+        for key,recorded,request,revision,result in receipts.pop(d['id'],[]):
+            _text(key,'ключ операции',128)
+            if key in operation_keys or _utc_text(_utc(recorded))!=recorded:
+                raise CaseError('Повреждено подтверждение неизменённого состава.')
+            operation_keys.add(key)
+            req=json.loads(request);patch=json.loads(result);_patch_valid(patch,sources)
+            if not isinstance(req,dict) or set(req)!={'kind','actor','reason','keys'} or req['kind']!='link':
+                raise CaseError('Повреждён запрос неизменённого состава.')
+            _text(req['actor'],'автора решения',200);_text(req['reason'],'причину')
+            keys=req['keys'];by_key={k:i for i,k in sources.items()}
+            if (not isinstance(keys,list) or not keys or any(not isinstance(k,list) or len(k)!=4 or any(not isinstance(v,str) for v in k) for k in keys)):
+                raise CaseError('Повреждены ключи подтверждения.')
+            values=[tuple(k) for k in keys]
+            if values!=sorted(set(values)) or any(k not in by_key for k in values):
+                raise CaseError('Повреждены ключи подтверждения.')
+            if len(patch)!=1 or any(groups.get(cid)!=ids for cid,ids in patch.items()) or not {by_key[k] for k in values}.issubset(_members(patch)):
+                raise CaseError('Подтверждение не соответствует составу на момент запроса.')
+    if receipts:
+        raise CaseError('Не найдена версия состава для подтверждения.')
+    # A receipt may precede a later decision using its key: check the whole domain.
+    if store._connection.execute('SELECT 1 FROM case_noop_receipts n JOIN case_decisions d USING(operation_key) LIMIT 1').fetchone():
+        raise CaseError('Ключ операции использован повторно.')
     if groups!=_groups(store) or seen_cases!={r[0] for r in store._connection.execute('SELECT id FROM violation_cases')}:
         raise CaseError('Текущий состав не соответствует истории решений.')
 
@@ -166,6 +193,10 @@ def _begin(store,kind,data,reason,operation_key,actor,expected_revision):
     if found:
         if found[1]!=_json(request):raise CaseConflict('Ключ операции уже использован для другого решения.')
         return request,dict(decision_id=found[0],after=json.loads(found[2]),replayed=True)
+    found=store._connection.execute('SELECT request_json,after_json FROM case_noop_receipts WHERE operation_key=?',(operation_key,)).fetchone()
+    if found:
+        if found[0]!=_json(request):raise CaseConflict('Ключ операции уже использован для другого решения.')
+        return request,dict(decision_id=None,after=json.loads(found[1]),replayed=True,no_change=True)
     revision=store._connection.execute('SELECT COALESCE(MAX(id),0) FROM case_decisions').fetchone()[0]
     if expected_revision is not None and (type(expected_revision) is not int or expected_revision!=revision):
         raise CaseConflict('Состав изменился. Обновите список перед новым решением.')
@@ -204,7 +235,12 @@ def link(store,keys,*,reason,operation_key,actor='local-user',expected_revision=
         cid=next(iter(cids)) if cids else str(uuid4());members=sorted(ids|_members(before))
         if not _eligible(store,members):raise CaseError('Ответы и подтверждённо удалённые источники сами не создают случай.')
         after={cid:members}
-        if before==after:return dict(decision_id=None,after=after,replayed=False,no_change=True)
+        if before==after:
+            revision=store._connection.execute('SELECT MAX(id) FROM case_decisions').fetchone()[0]
+            store._connection.execute('INSERT INTO case_noop_receipts(operation_key,recorded_at,request_json,case_revision,after_json) VALUES(?,?,?,?,?)',
+                (_text(operation_key,'ключ операции',128),_utc_text(store._service_time()),_json(req),revision,_json(after)))
+            validate(store)
+            return dict(decision_id=None,after=after,replayed=False,no_change=True)
         return _commit(store,req,operation_key,before,after)
 
 

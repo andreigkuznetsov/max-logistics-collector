@@ -56,6 +56,8 @@ def test_create_group_exact_retry_noop_and_undo_preserve_sources(cases):
     assert link(s,KEYS[:2],'same-new-key')['no_change'] and len(s.case_snapshot()['decisions'])==1
     undo(s,first['decision_id']);assert s.case_snapshot()['groups']=={}
     assert link(s,KEYS[:2])['replayed'] and s.case_snapshot()['groups']=={}
+    assert link(s,KEYS[:2],'same-new-key')['replayed'] and s.case_snapshot()['groups']=={}
+    with pytest.raises(CaseConflict):link(s,KEYS[2:3],'same-new-key')
     assert sources(s)==before
 
 
@@ -140,7 +142,7 @@ def test_v5_backup_digest_restore_and_public_reopen(v4,tmp_path):
     path,control,sid=v4
     with managed_open(sid,profile_dir=control) as s:
         s.enable_cases(tmp_path/'before-v5.sqlite3');before_digest=_data_digest(s._connection,_Deadline(5))
-        link(s,KEYS[:2]);expected=s.case_snapshot();original=sources(s)
+        created=link(s,KEYS[:2]);link(s,KEYS[:2],'noop');expected=s.case_snapshot();original=sources(s)
         assert _data_digest(s._connection,_Deadline(5))!=before_digest
         bid=str(uuid4());s.publish_backup(bid)
     with restore_preparation(sid,profile_dir=control) as preparation:
@@ -148,7 +150,37 @@ def test_v5_backup_digest_restore_and_public_reopen(v4,tmp_path):
         candidate=preparation.prepare_backup(selected,str(uuid4()),confirm_data_loss=True)
     with open_store(candidate.path,create=False) as s:assert s.case_snapshot()==expected and sources(s)==original
     activate_candidate(sid,candidate.attempt_id,str(uuid4()),candidate.report_sha256,confirm_restore=True,confirm_format_migration=True,profile_dir=control)
-    with managed_open(sid,profile_dir=control) as s:assert s.case_snapshot()==expected
+    with managed_open(sid,profile_dir=control) as s:
+        assert s.case_snapshot()==expected
+        undo(s,created['decision_id'])
+        assert link(s,KEYS[:2],'noop')['replayed'] and not s.case_snapshot()['groups']
+        with pytest.raises(CaseConflict):link(s,KEYS[2:3],'noop')
+
+
+@pytest.mark.parametrize('fault',['receipt_insert','commit'])
+def test_noop_receipt_failure_is_atomic_and_retryable(cases,fault):
+    s=cases;link(s,KEYS[:2]);before=s.case_snapshot()
+    def authorize(action,a,b,db,trigger):
+        if fault=='receipt_insert' and action==sqlite3.SQLITE_INSERT and a=='case_noop_receipts':return sqlite3.SQLITE_DENY
+        if fault=='commit' and action==sqlite3.SQLITE_TRANSACTION and a=='COMMIT':return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    s._connection.set_authorizer(authorize)
+    try:
+        with pytest.raises(StorageError):link(s,KEYS[:2],'noop')
+    finally:s._connection.set_authorizer(None)
+    assert s.case_snapshot()==before and not s._connection.execute('SELECT 1 FROM case_noop_receipts').fetchone()
+    assert link(s,KEYS[:2],'noop')['no_change']
+    assert link(s,KEYS[:2],'noop')['replayed']
+
+
+@pytest.mark.parametrize('corruption',['wrong_revision','wrong_composition','duplicate_key'])
+def test_noop_receipt_health_rejects_corruption(cases,corruption):
+    from max_logistics_collector.storage.health import validate_history
+    s=cases;created=link(s,KEYS[:2]);link(s,KEYS[:2],'noop');undo(s,created['decision_id'])
+    if corruption=='wrong_revision':s._connection.execute('UPDATE case_noop_receipts SET case_revision=2')
+    elif corruption=='wrong_composition':s._connection.execute("UPDATE case_noop_receipts SET after_json='{}'")
+    else:s._connection.execute("UPDATE case_noop_receipts SET operation_key='link'")
+    with pytest.raises(StorageError):validate_history(s._connection)
 
 
 def test_corrupt_projection_rejected_by_history_validation(cases):
