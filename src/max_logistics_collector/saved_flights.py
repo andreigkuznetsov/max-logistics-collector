@@ -65,6 +65,8 @@ def candidate_fragments(text):
 
 STRICT = re.compile(r'(?P<day>[0-9]{2})(?P<month>[0-9]{2})(?P<departure>[A-Z]{3}|[A-Z][0-9]{2})(?P<arrival>[A-Z]{3}|[A-Z][0-9]{2})(?P<sequence>[0-9]+)', re.ASCII)
 REASONS = {
+    'decision_stale': 'Исходная версия изменилась; исправление требует нового подтверждения',
+    'decision_invalid': 'Сохранённое исправление больше не проходит проверку',
     'format': 'Отклонение от строгого формата; исправление ещё не подтверждено',
     'multiple_flights': 'Несколько разных рейсов; требуется выбрать один',
     'catalog_missing': 'Справочник терминалов не загружен',
@@ -124,6 +126,9 @@ class SavedFlight:
     flight_date: date | None
     message_date: str
     message_time: str
+    correction: dict | None = None
+    history: tuple = ()
+    decision_note: str = ''
 
     @property
     def key(self):
@@ -139,7 +144,11 @@ class SavedFlight:
 
     @property
     def reason_text(self):
-        return '; '.join(REASONS[r] for r in self.reasons)
+        return '; '.join([*(REASONS[r] for r in self.reasons), *([self.decision_note] if self.decision_note else [])])
+
+    @property
+    def number_text(self):
+        return self.correction['number'] if self.accepted and self.correction else '; '.join(self.fragments)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,100 @@
+"""Explicit confirmation UI. Only the controller writes; dismissing does nothing."""
+from uuid import uuid4
+
+
+def make_dialog(parent, entry, controller, refreshed, *, undo=False):
+    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
+        QTextEdit, QLineEdit, QComboBox, QPushButton, QDialogButtonBox, QApplication)
+
+    dialog = QDialog(parent)
+    dialog.setObjectName('undoFlightDialog' if undo else 'correctFlightDialog')
+    dialog.setWindowTitle('Отменить исправление' if undo else 'Исправить номер рейса')
+    dialog.resize(780, 680)
+    layout = QVBoxLayout(dialog)
+    label = QLabel('Дата сообщения: '+entry.message_date+' · '+entry.message_time)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    layout.addWidget(label)
+    text = QTextEdit(); text.setObjectName('originalText'); text.setReadOnly(True)
+    text.setPlainText(entry.record.current_version.text or '')
+    layout.addWidget(text, 1)
+    link = QLineEdit(entry.link); link.setObjectName('sourceLink'); link.setReadOnly(True)
+    layout.addWidget(link)
+    source_buttons = QHBoxLayout()
+    open_button = QPushButton('Открыть в MAX'); open_button.setObjectName('openMax')
+    open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(entry.link)))
+    copy_button = QPushButton('Копировать ссылку'); copy_button.setObjectName('copyLink')
+    copy_status = QLabel(); copy_status.setObjectName('copyStatus')
+    def copy():
+        QApplication.clipboard().setText(entry.link); copy_status.setText('Ссылка скопирована')
+    copy_button.clicked.connect(copy)
+    source_buttons.addWidget(open_button); source_buttons.addWidget(copy_button)
+    source_buttons.addWidget(copy_status); source_buttons.addStretch()
+    layout.addLayout(source_buttons)
+    if undo:
+        note = QLabel('Текущее исправление: '+entry.correction['number']+
+            '\nПосле отмены прежнее решение будет проверено по текущей версии и справочнику.')
+        number = None
+    else:
+        note = QLabel('Выберите один номер или введите его вручную. Применение подтверждает только введённый номер.')
+        number = QComboBox(); number.setObjectName('flightNumber'); number.setEditable(True)
+        number.addItems(entry.fragments)
+        number.setCurrentIndex(-1 if len(entry.fragments)>1 else 0)
+        layout.addWidget(QLabel('Номер рейса · ДДММ + два кода терминалов + цифровой суффикс'))
+        layout.addWidget(number)
+    note.setTextFormat(Qt.TextFormat.PlainText); note.setWordWrap(True)
+    layout.addWidget(note)
+    layout.addWidget(QLabel('Причина · обязательно, максимум 255 символов'))
+    reason = QLineEdit(); reason.setObjectName('decisionReason')
+    layout.addWidget(reason)
+    counter = QLabel('0 / 255'); counter.setObjectName('reasonCounter'); layout.addWidget(counter)
+    error = QLabel(); error.setObjectName('decisionError'); error.setTextFormat(Qt.TextFormat.PlainText)
+    error.setWordWrap(True); error.setStyleSheet('color:#a82b26'); layout.addWidget(error)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
+    apply_button = buttons.button(QDialogButtonBox.StandardButton.Apply)
+    apply_button.setText('Отменить исправление' if undo else 'Применить')
+    apply_button.setObjectName('confirmDecision'); apply_button.setEnabled(False)
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    # Keep this UUID after an uncertain result. A retry cannot append twice.
+    operation_key = str(uuid4())
+    def reason_changed(value):
+        counter.setText(str(len(value))+' / 255')
+        apply_button.setEnabled(bool(value.strip()) and len(value)<=255 and '\0' not in value)
+    reason.textChanged.connect(reason_changed)
+    def confirm():
+        apply_button.setEnabled(False); error.clear()
+        try:
+            if undo:
+                projection, receipt = controller.undo(entry, reason.text(), operation_key)
+            else:
+                projection, receipt = controller.apply(entry, number.currentText(), reason.text(), operation_key)
+            refreshed(projection)
+        except Exception as failure:
+            from .storage.errors import StorageError
+            error.setText(str(failure) if isinstance(failure, StorageError) else
+                'Не удалось подтвердить сохранение. Значения сохранены в диалоге; повторите запрос или проверьте копию.')
+            reason_changed(reason.text())
+            return
+        dialog.accept()
+    apply_button.clicked.connect(confirm)
+    return dialog
+
+
+def history_text(entry):
+    lines = ['Исходное распознавание: '+('; '.join(entry.fragments) or 'кандидат отсутствует')]
+    if entry.correction:
+        lines.append('Сохранённое исправление: '+entry.correction['number']+
+                     ' · версия сообщения '+str(entry.correction['source_revision']))
+    else:
+        lines.append('Действующего исправления нет.')
+    for event in entry.history:
+        before = event['before']['number'] if event['before'] else 'исходное распознавание'
+        after = event['after']['number'] if event['after'] else 'исходное распознавание'
+        lines.append(event['recorded_at']+' · '+event['actor']+' · '+
+                     ('Применение' if event['kind']=='apply' else 'Отмена')+
+                     '\nИсходные кандидаты версии '+str(event['source_revision'])+': '+('; '.join(event['basis']['raw_fragments']) or 'нет')+
+                     '\nДо: '+before+' → После: '+after+'\nПричина: '+event['reason'])
+    return '\n\n'.join(lines)

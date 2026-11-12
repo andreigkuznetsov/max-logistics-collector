@@ -1,12 +1,11 @@
-"""Offline MVP window: immutable saved snapshot, no case or editing commands."""
+"""Saved-message view with optional explicit flight decision controller."""
 import argparse
 from html import escape
 import sys
 from .offline_snapshot import read_saved
-from .saved_flights import classify
 
 
-def make_window(projection):
+def make_window(projection, controller=None):
     from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
     from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence
     from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -106,10 +105,23 @@ def make_window(projection):
                     shortcut.activated.connect(lambda i=index: self.open_detail(i, self.tables[i].currentRow()))
                 self.tables.append(table)
                 self.tabs.addTab(table, f'{name} ({len(rows)})')
+            self.correct_button = self.undo_button = None
+            if controller is not None:
+                actions = QHBoxLayout()
+                self.correct_button = QPushButton('Исправить номер рейса')
+                self.correct_button.setObjectName('correctFlight')
+                self.undo_button = QPushButton('Отменить исправление')
+                self.undo_button.setObjectName('undoFlight')
+                self.correct_button.clicked.connect(lambda: self.open_decision(False))
+                self.undo_button.clicked.connect(lambda: self.open_decision(True))
+                actions.addWidget(self.correct_button); actions.addWidget(self.undo_button); actions.addStretch()
+                layout.addLayout(actions)
+                for table in self.tables:
+                    table.itemSelectionChanged.connect(self.update_actions)
             self.visible_count = QLabel()
             layout.addWidget(self.visible_count)
-            footer = QLabel('Только чтение сохранённой копии. Счётчики не доказывают полноту чата. '
-                'Двойной щелчок или Enter — полный текст и источник. Исправление номера — следующий этап.')
+            footer = QLabel(('Исправления сохраняются только в отдельной демонстрационной копии. ' if controller else 'Только чтение сохранённой копии. ') +
+                'Счётчики не доказывают полноту чата. Двойной щелчок или Enter — полный текст, источник и история.')
             footer.setWordWrap(True)
             footer.setObjectName('footer')
             layout.addWidget(footer)
@@ -140,6 +152,7 @@ def make_window(projection):
         def update_visible(self):
             index = self.tabs.currentIndex()
             self.visible_count.setText(f'Показано на вкладке: {self.tables[index].rowCount()} из {len(self.rows[index])}')
+            self.update_actions()
 
         def render(self, index):
             table = self.tables[index]
@@ -153,7 +166,7 @@ def make_window(projection):
             for entry in self.rows[index]:
                 version = entry.record.current_version
                 values = [entry.message_date, entry.message_time, version.author_name or 'Автор неизвестен',
-                          (version.text or '').replace('\n', ' ')[:220], '; '.join(entry.fragments)]
+                          (version.text or '').replace('\n', ' ')[:220], entry.number_text]
                 if index:
                     values.append(entry.reason_text)
                 full = '\n'.join([*values, version.text or '', entry.link]).casefold()
@@ -174,6 +187,35 @@ def make_window(projection):
                     if table.item(row, 0).data(Qt.ItemDataRole.UserRole).key == key:
                         table.selectRow(row)
                         break
+
+        def selected_entry(self):
+            table = self.tables[self.tabs.currentIndex()]
+            item = table.item(table.currentRow(), 0)
+            return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+        def update_actions(self):
+            if self.correct_button is None:
+                return
+            entry = self.selected_entry()
+            self.correct_button.setEnabled(entry is not None and self.tabs.currentIndex()==1)
+            self.undo_button.setEnabled(entry is not None and entry.correction is not None)
+
+        def load_projection(self, value):
+            self.rows = (value.accepted, value.clarification)
+            for index, name in enumerate(('Принятые', 'Требуют уточнения')):
+                self.tabs.setTabText(index, f'{name} ({len(self.rows[index])})')
+                self.render(index)
+            self.summary.setText(f'Сохранённый набор: {len(value.accepted)+len(value.clarification)+value.not_included} · '
+                f'Принятые: {len(value.accepted)} · Требуют уточнения: {len(value.clarification)} · Не включены: {value.not_included}')
+            self.update_visible()
+
+        def open_decision(self, undo):
+            entry = self.selected_entry()
+            if entry is None or (undo and not entry.correction) or (not undo and self.tabs.currentIndex()!=1):
+                return
+            from .correction_dialog import make_dialog
+            dialog = make_dialog(self, entry, controller, self.load_projection, undo=undo)
+            dialog.exec()
 
         def open_detail(self, index, row):
             table = self.tables[index]
@@ -202,6 +244,10 @@ def make_window(projection):
             text.setReadOnly(True)
             text.setPlainText(version.text or '')
             layout.addWidget(text, 1)
+            from .correction_dialog import history_text
+            history = QTextEdit(); history.setObjectName('decisionHistory'); history.setReadOnly(True)
+            history.setPlainText(history_text(entry)); history.setMaximumHeight(165)
+            layout.addWidget(history)
             link = QLineEdit(entry.link)
             link.setObjectName('sourceLink')
             link.setReadOnly(True)
@@ -240,13 +286,20 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Офлайн-просмотр сохранённых сообщений с рейсом. MAX не запускается.', allow_abbrev=False)
     parser.add_argument('--workspace', required=True, help='Отдельная зарегистрированная демонстрационная копия')
     parser.add_argument('--ui-offset', help='Явно подтверждённое смещение UI, например +03:00; без него неизвестный пояс не подтверждается')
+    parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7')
     args = parser.parse_args(argv)
+    controller = None
     try:
         from PySide6.QtWidgets import QApplication
-        saved = read_saved(args.workspace)
-        projection = classify(saved.messages, saved.terminal_codes, ui_offset=args.ui_offset)
+        from .flight_corrections import CorrectionSession, project
+        if args.edit_flights:
+            controller = CorrectionSession(args.workspace, ui_offset=args.ui_offset)
+            projection = controller.projection()
+        else:
+            saved = read_saved(args.workspace)
+            projection = project(saved.messages, saved.terminal_codes, saved.decisions, ui_offset=args.ui_offset)
         app = QApplication.instance() or QApplication(sys.argv[:1])
-        window = make_window(projection)
+        window = make_window(projection, controller)
         window.show()
         return app.exec()
     except ImportError:
@@ -255,6 +308,9 @@ def main(argv=None):
     except Exception:
         print('Не удалось прочитать демонстрационную копию. Проверьте регистрацию, доступ и целостность сохранённых данных. Источник не изменяется.', file=sys.stderr)
         return 1
+    finally:
+        if controller is not None:
+            controller.close()
 
 
 if __name__ == '__main__':
