@@ -16,6 +16,8 @@ def make_window(projection):
     class FlightTable(QTableWidget):
         def __init__(self, columns):
             self._fitting_text = False
+            self._manual_text_width = False
+            self._table_width = None
             super().__init__(0, columns)
             self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -32,14 +34,22 @@ def make_window(projection):
                 self._fitting_text = False
 
         def column_resized(self, column, old, new):
-            # A direct drag of the text column remains under the user's control.
-            if column != 3:
+            if self._fitting_text:
+                return
+            self._manual_text_width = column == 3
+            if not self._manual_text_width:
                 self.fill_text_space()
 
         def viewportEvent(self, event):
             result = super().viewportEvent(event)
             if event.type() == QEvent.Type.Resize:
-                self.fill_text_space()
+                # Scrollbars resize the viewport while the table itself stays
+                # the same width. Preserve a manual drag through that change.
+                if self.width() != self._table_width:
+                    self._table_width = self.width()
+                    self._manual_text_width = False
+                if not self._manual_text_width:
+                    self.fill_text_space()
             return result
 
     class Window(QMainWindow):

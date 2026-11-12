@@ -202,8 +202,8 @@ def test_saved_author_and_tooltip_html_are_displayed_literally(app):
 
 
 def test_column_drag_scroll_and_full_reason_are_available(window, app, monkeypatch):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QTextDocument
+    from PySide6.QtCore import QPoint, QEvent
+    from PySide6.QtGui import QTextDocument, QHelpEvent
     from PySide6.QtWidgets import QToolTip
     monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: True)
     w = window
@@ -240,10 +240,17 @@ def test_column_drag_scroll_and_full_reason_are_available(window, app, monkeypat
             assert tip.toPlainText() == expected.reason_text
             QTest.mouseMove(w.search, QPoint(5, 5)); QTest.qWait(30)
             QTest.mouseMove(table.viewport(), table.visualItemRect(item).center())
-            for _ in range(20):
-                app.processEvents(); QTest.qWait(80)
-                if QToolTip.isVisible(): break
-            assert QToolTip.isVisible()
+            # Sandbox desktops may not deliver a native hover (widgetAt=None).
+            # Exercise Qt's actual help handler and rendering deterministically.
+            position = table.visualItemRect(item).center()
+            event = QHelpEvent(QEvent.Type.ToolTip, position, table.viewport().mapToGlobal(position))
+            QToolTip.hideText(); app.processEvents()
+            handled = QApplication.sendEvent(table.viewport(), event)
+            app.processEvents(); QTest.qWait(100)
+            assert QToolTip.isVisible(), dict(handled=handled, point=(position.x(), position.y()),
+                viewport=(table.viewport().width(), table.viewport().height()),
+                item_rect=table.visualItemRect(item).getRect(), scroll=bar.value(),
+                active=w.isActiveWindow(), tooltip=QToolTip.text())
             tip.setHtml(QToolTip.text())
             assert tip.toPlainText() == expected.reason_text
             QToolTip.hideText()
@@ -263,3 +270,34 @@ def test_column_drag_scroll_and_full_reason_are_available(window, app, monkeypat
             table.setCurrentCell(0, last); table.setFocus()
             QTest.keyClick(table, Qt.Key.Key_Return)
             assert not failures and outcomes == [True]
+
+
+def test_text_column_growth_survives_scrollbar_and_window_resize(window, app):
+    from PySide6.QtCore import QPoint
+    w = window
+    for tab in (0, 1):
+        w.tabs.setCurrentIndex(tab)
+        w.showNormal(); w.resize(1280, 820)
+        w.activateWindow(); app.processEvents(); QTest.qWait(40)
+        table = w.tables[tab]; header = table.horizontalHeader()
+        assert not table.horizontalScrollBar().isVisible()
+        before = table.columnWidth(3)
+        x = header.sectionViewportPosition(3) + before - 1
+        start = QPoint(x, header.height() // 2)
+        end = QPoint(x + 70, start.y())
+        assert end.x() < header.viewport().width()
+        QTest.mouseMove(header.viewport(), start)
+        QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(header.viewport(), end, delay=40)
+        QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=end)
+        app.processEvents(); QTest.qWait(80)
+        assert abs(table.columnWidth(3) - before - 70) <= 3
+        bar = table.horizontalScrollBar()
+        assert bar.isVisible() and bar.maximum() >= 67
+        bar.setValue(bar.maximum()); app.processEvents()
+        last = table.columnCount() - 1
+        assert header.sectionViewportPosition(last) + table.columnWidth(last) <= table.viewport().width() + 2
+        w.resize(1400, 820); app.processEvents(); QTest.qWait(80)
+        free = table.viewport().width() - sum(table.columnWidth(c) for c in range(table.columnCount()) if c != 3)
+        assert table.columnWidth(3) == max(260, free)
+        assert not table.horizontalScrollBar().isVisible()
