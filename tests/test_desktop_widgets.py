@@ -162,3 +162,31 @@ def test_cancelled_action_dialogs_release_cards_and_clipboard_timers(app,workspa
                 assert not w.findChildren(ActionDialog)
             assert s.cases()==before
         finally:w.close()
+
+
+@pytest.mark.parametrize('kind',['link','split'])
+def test_stale_refusal_discards_old_preview_and_new_command_uses_current_members(app,workspace,kind):
+    from tests.test_cases import KEYS
+    _,target=workspace
+    with DesktopSession(target,enable_cases=True,enable_case_adjustments=True) as s:
+        w=show(app,s)
+        try:
+            if kind=='split':
+                select(w,['A','B','C','REPLY']);perform(w,w.link_button,'Original four')
+            select(w,['A','B']);button=w.link_button if kind=='link' else w.split_button
+            revision=s.cases()['revision']
+            def external_change(d):
+                if kind=='link':s.store.link_case_messages([KEYS[0],KEYS[2]],reason='Concurrent state change',operation_key='external',expected_revision=revision)
+                else:s.store.unlink_case_messages([KEYS[2]],reason='Concurrent state change',operation_key='external',expected_revision=revision)
+            perform(w,button,'Original request',check=external_change)
+            assert 'Состав изменился' in w.status.text() and w.pending is None and w.pending_context is None
+            assert s.cases()['revision']==revision+1
+            def current(d):
+                assert_blank(d);assert d.findChild(QLabel,'retryNotice') is None
+                if kind=='link':
+                    assert {c.key[3] for c in d.findChildren(MessageCard)}=={'A','B','C'}
+                    assert 'Будет создан' not in d.summary.text()
+                else:assert 'выбрано 2 из 3; останется 1' in d.summary.text()
+            perform(w,button,'Reviewed current composition',check=current)
+            assert s.cases()['revision']==revision+2
+        finally:w.close()

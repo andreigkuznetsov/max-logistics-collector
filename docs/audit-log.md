@@ -1768,3 +1768,20 @@ PR95 после разрешённого merge потенциально2, не �
 по итоговому SHA; прежние executions не называются новыми. Main/history не обнуляются.
 Ни merge, ни closure93/94/46/83 не выполняются;83 на паузе. Private demo отдельно,
 MAX/оригинал БД не трогаются, публичные screenshots только на синтетических данных.
+
+
+### UX95-01: отказ stale revision и согласованность повторного preview
+
+[Первоначальный независимый отчёт c281](https://github.com/andreigkuznetsov/max-logistics-collector/pull/95#issuecomment-6823423909)
+сохранён целиком: /root/pr95_ux_review, собственные24UI positives,4seam positives,
+65AST/visual и отдельный успешный reproducer latentP2 UX95-01. Ошибка guard oracle
+проверяющего раскрыта отдельно. Обычная конкуренция клиентов ограничена gate/modal;
+воспроизведение выполнено публичнымStore внутри synthetic session и не объявлено
+доказанным обычным пользовательским путём или повреждением модели.
+
+Исправление ограничено UI: определённый CaseConflict отбрасывает pending/context;
+следующее действие заново показывает текущий состав и пустую причину. Неопределённые
+StorageError/RuntimeError и genericCaseError сохраняют прежний key/context для retry.
+Модель/schema/workspace/истории не меняются. Авторские адресные regression и
+независимая перепроверка нового SHA/всего finaldiff фиксируются вPR95/Issue94;
+беззамечательное заключение c281 не заявляется, старый отчёт не переписывается.

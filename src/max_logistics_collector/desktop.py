@@ -11,7 +11,7 @@ import sys
 from .desktop_workspace import DesktopSession,create_copy
 from .flight_candidates import parse_candidates
 from .storage import MessageKey
-from .storage.cases import CaseError
+from .storage.cases import CaseError,CaseConflict
 
 
 def identity(record):
@@ -222,6 +222,9 @@ def make_window(session,*,display_offset='+03:00'):
                 if not self.refresh():self.tell('Решение сохранено, но перечитать БД не удалось. Новые решения заблокированы.');return
                 self.tell(('Связь снята. Выбранные сообщения не связаны и требуют уточнения.' if kind=='unlink' else 'Решение сохранено. Исходные сообщения и ответы не изменены.') if not result.get('no_change') else 'Эти сообщения уже связаны одним случаем. Новая запись решения не создана.')
             except Exception as error:
+                # A definitive refusal needs fresh consent to the current composition.
+                # Unknown results keep their exact request/key for acknowledgement retry.
+                if isinstance(error,CaseConflict):self.pending=None;self.pending_context=None
                 if not self.refresh():self.tell('Запись не подтверждена; перечитать БД не удалось. Новые решения заблокированы.')
                 else:self.tell(str(error) if isinstance(error,CaseError) else 'Запись не подтверждена. При повторе того же действия используется прежний ключ операции.')
             finally:self._busy=False
