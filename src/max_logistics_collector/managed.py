@@ -75,6 +75,10 @@ class _ManagedStore(Store):
         """Explicit additive v3→v4, after verified/reopened native backup."""
         return self._verified_migration(backup_path,self._enable_reply_relations,timeout=timeout)
 
+    def enable_cases(self,backup_path,*,timeout=30.0):
+        """Explicit v4→v5 on the registered DB, after verified native backup."""
+        return self._verified_migration(backup_path,self._enable_cases,timeout=timeout)
+
     def _verified_migration(self, backup_path, migrate, *, timeout):
         self._check_active()
         from .backup import _Deadline, _owned_connection

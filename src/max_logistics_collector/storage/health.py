@@ -123,5 +123,8 @@ def validate_history(connection):
         if schema_version >= 4:
             from .replies import validate as validate_replies
             validate_replies(store)
+        if schema_version >= 5:
+            from .cases import validate as validate_cases
+            validate_cases(store)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         raise StorageError('Invalid stored application representation') from exc
