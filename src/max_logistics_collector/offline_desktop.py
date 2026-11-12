@@ -1,5 +1,6 @@
 """Offline MVP window: immutable saved snapshot, no case or editing commands."""
 import argparse
+from html import escape
 import sys
 from .offline_snapshot import read_saved
 from .saved_flights import classify
@@ -124,7 +125,7 @@ def make_window(projection):
                 table.insertRow(row)
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(value)
-                    item.setToolTip(value)
+                    item.setToolTip('<qt>' + escape(value).replace('\n', '<br>') + '</qt>')
                     if col == 0:
                         item.setData(Qt.ItemDataRole.UserRole, entry)
                     table.setItem(row, col, item)
@@ -149,6 +150,7 @@ def make_window(projection):
             layout = QVBoxLayout(dialog)
             label = QLabel(f'Дата сообщения: {entry.message_date} · {entry.message_time} · '
                            f'{version.author_name or "Автор неизвестен"}')
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
             flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')

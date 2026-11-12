@@ -155,3 +155,40 @@ def test_normal_small_and_maximized_window_keeps_table_as_main_area(window, app)
         QTest.qWait(50)
         assert w.isMaximized() and w.windowHandle().isExposed()
         assert table.height() > w.centralWidget().height()/2
+
+
+def test_saved_author_and_tooltip_html_are_displayed_literally(app):
+    from PySide6.QtGui import QTextDocument
+    from tests.test_saved_flights import record
+    raw = '<b>SYNTHETIC-AUTHOR</b>'
+    row = record('0711GOJMOI1')
+    row.current_version.author_name = raw
+    window = make_window(classify([row], {'GOJ', 'MOI'}))
+    window.show(); window.activateWindow()
+    assert QTest.qWaitForWindowExposed(window, 5000)
+    app.processEvents(); QTest.qWait(30)
+    table = window.tables[0]
+    tip = QTextDocument()
+    tip.setHtml(table.item(0, 2).toolTip())
+    assert tip.toPlainText() == raw
+    failures = []
+    outcomes = []
+    def answer():
+        dialog = QApplication.activeModalWidget()
+        try:
+            assert isinstance(dialog, QDialog)
+            label, = [x for x in dialog.findChildren(QLabel) if raw in x.text()]
+            assert label.textFormat() == Qt.TextFormat.PlainText
+            assert raw in label.text()
+            outcomes.append(True)
+        except BaseException as error:
+            failures.append(error)
+        finally:
+            if dialog is not None:
+                dialog.reject()
+    QTimer.singleShot(60, answer)
+    table.setCurrentCell(0, 0); table.setFocus()
+    QTest.keyClick(table, Qt.Key.Key_Return)
+    app.processEvents(); QTest.qWait(80)
+    window.close()
+    assert not failures and outcomes == [True]

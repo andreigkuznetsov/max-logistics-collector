@@ -84,3 +84,31 @@ def test_unavailable_vs_confirmed_deleted_and_spelling_variants():
     assert classify([record('0711GOJMOI1', availability='deleted_confirmed')], CODES).not_included == 1
     out = classify([record('0711GOJMOI1 0711gojmoi1')], CODES)
     assert out.clarification[0].reasons == ('format',)
+
+
+@pytest.mark.parametrize('text', [
+    '0711GOJ MOI1', '0711 GOJ MOI1', '0711GOJ MOI 1',
+    '0711GOJMOI 1', '0711A01 B991', '0711 A01 B99 1',
+    '0711GOJMOI1/', '0711GOJMOI1 /',
+])
+def test_spaced_components_and_trailing_separator_are_complete_raw_evidence(text):
+    out = classify([record(text)], CODES)
+    assert not out.accepted and out.not_included == 0
+    row, = out.clarification
+    assert row.fragments == (text,) and row.reasons == ('format',)
+
+
+@pytest.mark.parametrize('separator', [' ', '\n'])
+def test_strict_plus_spaced_other_flight_cannot_be_accepted(separator):
+    out = classify([record('0711GOJMOI1'+separator+'0811 GOJ MOI2')], CODES)
+    assert not out.accepted and out.not_included == 0
+    row, = out.clarification
+    assert row.fragments == ('0711GOJMOI1', '0811 GOJ MOI2')
+    assert set(row.reasons) == {'format', 'multiple_flights'}
+
+
+def test_repeated_spaced_or_same_flight_spelling_stays_one_review_row():
+    out = classify([record('0711GOJ MOI1 0711GOJ MOI1 0711GOJMOI1')], CODES)
+    row, = out.clarification
+    assert not out.accepted and row.reasons == ('format',)
+    assert row.fragments == ('0711GOJ MOI1', '0711GOJMOI1')
