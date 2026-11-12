@@ -1655,3 +1655,36 @@ MAX и пользовательские данные/806 не открывали
 [Полное независимое PR-review25602dd](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64#issuecomment-6798301142) подтвердило основные85/86 и исходные87/конкретный47, но нашло пропущенный trigger_input.close и три дополнительных reason-assert mismatches. [Системная перепроверка256](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6798301892) дала47различных successfulcases, однако её первоначальный положительный scope не отменяет известный resourceblocker; [дополнение аудитора](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6798349445) сохраняет собственные2negative resourceprobes и ограничивает готовность256. Оба исходных отчёта/хэши неизменны.
 
 Ресурсный отказ воспроизведён перед исправлением на256: после3successCopy остаются3/6/9documentlisteners вcontrols/context. Новый finally выполняет все независимые releases однократно, даже если одинclose ошибся; InputEvidence.dispose вызывается после stop failure. Новая регрессия требует0обработчиков/0markers и сохранение того жеprimaryStorageError приsecondaryclose. Три safe-refusal теста сохраняют0input/0close/auth/foreignsurface; дляflushfault сохраняются точныеcountersвмоментfault и отсутствиепоследующеговвода, тогдакакноминальныйlookupпо-прежнему требуетровно2freshkeys. Авторскиеtargetedраунды10Pи8Pне подменяют новую независимуюперепроверку итоговогоSHA; её actualreport/результат фиксируется в[новойрегистрации84](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6797091021). Mainb22/counter1от84f33не изменились;64не слит,MAX/806не открывались.
+
+
+## Упрощение MVP: документационный шаг #96 — 12.11.2026
+
+Свежая сверка GitHub и Git: origin/main **ee85c42e03e63e4bb49607f45a4c82c91bd4f3cc**;
+PR92 MERGED. Положительный общий охват91/daca с независимой проверкой применимости
+к **1937b869c000a4686d4f20e1337b4b61e4281c95** подтверждён
+[полным отчётом проверяющего](https://github.com/andreigkuznetsov/max-logistics-collector/pull/92#issuecomment-6821039190).
+Эта точка достижима изmain; first-parent после неё содержит один merge:
+
+| PR | Merge SHA | Фактический diff | Учёт |
+| --- | --- | --- | --- |
+| #92 | ee85c42e03e63e4bb49607f45a4c82c91bd4f3cc | Qt-окно, workspace, cases/schema/health/backup, launcher, зависимость PySide6; также тесты/документация | Рабочий PR, **1** |
+
+Список файлов и содержимое diff merge92 проверены; прямых дополнительных
+first-parent commits после1937 нет. #91 закрыта после разрешённого прежнего merge;
+это не новая проверка и не приёмка изменённого бизнес-контракта. Открытый PR95
+head057d04c93034fb89a504cccceef02a3fb16ac0be и его аудит94 внеmain не сбрасывают
+интервал. Новый PR по #96 содержит только Markdown, **+0**, счётчик остаётся **1**.
+
+Изменение требований/плана не меняет runtime, архитектуру реализации, схему,
+авторизацию или управление состояниями; досрочный новый общий аудит реализации
+в этом шаге не нужен. Релиз не готовится. Соответствие старого кода новому MVP
+не заявляется; будущие schema/state изменения требуют отдельной оценки аудита,
+перед merge — свежая сверка main/всех новых diff, перед релизом — exact release commit.
+
+Проверки этого документационного шага: согласованность R01–R22/статусов/плана,
+ссылки/исторические якоря, сохранность архивного исходного текста и Markdown-only diff.
+Неизменённые runtime suites не повторяются без основания. Независимое ревью exact
+head с полным отчётом публикуется в PR по #96; до него положительный результат
+не объявляется. MAX/пользовательские БД/профили/миграции не открывались и не менялись.
+PR95 и Issue46/83/93/94 остаются открыты; #83 на паузе. Merge/закрытие задач
+этим шагом не выполняются.
