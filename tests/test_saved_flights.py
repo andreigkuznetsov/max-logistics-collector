@@ -112,3 +112,48 @@ def test_repeated_spaced_or_same_flight_spelling_stays_one_review_row():
     row, = out.clarification
     assert not out.accepted and row.reasons == ('format',)
     assert row.fragments == ('0711GOJ MOI1', '0711GOJMOI1')
+
+
+@pytest.mark.parametrize('text', [
+    '0711GOJ MOI1abc', '0711GOJ MOII1', '0711GOJJ MOI1',
+    '0711GO MOI1', '0711GOJ MO1', '0711GO JMOI1',
+    '0711A01 B991abc', '0711A011 B991', '0711A0 B991',
+    '0711ГОЙ МОИ1abc', '0711GOJ\tMOI1abc',
+    '0711GO J MOI1', '0711G O J M O I 1',
+])
+def test_spaced_typo_candidate_retains_complete_evidence(text):
+    out = classify([record(text)], CODES)
+    row, = out.clarification
+    assert not out.accepted and out.not_included == 0
+    assert row.fragments == (text,) and row.reasons == ('format',)
+
+
+@pytest.mark.parametrize('text', [
+    '0711GOJ MOI1abc 0711GOJMOI1',
+    '0711GOJMOI1 0811GOJ MOI2abc',
+    '0711GOJMOI1\n0811GOJJ MOI2',
+    '0711GOJMOI1 0811A01 B992abc',
+    '0711GOJMOI1 0811GO J MOI2',
+])
+def test_strict_and_spaced_typo_never_hide_second_candidate(text):
+    out = classify([record(text)], CODES)
+    row, = out.clarification
+    assert not out.accepted and out.not_included == 0
+    assert len(row.fragments) == 2
+    assert set(row.reasons) == {'format', 'multiple_flights'}
+
+
+@pytest.mark.parametrize('text', [
+    '0711GOJMOI1 груз прибыл', '0711A01B991 Груз прибыл',
+    '0711GOJMOI1 выгрузка завтра 0811GOJMOI1',
+])
+def test_complete_strict_token_does_not_consume_following_prose(text):
+    out = classify([record(text)], CODES)
+    if text.endswith('0811GOJMOI1'):
+        row, = out.clarification
+        assert row.reasons == ('multiple_flights',)
+        assert row.fragments == ('0711GOJMOI1', '0811GOJMOI1')
+    else:
+        row, = out.accepted
+        assert row.fragments == (text.split()[0],)
+    assert out.not_included == 0

@@ -8,10 +8,15 @@ from urllib.parse import quote
 # Keep separated components and trailing separators as raw evidence. A valid
 # strict prefix of a malformed fragment must never become accepted on its own.
 LETTERS = 'A-Za-zА-Яа-яЁё'
-CODE_LIKE = '['+LETTERS+r']['+LETTERS+r'0-9]{2}'
-BODY = (CODE_LIKE+r'[ \t]+'+CODE_LIKE+r'(?:[ \t]*[0-9]+)?'
-        + '|' + CODE_LIKE+CODE_LIKE+r'[ \t]+[0-9]+'
-        + '|' + '['+LETTERS+r']['+LETTERS+r'0-9]*')
+# A separated first component is incomplete (at most six characters). Capture
+# the whole next component even when its length/spelling is wrong. A complete
+# strict token has at least seven characters after the date, so ordinary prose
+# following it is not folded into the flight candidate.
+SHORT_PART = '['+LETTERS+r']['+LETTERS+r'0-9]{0,5}'
+WORD_PART = '['+LETTERS+r']['+LETTERS+r'0-9]*'
+BODY = ('(?:'+SHORT_PART+r'[ \t]+){1,5}'+WORD_PART+r'(?:[ \t]+[0-9]+)?'
+        + '|' + SHORT_PART+r'[ \t]+[0-9]+'
+        + '|' + WORD_PART)
 FRAGMENT = re.compile(r'(?<!\w)[0-9]{4,8}[ \t]*(?:'+BODY
     + r')(?:[ \t]*[/\\_-](?:[ \t]*['+LETTERS+r'0-9]+)?|[.:][0-9]+)*(?!\w)')
 STRICT = re.compile(r'(?P<day>[0-9]{2})(?P<month>[0-9]{2})(?P<departure>[A-Z]{3}|[A-Z][0-9]{2})(?P<arrival>[A-Z]{3}|[A-Z][0-9]{2})(?P<sequence>[0-9]+)', re.ASCII)
