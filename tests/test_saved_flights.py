@@ -211,3 +211,54 @@ def test_separated_continuation_never_swallows_the_next_date_prefix(text, fragme
     row, = (*out.accepted, *out.clarification)
     assert out.not_included == 0
     assert row.fragments == fragments and row.reasons == reasons
+
+
+@pytest.mark.parametrize('text,fragments,accepted', [
+    ('0711GOJMOI1 - описание', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1- описание', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1 – описание', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1, описание', ('0711GOJMOI1',), True),
+    ('(0711GOJMOI1)', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1\nописание', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1 описание', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1/ Оператор И.И.', ('0711GOJMOI1',), True),
+    ('0711GOJMOI1 / описание', ('0711GOJMOI1',), True),
+    ('0711 Gojmoi описание', ('0711 Gojmoi',), False),
+    ('0711GOJMOI обычное описание', ('0711GOJMOI',), False),
+    ('0711GOJ MOI1 описание', ('0711GOJ MOI1',), False),
+    ('0711GOJMOI1/2', ('0711GOJMOI1/2',), False),
+    ('0711GOJMOI1/ 2', ('0711GOJMOI1/ 2',), False),
+    ('0711GOJMOI1 / 2', ('0711GOJMOI1 / 2',), False),
+    ('0711GOJMOI1 - 2', ('0711GOJMOI1 - 2',), False),
+    ('0711GOJ-MOI1', ('0711GOJ-MOI1',), False),
+    ('0711GOJ - MOI1', ('0711GOJ - MOI1',), False),
+    ('0711GOJMOI1/abc', ('0711GOJMOI1/abc',), False),
+    ('0711GOJMOI1-ABC2', ('0711GOJMOI1-ABC2',), False),
+    ('0711GOJMOI1_2', ('0711GOJMOI1_2',), False),
+    ('0711GOJMOI1abc описание', ('0711GOJMOI1abc',), False),
+    ('0711GOJMOI1/ ABC2', ('0711GOJMOI1/ ABC2',), False),
+    ('0711GOJMOI1/', ('0711GOJMOI1/',), False),
+    ('0711GOJMOI1 /', ('0711GOJMOI1 /',), False),
+    ('0711GOJMOI1 / LED', ('0711GOJMOI1 / LED',), False),
+    ('0711GOJMOI1 - ABC', ('0711GOJMOI1 - ABC',), False),
+    ('0711GOJMOI1/ МОИ', ('0711GOJMOI1/ МОИ',), False),
+    ('0711GOJMOI1.2abc', ('0711GOJMOI1.2abc',), False),
+    ('0711GOJMOI1:2abc', ('0711GOJMOI1:2abc',), False),
+    ('0711GOJMOI1é', ('0711GOJMOI1é',), False),
+])
+def test_candidate_boundaries_keep_prose_out_and_malformed_evidence_in(text, fragments, accepted):
+    out = classify([record(text)], CODES)
+    row, = (*out.accepted, *out.clarification)
+    assert row.fragments == fragments
+    assert row.accepted is accepted and out.not_included == 0
+    assert row.record.current_version.text == text
+
+
+@pytest.mark.parametrize('separator', [' - ', ', ', ' / ', '/', '\n', ' ('])
+def test_punctuation_between_distinct_flights_keeps_both_candidates(separator):
+    out = classify([record('0711GOJMOI1'+separator+'0811GOJMOI2')], CODES)
+    row, = out.clarification
+    assert not out.accepted and out.not_included == 0
+    assert row.fragments == ('0711GOJMOI1', '0811GOJMOI2')
+    assert row.reasons == ('multiple_flights',)

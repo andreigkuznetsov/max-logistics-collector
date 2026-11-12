@@ -145,7 +145,14 @@ def test_normal_small_and_maximized_window_keeps_table_as_main_area(window, app)
             assert w.windowHandle().isExposed()
             assert table.height() > w.centralWidget().height()/2
             assert w.search.geometry().bottom() < w.tabs.geometry().top()
-            assert table.horizontalHeader().sectionResizeMode(3) == table.horizontalHeader().ResizeMode.Stretch
+            assert table.horizontalHeader().sectionResizeMode(3) == table.horizontalHeader().ResizeMode.Interactive
+            assert table.columnWidth(3) >= 260
+            bar = table.horizontalScrollBar()
+            if table.horizontalHeader().length() > table.viewport().width():
+                assert bar.isVisible() and bar.maximum() > 0
+                bar.setValue(bar.maximum()); app.processEvents()
+                last = table.columnCount() - 1
+                assert table.horizontalHeader().sectionViewportPosition(last) + table.columnWidth(last) <= table.viewport().width() + 2
             assert not table.wordWrap()
             assert all(table.rowHeight(r) == 32 for r in range(table.rowCount()))
             heights.append(table.height())
@@ -192,3 +199,67 @@ def test_saved_author_and_tooltip_html_are_displayed_literally(app):
     app.processEvents(); QTest.qWait(80)
     window.close()
     assert not failures and outcomes == [True]
+
+
+def test_column_drag_scroll_and_full_reason_are_available(window, app, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QTextDocument
+    from PySide6.QtWidgets import QToolTip
+    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: True)
+    w = window
+    for tab in (0, 1):
+        w.tabs.setCurrentIndex(tab)
+        w.showNormal(); w.resize(780, 540)
+        w.activateWindow(); app.processEvents(); QTest.qWait(40)
+        table = w.tables[tab]
+        header = table.horizontalHeader()
+        def drag(column, delta):
+            before = table.columnWidth(column)
+            x = header.sectionViewportPosition(column) + before - 1
+            start = QPoint(x, header.height() // 2)
+            end = QPoint(x + delta, start.y())
+            assert 0 < x < header.viewport().width()
+            QTest.mouseMove(header.viewport(), start)
+            QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(header.viewport(), end, delay=25)
+            QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=end)
+            app.processEvents()
+            assert abs(table.columnWidth(column) - before - delta) <= 3
+        drag(2, 50)
+        drag(3, -40)
+        bar = table.horizontalScrollBar()
+        assert bar.isVisible() and bar.maximum() > 0
+        bar.setValue(bar.maximum()); app.processEvents()
+        last = table.columnCount() - 1
+        assert header.sectionViewportPosition(last) + table.columnWidth(last) <= table.viewport().width() + 2
+        if tab == 1:
+            table.sortItems(2, Qt.SortOrder.DescendingOrder)
+            expected = table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+            item = table.item(0, last)
+            tip = QTextDocument(); tip.setHtml(item.toolTip())
+            assert tip.toPlainText() == expected.reason_text
+            QTest.mouseMove(w.search, QPoint(5, 5)); QTest.qWait(30)
+            QTest.mouseMove(table.viewport(), table.visualItemRect(item).center())
+            for _ in range(20):
+                app.processEvents(); QTest.qWait(80)
+                if QToolTip.isVisible(): break
+            assert QToolTip.isVisible()
+            tip.setHtml(QToolTip.text())
+            assert tip.toPlainText() == expected.reason_text
+            QToolTip.hideText()
+            outcomes = []; failures = []
+            def answer():
+                dialog = QApplication.activeModalWidget()
+                try:
+                    assert isinstance(dialog, QDialog)
+                    assert expected.reason_text in dialog.findChild(QLabel, 'flightStatus').text()
+                    assert dialog.findChild(QLineEdit, 'sourceLink').text() == expected.link
+                    outcomes.append(True)
+                except BaseException as error:
+                    failures.append(error)
+                finally:
+                    if dialog is not None: dialog.reject()
+            QTimer.singleShot(60, answer)
+            table.setCurrentCell(0, last); table.setFocus()
+            QTest.keyClick(table, Qt.Key.Key_Return)
+            assert not failures and outcomes == [True]

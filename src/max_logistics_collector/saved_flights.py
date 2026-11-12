@@ -5,30 +5,64 @@ from datetime import date, datetime, timedelta, timezone
 import re
 from urllib.parse import quote
 
-# Keep separated components and trailing separators as raw evidence. A valid
-# strict prefix of a malformed fragment must never become accepted on its own.
+# Candidate boundaries are separate from strict admission. Keep raw spelling;
+# stop at prose after the code body instead of greedily joining nearby words.
 LETTERS = 'A-Za-zА-Яа-яЁё'
-# A separated first component is incomplete (at most six characters). Capture
-# the whole next component even when its length/spelling is wrong. A complete
-# strict token has at least seven characters after the date, so ordinary prose
-# following it is not folded into the flight candidate.
-SHORT_PART = '['+LETTERS+r']['+LETTERS+r'0-9]{0,5}'
-WORD_PART = '['+LETTERS+r']['+LETTERS+r'0-9]*'
-# Later pieces of A00 may start with a digit. A new date-prefixed word starts
-# its own candidate instead of being swallowed by the preceding partial code.
+FRAGMENT = re.compile(r'(?<!\w)[0-9]{4,8}[ \t]*(?P<body>['+LETTERS+r']\w*)')
+SPACED_PART = re.compile(r'[ \t]+(?P<word>\w+)')
+SEPARATED_PART = re.compile(r'(?P<before>[ \t]*)(?P<separator>[/\\_-])(?P<after>[ \t]*)(?P<word>\w+)?')
+NUMERIC_TAIL = re.compile(r'[.:][0-9]\w*')
+CODE_WORD = re.compile(r'[A-Za-z]{1,3}')
+BODY_SHAPE = re.compile(r'(?:[A-Za-z]{3}|[A-Za-z][0-9]{2}){2}[0-9]+', re.ASCII)
 DATE_START = r'[0-9]{4,8}[ \t]*['+LETTERS+r']'
-# A new candidate must have the same five-character evidence as the final
-# fragment filter. Do not mistake a short numeric code piece for a new date.
 EVIDENCE_GAP = r'(?:[/\\_.:-]|[ \t](?![ \t]*'+DATE_START+r'))*'
-NEXT_CANDIDATE = (r'[0-9]{4,8}[ \t]*(?=['+LETTERS+r'])'
-                  + r'(?=(?:['+LETTERS+r'0-9]'+EVIDENCE_GAP+r'){5})')
-CONTINUATION = '(?!'+NEXT_CANDIDATE+')'
-BODY = (SHORT_PART+r'[ \t]+'
-        + '(?:'+CONTINUATION+'['+LETTERS+r'0-9]{1,6}[ \t]+){0,5}'
-        + CONTINUATION+'['+LETTERS+r'0-9]+'
-        + '|' + WORD_PART)
-FRAGMENT = re.compile(r'(?<!\w)[0-9]{4,8}[ \t]*(?:'+BODY
-    + r')(?:[ \t]*[/\\_-](?:[ \t]*['+LETTERS+r'0-9]+)?|[.:][0-9]+)*(?!\w)')
+NEXT_CANDIDATE = re.compile(r'[0-9]{4,8}[ \t]*(?=['+LETTERS+r'])'
+                           + r'(?=(?:['+LETTERS+r'0-9]'+EVIDENCE_GAP+r'){5})')
+
+
+def candidate_fragments(text):
+    """Retain malformed number components without swallowing ordinary prose.
+
+    BODY_SHAPE only ends lexical accumulation; it never admits or corrects raw.
+    Whitespace plus an alphabetic word after / or - is prose punctuation.
+    Numeric/attached continuations and a bare trailing separator stay evidence.
+    """
+    fragments = []
+    cursor = 0
+    while (match := FRAGMENT.search(text, cursor)) is not None:
+        end = match.end()
+        while True:
+            body = ''.join(c for c in text[match.start('body'):end] if c.isalnum())
+            spaced = SPACED_PART.match(text, end)
+            if spaced and not NEXT_CANDIDATE.match(text, spaced.start('word')):
+                word = spaced['word']
+                if len(body) < 6 or (not BODY_SHAPE.fullmatch(body) and word[0].isdigit()):
+                    end = spaced.end()
+                    continue
+            separated = SEPARATED_PART.match(text, end)
+            if separated:
+                word = separated['word']
+                if word and NEXT_CANDIDATE.match(text, separated.start('word')):
+                    break
+                code_word = word and (CODE_WORD.fullmatch(word) or (len(word) <= 3 and word.isupper()))
+                prose = (word and word.isalpha() and not code_word
+                         and separated['separator'] in '/\\-'
+                         and (separated['before'] or separated['after']))
+                if prose and len(body) >= 6:
+                    break
+                end = separated.end('word') if word else separated.end('separator')
+                continue
+            numeric = NUMERIC_TAIL.match(text, end)
+            if numeric:
+                end = numeric.end()
+                continue
+            break
+        raw = text[match.start():end]
+        if len(re.sub(r'[^'+LETTERS+r'0-9]', '', re.sub(r'^[0-9]+', '', raw))) >= 5:
+            fragments.append(raw)
+        cursor = end
+    return tuple(dict.fromkeys(fragments))
+
 STRICT = re.compile(r'(?P<day>[0-9]{2})(?P<month>[0-9]{2})(?P<departure>[A-Z]{3}|[A-Z][0-9]{2})(?P<arrival>[A-Z]{3}|[A-Z][0-9]{2})(?P<sequence>[0-9]+)', re.ASCII)
 REASONS = {
     'format': 'Отклонение от строгого формата; исправление ещё не подтверждено',
@@ -142,8 +176,7 @@ def classify(records, terminal_codes=None, *, ui_offset=None):
         if version.availability == 'deleted_confirmed':
             skipped['deleted_confirmed'] += 1
             continue
-        fragments = tuple(dict.fromkeys(m.group() for m in FRAGMENT.finditer(version.text or '')
-            if len(re.sub(r'[^'+LETTERS+r'0-9]', '', re.sub(r'^[0-9]+', '', m.group()))) >= 5))
+        fragments = candidate_fragments(version.text or '')
         if not fragments:
             skipped['text_unavailable' if version.text is None else 'no_candidate'] += 1
             continue

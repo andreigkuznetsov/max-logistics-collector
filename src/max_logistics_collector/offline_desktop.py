@@ -7,11 +7,40 @@ from .saved_flights import classify
 
 
 def make_window(projection):
-    from PySide6.QtCore import Qt, QUrl, QTimer
+    from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
     from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence
     from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
         QLabel, QLineEdit, QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView,
         QAbstractItemView, QDialog, QTextEdit, QPushButton, QDialogButtonBox)
+
+    class FlightTable(QTableWidget):
+        def __init__(self, columns):
+            self._fitting_text = False
+            super().__init__(0, columns)
+            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+            self.horizontalHeader().sectionResized.connect(self.column_resized)
+
+        def fill_text_space(self):
+            if self._fitting_text or self.columnCount() < 5:
+                return
+            self._fitting_text = True
+            try:
+                other_width = sum(self.columnWidth(c) for c in range(self.columnCount()) if c != 3)
+                self.setColumnWidth(3, max(260, self.viewport().width() - other_width))
+            finally:
+                self._fitting_text = False
+
+        def column_resized(self, column, old, new):
+            # A direct drag of the text column remains under the user's control.
+            if column != 3:
+                self.fill_text_space()
+
+        def viewportEvent(self, event):
+            result = super().viewportEvent(event)
+            if event.type() == QEvent.Type.Resize:
+                self.fill_text_space()
+            return result
 
     class Window(QMainWindow):
         def __init__(self):
@@ -43,7 +72,7 @@ def make_window(projection):
             self.queries = ['', '']
             self.active_tab = 0
             for index, (name, rows) in enumerate(zip(('Принятые', 'Требуют уточнения'), self.rows)):
-                table = QTableWidget(0, 5 + index)
+                table = FlightTable(5 + index)
                 table.setObjectName('acceptedTable' if index == 0 else 'clarificationTable')
                 headers = ['Дата сообщения', 'Время', 'Автор', 'Текст сообщения', 'Номер рейса']
                 if index:
@@ -60,7 +89,6 @@ def make_window(projection):
                 header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
                 for col, width in enumerate((135, 70, 155, 360, 190, 290)[:5+index]):
                     table.setColumnWidth(col, width)
-                header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
                 table.cellDoubleClicked.connect(lambda row, col, i=index: self.open_detail(i, row))
                 for key in ('Return', 'Enter'):
                     shortcut = QShortcut(QKeySequence(key), table)
@@ -155,6 +183,8 @@ def make_window(projection):
             layout.addWidget(label)
             flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')
             status = QLabel(flight + ('\n' + entry.reason_text if entry.reasons else '\nСтрогий номер проверен по сохранённой дате и справочнику'))
+            status.setObjectName('flightStatus')
+            status.setTextFormat(Qt.TextFormat.PlainText)
             status.setWordWrap(True)
             layout.addWidget(status)
             text = QTextEdit()
