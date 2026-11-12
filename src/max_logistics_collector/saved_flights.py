@@ -14,8 +14,18 @@ LETTERS = 'A-Za-zА-Яа-яЁё'
 # following it is not folded into the flight candidate.
 SHORT_PART = '['+LETTERS+r']['+LETTERS+r'0-9]{0,5}'
 WORD_PART = '['+LETTERS+r']['+LETTERS+r'0-9]*'
-BODY = ('(?:'+SHORT_PART+r'[ \t]+){1,5}'+WORD_PART+r'(?:[ \t]+[0-9]+)?'
-        + '|' + SHORT_PART+r'[ \t]+[0-9]+'
+# Later pieces of A00 may start with a digit. A new date-prefixed word starts
+# its own candidate instead of being swallowed by the preceding partial code.
+DATE_START = r'[0-9]{4,8}[ \t]*['+LETTERS+r']'
+# A new candidate must have the same five-character evidence as the final
+# fragment filter. Do not mistake a short numeric code piece for a new date.
+EVIDENCE_GAP = r'(?:[/\\_.:-]|[ \t](?![ \t]*'+DATE_START+r'))*'
+NEXT_CANDIDATE = (r'[0-9]{4,8}[ \t]*(?=['+LETTERS+r'])'
+                  + r'(?=(?:['+LETTERS+r'0-9]'+EVIDENCE_GAP+r'){5})')
+CONTINUATION = '(?!'+NEXT_CANDIDATE+')'
+BODY = (SHORT_PART+r'[ \t]+'
+        + '(?:'+CONTINUATION+'['+LETTERS+r'0-9]{1,6}[ \t]+){0,5}'
+        + CONTINUATION+'['+LETTERS+r'0-9]+'
         + '|' + WORD_PART)
 FRAGMENT = re.compile(r'(?<!\w)[0-9]{4,8}[ \t]*(?:'+BODY
     + r')(?:[ \t]*[/\\_-](?:[ \t]*['+LETTERS+r'0-9]+)?|[.:][0-9]+)*(?!\w)')

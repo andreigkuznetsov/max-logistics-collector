@@ -146,8 +146,9 @@ def test_strict_and_spaced_typo_never_hide_second_candidate(text):
 @pytest.mark.parametrize('text', [
     '0711GOJMOI1 груз прибыл', '0711A01B991 Груз прибыл',
     '0711GOJMOI1 выгрузка завтра 0811GOJMOI1',
+    '0711A01MOI1 2 паллеты', '0711GOJMOI1 123',
 ])
-def test_complete_strict_token_does_not_consume_following_prose(text):
+def test_complete_strict_token_does_not_consume_following_words_or_quantities(text):
     out = classify([record(text)], CODES)
     if text.endswith('0811GOJMOI1'):
         row, = out.clarification
@@ -157,3 +158,56 @@ def test_complete_strict_token_does_not_consume_following_prose(text):
         row, = out.accepted
         assert row.fragments == (text.split()[0],)
     assert out.not_included == 0
+
+
+SPACED_BODY_CASES = [
+    raw[:position] + ' ' + raw[position:]
+    for raw in ('0711GOJMOI1', '0711A01B991', '0711A01MOI12', '0711GOJB991')
+    for position in range(4, 11)
+]
+
+
+@pytest.mark.parametrize('text', SPACED_BODY_CASES)
+def test_each_single_space_position_in_aaa_a00_body_requires_review(text):
+    out = classify([record(text)], CODES)
+    row, = out.clarification
+    assert not out.accepted and out.not_included == 0
+    assert row.fragments == (text,) and row.reasons == ('format',)
+
+
+@pytest.mark.parametrize('text', SPACED_BODY_CASES)
+def test_each_spaced_aaa_a00_body_cannot_hide_a_second_flight(text):
+    out = classify([record('0711GOJMOI9 ' + text)], CODES)
+    row, = out.clarification
+    assert not out.accepted and out.not_included == 0
+    assert row.fragments == ('0711GOJMOI9', text)
+    assert set(row.reasons) == {'format', 'multiple_flights'}
+
+
+@pytest.mark.parametrize('text', [
+    '0711A 0 1 B 9 9 1', '0711A0 1 B99 1', '0711GOJ A 0 1 1',
+    '0711A 01B 991', '0711A0\t1B991',
+    '0711A 0001B991', '0711A 0001B99',
+])
+def test_numeric_leading_continuations_and_multiple_parts_preserve_raw(text):
+    out = classify([record(text)], CODES)
+    row, = out.clarification
+    assert not out.accepted and out.not_included == 0
+    assert row.fragments == (text,) and row.reasons == ('format',)
+
+
+@pytest.mark.parametrize('text,fragments,reasons', [
+    ('0711GOJ 0811GOJMOI1', ('0811GOJMOI1',), ()),
+    ('0711GOJ 0811 GOJ MOI1', ('0811 GOJ MOI1',), ('format',)),
+    ('0711A 0001B991 0811GOJMOI1', ('0711A 0001B991', '0811GOJMOI1'),
+     ('format', 'multiple_flights')),
+    ('0711A 0001B99 0811GOJMOI1', ('0711A 0001B99', '0811GOJMOI1'),
+     ('format', 'multiple_flights')),
+    ('0711GOJ MOI1 0811A 01B992', ('0711GOJ MOI1', '0811A 01B992'),
+     ('format', 'multiple_flights')),
+])
+def test_separated_continuation_never_swallows_the_next_date_prefix(text, fragments, reasons):
+    out = classify([record(text)], CODES)
+    row, = (*out.accepted, *out.clarification)
+    assert out.not_included == 0
+    assert row.fragments == fragments and row.reasons == reasons
