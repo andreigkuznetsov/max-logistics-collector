@@ -19,6 +19,7 @@ from .errors import (
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
 from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION, REPLY_DDL, REPLY_SCHEMA_VERSION
+from .schema import CASE_DDL, CASE_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
     _nonempty, _utc, _utc_text,
@@ -47,13 +48,17 @@ def _schema(connection: sqlite3.Connection) -> list[tuple]:
     ).fetchall()
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=5)
 def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
     connection = sqlite3.connect(":memory:", autocommit=True)
     try:
         if connection.execute("SELECT json_valid('{}'), json_type('[]')").fetchone() != (1, "array"):
             raise StorageError("SQLite не поддерживает необходимые JSON-функции.")
-        for statement in ((AUTHOR_DDL + CATALOG_DDL + REPLY_DDL) if version == REPLY_SCHEMA_VERSION else (AUTHOR_DDL + CATALOG_DDL) if version == CATALOG_SCHEMA_VERSION else AUTHOR_DDL if version == AUTHOR_SCHEMA_VERSION else DDL):
+        statements={SCHEMA_VERSION:DDL,AUTHOR_SCHEMA_VERSION:AUTHOR_DDL,
+            CATALOG_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL,
+            REPLY_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL,
+            CASE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL}
+        for statement in statements[version]:
             connection.execute(statement)
         return _schema(connection)
     finally:
@@ -66,7 +71,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION) or actual != _expected_schema(version):
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -190,7 +195,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version==REPLY_SCHEMA_VERSION:return
+            if version>=REPLY_SCHEMA_VERSION:return
             if version!=CATALOG_SCHEMA_VERSION:raise UnsupportedSchemaError('Explicit catalog v3 prerequisite required')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():raise RunStateError('Reply migration requires no active runs')
             for statement in REPLY_DDL:self._connection.execute(statement)
@@ -212,6 +217,39 @@ class Store:
     def list_reply_versions(self,key):
         from .replies import versions
         with self._read():return versions(self,key)
+
+    def _enable_cases(self):
+        with self._write():
+            _check_schema(self._connection)
+            version=self._connection.execute('PRAGMA user_version').fetchone()[0]
+            if version==CASE_SCHEMA_VERSION:return
+            if version!=REPLY_SCHEMA_VERSION:raise UnsupportedSchemaError('Требуется явное расширение до v4.')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
+                raise RunStateError('Перед расширением схемы завершите активный запуск.')
+            for statement in CASE_DDL:self._connection.execute(statement)
+            self._connection.execute(f'PRAGMA user_version={CASE_SCHEMA_VERSION}')
+            _check_schema(self._connection)
+
+    def list_message_keys(self):
+        with self._read():
+            return [MessageKey(*r) for r in self._connection.execute(
+                'SELECT source_system,identity_namespace,chat_id,source_message_id FROM messages ORDER BY id')]
+
+    def case_snapshot(self):
+        from .cases import snapshot
+        with self._read():return snapshot(self)
+
+    def link_case_messages(self,keys,*,reason,operation_key,actor='local-user',expected_revision=None):
+        from .cases import link
+        return link(self,keys,reason=reason,operation_key=operation_key,actor=actor,expected_revision=expected_revision)
+
+    def merge_cases(self,case_ids,*,reason,operation_key,actor='local-user',expected_revision=None):
+        from .cases import merge
+        return merge(self,case_ids,reason=reason,operation_key=operation_key,actor=actor,expected_revision=expected_revision)
+
+    def undo_case_decision(self,decision_id,*,reason,operation_key,actor='local-user',expected_revision=None):
+        from .cases import undo
+        return undo(self,decision_id,reason=reason,operation_key=operation_key,actor=actor,expected_revision=expected_revision)
 
     @contextmanager
     def _write(self):
