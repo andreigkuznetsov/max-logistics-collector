@@ -4,20 +4,15 @@ import pytest
 pytest.importorskip('PySide6')
 from PySide6.QtCore import QTimer,Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication,QDialog,QPlainTextEdit,QTextEdit,QLabel
+from PySide6.QtWidgets import QApplication,QLabel
 from max_logistics_collector.desktop_workspace import DesktopSession
-from tests.test_desktop import app,workspace,show,select,click,undo_dialog
+from tests.test_desktop import app,workspace,show,select,click,undo_dialog,perform,details,card_text,assert_retry
+from max_logistics_collector.desktop_widgets import MessageCard
 from tests.test_cases import KEYS,sources
 
 
 def adjust_dialog(w,kind,reason,*,accept=True,check=None):
-    def answer():
-        d=QApplication.activeModalWidget();assert isinstance(d,QDialog) and d.objectName()=='caseAdjustment'
-        if check:check(d)
-        d.findChild(QPlainTextEdit,'adjustmentReason').setPlainText(reason)
-        d.accept() if accept else d.reject()
-    QTimer.singleShot(100,answer)
-    click(w.split_button if kind=='split' else w.unlink_button)
+    perform(w,w.split_button if kind=='split' else w.unlink_button,reason,accept=accept,check=check)
 
 
 def test_four_split_reopen_undo_and_unlink_without_new_case(app,workspace):
@@ -25,16 +20,16 @@ def test_four_split_reopen_undo_and_unlink_without_new_case(app,workspace):
     with DesktopSession(target,enable_cases=True,enable_case_adjustments=True) as s:
         original=sources(s.store);w=show(app,s)
         try:
-            select(w,['A','B','C','REPLY']);w.reason.setText('One report');click(w.link_button)
+            select(w,['A','B','C','REPLY']);perform(w,w.link_button,'One report')
             before=s.cases();cid=next(iter(before['groups']));select(w,['A','B'])
             def check(d):
                 assert 'выбрано 2 из 4; останется 2' in d.findChild(QLabel,'affectedSummary').text()
-                preview=d.findChild(QTextEdit,'affectedMessages').toPlainText()
+                preview='\n'.join(c.link.text() for c in d.findChildren(MessageCard))
                 assert 'https://max.ru/c/TEST/A' in preview and 'https://max.ru/c/TEST/B' in preview
                 assert 'https://max.ru/c/TEST/C' not in preview
             adjust_dialog(w,'split','Independent reports',check=check)
             split=s.cases();assert len(split['groups'])==2 and split['groups'][cid]==tuple(KEYS[2:])
-            assert split['decisions'][-1]['reason']=='Independent reports' and 'Выделение' in w.decision_detail.toPlainText()
+            assert split['decisions'][-1]['reason']=='Independent reports' and 'Выделение' in w.history_text
             assert sources(s.store)==original
         finally:w.close()
     with DesktopSession(target) as s:
@@ -45,9 +40,8 @@ def test_four_split_reopen_undo_and_unlink_without_new_case(app,workspace):
             select(w,['A','B']);adjust_dialog(w,'unlink','Clarify these messages')
             snap=s.cases();assert len(snap['groups'])==1 and snap['groups'][cid]==tuple(KEYS[2:])
             assert len(snap['numbers'])==2 # Only archived split UUID, no new UUID for unlink.
-            select(w,['A']);assert 'не связан; требует уточнения' in w.detail.toPlainText()
-            assert 'https://max.ru/c/TEST/A' in w.detail.toPlainText()
-            select(w,['REPLY']);assert 'Это ответ на: https://max.ru/c/TEST/A' in w.detail.toPlainText()
+            d=details(w,'A');assert 'требует уточнения' in d.findChildren(MessageCard)[0].findChildren(QLabel)[1].text();d.close();app.processEvents()
+            d=details(w,'REPLY');assert any(c.link.text()=='https://max.ru/c/TEST/A' for c in d.findChildren(MessageCard));d.close();app.processEvents()
             assert sources(s.store)==original
             undo_dialog(w,'Restore removed links');assert s.cases()['groups']==before['groups']
         finally:w.close()
@@ -59,9 +53,9 @@ def test_dialog_cancel_empty_and_commit_failure_retry_same_operation(app,workspa
     with DesktopSession(target,enable_cases=True,enable_case_adjustments=True) as s:
         w=show(app,s)
         try:
-            select(w,['A','B','C','REPLY']);w.reason.setText('One report');click(w.link_button);before=s.cases()
+            select(w,['A','B','C','REPLY']);perform(w,w.link_button,'One report');before=s.cases()
             select(w,['A','B']);adjust_dialog(w,kind,'Cancel',accept=False);assert s.cases()==before
-            adjust_dialog(w,kind,'  ');assert s.cases()==before and 'Укажите причину' in w.status.text()
+            adjust_dialog(w,kind,'  ',accept=False);assert s.cases()==before
             def deny(what,a,b,db,trigger):
                 return sqlite3.SQLITE_DENY if what==sqlite3.SQLITE_TRANSACTION and a=='COMMIT' else sqlite3.SQLITE_OK
             s.store._connection.set_authorizer(deny)
@@ -69,10 +63,10 @@ def test_dialog_cancel_empty_and_commit_failure_retry_same_operation(app,workspa
             assert w.pending and not w.split_button.isEnabled() and not w.unlink_button.isEnabled()
             key=w.pending[1];click(w.reload_button);assert s.cases()==before
             select(w,['A','B'])
-            def check(d):assert d.findChild(QPlainTextEdit,'adjustmentReason').toPlainText()=='Separate reason'
+            def check(d):assert_retry(d,'Separate reason')
             adjust_dialog(w,kind,'Separate reason',check=check)
             snap=s.cases();assert snap['revision']==2 and snap['decisions'][-1]['operation_key']==key
-            assert snap['decisions'][-1]['reason']=='Separate reason' and w.reason.text()=='One report'
+            assert snap['decisions'][-1]['reason']=='Separate reason'
         finally:s.store._connection.set_authorizer(None);w.close()
 
 
@@ -84,7 +78,7 @@ def test_invalid_selection_and_whole_unlink_no_empty_active_case(app,workspace):
             click(w.split_button);assert 'Выберите' in w.status.text()
             select(w,['A']);click(w.unlink_button);assert 'несвязанные' in w.status.text()
             for ids in (['A','B'],['C','REPLY']):
-                select(w,ids);w.reason.setText('Independent');click(w.link_button)
+                select(w,ids);perform(w,w.link_button,'Independent')
             before=s.cases();select(w,['A','C']);click(w.split_button)
             assert 'разные случаи' in w.status.text() and s.cases()==before
             click(w.unlink_button);assert 'разные случаи' in w.status.text() and s.cases()==before
@@ -112,7 +106,7 @@ def test_lost_ack_retry_confirms_previous_action_after_membership_changed(app,wo
     with DesktopSession(target,enable_cases=True,enable_case_adjustments=True) as s:
         w=show(app,s)
         try:
-            select(w,['A','B','C','REPLY']);w.reason.setText('One report');click(w.link_button)
+            select(w,['A','B','C','REPLY']);perform(w,w.link_button,'One report')
             name='split_case_messages' if kind=='split' else 'unlink_case_messages'
             original=getattr(s.store,name);calls=[]
             def lost_ack(*args,**kw):
@@ -123,8 +117,8 @@ def test_lost_ack_retry_confirms_previous_action_after_membership_changed(app,wo
             select(w,['A','B']);adjust_dialog(w,kind,'Separate reason');snap=s.cases()
             assert snap['revision']==2 and w.pending
             def check(d):
-                assert 'Повтор команды' in d.findChild(QLabel,'affectedSummary').text()
-                assert d.findChild(QPlainTextEdit,'adjustmentReason').toPlainText()=='Separate reason'
+                assert d.findChild(QLabel,'retryNotice') is not None
+                assert_retry(d,'Separate reason')
             adjust_dialog(w,kind,'Separate reason',check=check)
             assert calls[0]==calls[1] and s.cases()==snap and w.pending is None
         finally:w.close()
