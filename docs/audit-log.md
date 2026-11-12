@@ -1710,3 +1710,37 @@ First-parent1937..main содержит один рабочий merge92/ee85c42:
 и hash/mtime исходного snapshot/proof неизменны. Частные пути/данные/скриншоты
 остаются внеGit. Это не запуск MAX и не ручная приёмка пользователем нового шага.
 Новый PR не сливать;93/94 пока не закрывать. #46/#83 открыты,83 не возобновлялась.
+
+
+### Фактический положительный результат #94 на f545
+
+Проверенный runtime commit **f545f349630710fd01811a7979b620ce07e9a874**,
+tree **7a0dce20c81e4be8a756d6a7c9135b59f4054c80**, база mainee85c42.
+[Полный независимый отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/pull/95#issuecomment-6821757980),
+[регистрация в94](https://github.com/andreigkuznetsov/max-logistics-collector/issues/94#issuecomment-6821759224).
+Реально запущенный отдельный /root/case93_review_audit94 не наследовал переписку,
+не участвовал в реализации и не менял frozen code; фактический статус completed.
+
+Отдельные выводы проверяющего: PR95 положительный; **условие полного общего
+системного аудита94 выполнено exactf545**. Подтверждённых новых дефектов/блокеров нет.
+Полный охват64 runtime modules:57 exact blobs reused от1937/91,7 изменённых
+модулей и их взаимодействия проверены заново. Собственные23 newmodel/Qt tests
+и10 дополнительных riskprobes passed вдвухзелёныхзапусках; отдельный native
+visual/AST64 probe успешен. Проверены highsequence/old undo/receipts черезmigration,
+DDL/copyINSERT/COMMITrollback,0sourcewrites/fullkey/eligibility/revisions,
+B5→catalog→restoreactivation→undo,split/unlink unresolved COMMIT+ROLLBACK,
+sort/filter/preview и lostACK retry. Reuse не объявлен новым execution старых suites.
+
+Авторские16model/7UI/3v5compat positives израздельныхзапусков и реальная806демо
+не суммируются с33 собственными cases проверяющего. Первичные author failures,
+включая missingadjust/lostACKpreview/fstringSyntaxError реализации и ошибки
+Store-object/undo-key тестового стенда, сохранены с исправлениями/перепроверкой.
+Унаследованныеknown65/resource-lifetime/Playwrightwarning и неполныйMVP остаются
+ограничениями; новая пользовательскаяручнаяприёмка этогошага не заявлена.
+
+Эта регистрация меняет только журнал, не runtime. Применимость положительного
+f545 к итоговому документационному head проверяется отдельно тем же независимым
+проверяющим; exact финальный SHA и addendum фиксируются вPR95/Issue94.
+Новый checkedf545 пока внеmain: её последняя достижимаяобщаяточка1937 и count1
+(merge92) не обнуляются. PR95,93/94 пока открыты; новыйPR не сливать.46/83 открыты,
+83напаузе,MAX не запускался. Передбудущимmerge нужна свежаясверкаmain/head/review/audit.
