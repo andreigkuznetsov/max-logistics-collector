@@ -19,7 +19,7 @@ from .errors import (
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
 from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION, REPLY_DDL, REPLY_SCHEMA_VERSION
-from .schema import CASE_DDL, CASE_SCHEMA_VERSION
+from .schema import CASE_DDL, CASE_SCHEMA_VERSION, CASE_ADJUST_DDL, CASE_ADJUST_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
     _nonempty, _utc, _utc_text,
@@ -48,7 +48,7 @@ def _schema(connection: sqlite3.Connection) -> list[tuple]:
     ).fetchall()
 
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=6)
 def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
     connection = sqlite3.connect(":memory:", autocommit=True)
     try:
@@ -57,7 +57,8 @@ def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
         statements={SCHEMA_VERSION:DDL,AUTHOR_SCHEMA_VERSION:AUTHOR_DDL,
             CATALOG_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL,
             REPLY_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL,
-            CASE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL}
+            CASE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL,
+            CASE_ADJUST_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_ADJUST_DDL}
         for statement in statements[version]:
             connection.execute(statement)
         return _schema(connection)
@@ -71,7 +72,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION) or actual != _expected_schema(version):
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, CASE_ADJUST_SCHEMA_VERSION) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -222,13 +223,42 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version==CASE_SCHEMA_VERSION:return
+            if version>=CASE_SCHEMA_VERSION:return
             if version!=REPLY_SCHEMA_VERSION:raise UnsupportedSchemaError('Требуется явное расширение до v4.')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
                 raise RunStateError('Перед расширением схемы завершите активный запуск.')
             for statement in CASE_DDL:self._connection.execute(statement)
             self._connection.execute(f'PRAGMA user_version={CASE_SCHEMA_VERSION}')
             _check_schema(self._connection)
+
+    def _enable_case_adjustments(self):
+        """Explicit v5→v6; preserve every old decision and source table."""
+        connection=self._connection
+        with self._read():_check_schema(connection)
+        connection.execute('PRAGMA foreign_keys=OFF')
+        try:
+            with self._write():
+                _check_schema(connection)
+                version=connection.execute('PRAGMA user_version').fetchone()[0]
+                if version==CASE_ADJUST_SCHEMA_VERSION:return
+                if version!=CASE_SCHEMA_VERSION:raise UnsupportedSchemaError('Сначала явно включите случаи v5.')
+                if connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
+                    raise RunStateError('Перед расширением схемы завершите активный запуск.')
+                sequence=connection.execute("SELECT seq FROM sqlite_sequence WHERE name='case_decisions'").fetchone()
+                connection.execute('CREATE TEMP TABLE case_decision_copy AS SELECT * FROM case_decisions')
+                connection.execute('DROP TABLE case_decisions')
+                connection.execute(next(sql for sql in CASE_ADJUST_DDL if 'CREATE TABLE case_decisions (' in sql))
+                connection.execute('INSERT INTO case_decisions SELECT * FROM case_decision_copy')
+                for left,right in [('case_decisions','case_decision_copy'),('case_decision_copy','case_decisions')]:
+                    if connection.execute(f'SELECT * FROM {left} EXCEPT SELECT * FROM {right}').fetchone():
+                        raise StorageError('Расширение изменило историю решений.')
+                if sequence:connection.execute("UPDATE sqlite_sequence SET seq=? WHERE name='case_decisions'",sequence)
+                connection.execute('DROP TABLE case_decision_copy')
+                connection.execute(f'PRAGMA user_version={CASE_ADJUST_SCHEMA_VERSION}')
+                _check_schema(connection)
+                from .cases import validate
+                validate(self)
+        finally:connection.execute('PRAGMA foreign_keys=ON')
 
     def list_message_keys(self):
         with self._read():
@@ -246,6 +276,14 @@ class Store:
     def merge_cases(self,case_ids,*,reason,operation_key,actor='local-user',expected_revision=None):
         from .cases import merge
         return merge(self,case_ids,reason=reason,operation_key=operation_key,actor=actor,expected_revision=expected_revision)
+
+    def split_case_messages(self,keys,*,reason,operation_key,actor='local-user',expected_revision=None):
+        from .cases import adjust
+        return adjust(self,keys,kind='split',reason=reason,operation_key=operation_key,actor=actor,expected_revision=expected_revision)
+
+    def unlink_case_messages(self,keys,*,reason,operation_key,actor='local-user',expected_revision=None):
+        from .cases import adjust
+        return adjust(self,keys,kind='unlink',reason=reason,operation_key=operation_key,actor=actor,expected_revision=expected_revision)
 
     def undo_case_decision(self,decision_id,*,reason,operation_key,actor='local-user',expected_revision=None):
         from .cases import undo

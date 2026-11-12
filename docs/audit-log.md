@@ -1655,3 +1655,58 @@ MAX и пользовательские данные/806 не открывали
 [Полное независимое PR-review25602dd](https://github.com/andreigkuznetsov/max-logistics-collector/pull/64#issuecomment-6798301142) подтвердило основные85/86 и исходные87/конкретный47, но нашло пропущенный trigger_input.close и три дополнительных reason-assert mismatches. [Системная перепроверка256](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6798301892) дала47различных successfulcases, однако её первоначальный положительный scope не отменяет известный resourceblocker; [дополнение аудитора](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6798349445) сохраняет собственные2negative resourceprobes и ограничивает готовность256. Оба исходных отчёта/хэши неизменны.
 
 Ресурсный отказ воспроизведён перед исправлением на256: после3successCopy остаются3/6/9documentlisteners вcontrols/context. Новый finally выполняет все независимые releases однократно, даже если одинclose ошибся; InputEvidence.dispose вызывается после stop failure. Новая регрессия требует0обработчиков/0markers и сохранение того жеprimaryStorageError приsecondaryclose. Три safe-refusal теста сохраняют0input/0close/auth/foreignsurface; дляflushfault сохраняются точныеcountersвмоментfault и отсутствиепоследующеговвода, тогдакакноминальныйlookupпо-прежнему требуетровно2freshkeys. Авторскиеtargetedраунды10Pи8Pне подменяют новую независимуюперепроверку итоговогоSHA; её actualreport/результат фиксируется в[новойрегистрации84](https://github.com/andreigkuznetsov/max-logistics-collector/issues/84#issuecomment-6797091021). Mainb22/counter1от84f33не изменились;64не слит,MAX/806не открывались.
+
+
+## Приёмка таблицы, merge #92 и завершение аудита #91 — 12.11.2026
+
+Пользователь отдельно принял обновлённую таблицу exact
+**1937b869c000a4686d4f20e1337b4b61e4281c95**: колонка ссылки убрана,
+текст заполняет свободную ширину. [Ручная приёмка](https://github.com/andreigkuznetsov/max-logistics-collector/pull/92#issuecomment-6821248912)
+не суммируется с автоматическими проверками и не означает приёмку всего MVP/806.
+
+Свежая сверка head1937/base152c5db, полного итогового diff, чистоты worktree,
+независимого ревью и применимости общего аудита #91 выполнена до merge.
+[Полный независимый отчёт exact1937](https://github.com/andreigkuznetsov/max-logistics-collector/pull/92#issuecomment-6821039190),
+проверяющий /root/desktop92_table_review, completed; собственные native Qt probes,
+63/64 точных runtime blobs reused от положительного91/daca, новая дельта desktop
+проверена отдельно. Ошибки стенда/старые отрицательные результаты не скрыты.
+Прямое положительное заключение о полном общем охвате91 применимо к1937;
+это не новый execution прежних наборов и не аудит релиза.
+
+По отдельному разрешению пользователя обычный merge #92 без обхода защит —
+**ee85c42e03e63e4bb49607f45a4c82c91bd4f3cc**; полный tree равен1937.
+Сервер MERGEABLE/CLEAN; checks отсутствовали. Development-связь с91 подтверждена
+через closingIssuesReferences до merge. Критерии91 выполнены и #91 закрыта
+completed по указанию пользователя; #46 и приостановленная #83 остались открытыми.
+Локальная main обновлена ff-only, её прежний untracked docs.zip сохранён.
+
+До интеграции от84/c01b4f2567ec99abbdf8fbd557aacf2c16dac682 фактические
+рабочие merge-diffs64/a902b0b,88/379f898,89/152c5db давали3. Их история не
+переписана. Теперь последний положительный общий checked commit, достижимый
+из main, — **1937b869c000a4686d4f20e1337b4b61e4281c95** (применимость91).
+First-parent1937..main содержит один рабочий merge92/ee85c42: счётчик **1**.
+Сам публикационный commit/закрытие Issue не являются новой проверенной точкой.
+
+## Подготовка разделения случая — #93 / досрочный аудит #94
+
+База новой отдельной ветки — main **ee85c42e03e63e4bb49607f45a4c82c91bd4f3cc**.
+Фактические границы до реализации зафиксированы в [Issue93](https://github.com/andreigkuznetsov/max-logistics-collector/issues/93).
+Один функциональный PR: split/unlink, отдельные причины/перечни сообщений,
+история/undo/retry и явная v5→v6 после verified backup. Документация —
+[контракт split/unlink](case-adjustments.md). Исходные сообщения/версии/ответы
+не переписываются; обычное открытие не мигрирует v4/v5.
+
+После fetch mainee85c42; от общего checked1937 слит только рабочий92 (=1).
+Новый неслитый PR93 учитывается один раз после разрешённого merge (потенциально2),
+не за каждый его commit. **Досрочная системная проверка нужна независимо от числа**:
+новые persistent transitions и schema v6. Задача — [#94](https://github.com/andreigkuznetsov/max-logistics-collector/issues/94).
+Итоговый SHA, полный независимый отчёт с пофайловым общим охватом/reuse91,
+своими model/UI и schema/health/backup/catalog/restore/B5 проверками и заключение
+публикуются в94 и новомPR после freeze. Этот план не объявляется завершённым аудитом
+и не обнуляет main. Перед будущим merge повторить актуальность main и отчётов.
+
+Авторская демонстрация на новой отдельной806-копии:4→split2+2→выход процесса→
+новый процесс→undo4; отдельно unlink2 без новогоUUID→undo4. Source tables копии
+и hash/mtime исходного snapshot/proof неизменны. Частные пути/данные/скриншоты
+остаются внеGit. Это не запуск MAX и не ручная приёмка пользователем нового шага.
+Новый PR не сливать;93/94 пока не закрывать. #46/#83 открыты,83 не возобновлялась.

@@ -233,3 +233,7 @@ CASE_DDL = (
         after_json TEXT NOT NULL CHECK(json_valid(after_json) AND json_type(after_json)='object')
     ) STRICT""",
 )
+
+# Explicit v5→v6: additional reversible membership decisions, same source tables.
+CASE_ADJUST_SCHEMA_VERSION = 6
+CASE_ADJUST_DDL = tuple(sql.replace("'link','merge','undo'", "'link','merge','split','unlink','undo'") for sql in CASE_DDL)

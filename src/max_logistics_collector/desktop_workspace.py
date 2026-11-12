@@ -55,7 +55,7 @@ def create_copy(source,workspace):
 
 
 class DesktopSession:
-    def __init__(self,workspace,*,enable_cases=False,verification=None,verification_sha256=None):
+    def __init__(self,workspace,*,enable_cases=False,enable_case_adjustments=False,verification=None,verification_sha256=None):
         self.workspace=outside(workspace);check_private(self.workspace)
         meta=json.loads((self.workspace/'workspace.json').read_text(encoding='utf8'))
         if meta.get('format')!=1 or meta.get('database')!='messages.sqlite3':raise CaseError('Некорректная рабочая папка.')
@@ -72,9 +72,12 @@ class DesktopSession:
             if active!=(self.workspace/'messages.sqlite3').resolve():raise CaseError('Регистрация указывает не на рабочую копию.')
             if enable_cases:
                 self.store.enable_cases(self.workspace/('before-cases-'+str(uuid4())+'.sqlite3'))
+            if enable_case_adjustments:
+                self.store.enable_case_adjustments(self.workspace/('before-adjustments-'+str(uuid4())+'.sqlite3'))
             self.schema_version=self.store._connection.execute('PRAGMA user_version').fetchone()[0]
-            if self.schema_version not in (4,5):raise CaseError('Окно поддерживает снимки v4/v5; сначала выполните явные прежние миграции.')
-            self.enabled=self.schema_version==5
+            if self.schema_version not in (4,5,6):raise CaseError('Окно поддерживает снимки v4/v5/v6; сначала выполните явные прежние миграции.')
+            self.enabled=self.schema_version>=5
+            self.can_adjust=self.schema_version==6
             if verification is not None:
                 if not verification_sha256 or digest(verification)!=verification_sha256:raise CaseError('Хеш файла сверки не подтверждён.')
                 values=json.loads(Path(verification).read_text(encoding='utf8'))

@@ -35,7 +35,7 @@ def _uuid(value):
 
 
 def _enabled(store):
-    if store._connection.execute('PRAGMA user_version').fetchone()[0]!=5:
+    if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (5,6):
         raise CaseError('Слой случаев не включён. Требуется явное расширение v4→v5 с резервной копией.')
 
 
@@ -135,6 +135,28 @@ def validate(store):
         elif d['kind']=='merge':
             if len(before)<2 or sorted(before)!=req['case_ids'] or set(after)!={min(before)} or _members(before)!=_members(after):
                 raise CaseError('Некорректное объединение случаев.')
+        elif d['kind'] in ('split','unlink'):
+            if store._connection.execute('PRAGMA user_version').fetchone()[0]!=6:
+                raise CaseError('Разделение требует схемы v6.')
+            if set(req)!={'kind','reason','actor','keys'} or len(before)!=1:
+                raise CaseError('Повреждён запрос изменения состава.')
+            keys=req['keys'];by_key={k:i for i,k in sources.items()}
+            if (not isinstance(keys,list) or not keys or any(not isinstance(k,list) or len(k)!=4
+                or any(not isinstance(v,str) for v in k) for k in keys)):
+                raise CaseError('Повреждены ключи изменения состава.')
+            keys=[tuple(k) for k in keys]
+            if keys!=sorted(set(keys)) or any(k not in by_key for k in keys):
+                raise CaseError('Повреждены ключи изменения состава.')
+            ids={by_key[k] for k in keys};cid=next(iter(before));remaining=sorted(set(before[cid])-ids)
+            if not ids.issubset(before[cid]):raise CaseError('Сообщения не принадлежат исходному случаю.')
+            expected={cid:remaining} if remaining else {}
+            if d['kind']=='split':
+                new=set(after)-set(before)
+                if not remaining or len(new)!=1:raise CaseError('Некорректное разделение случая.')
+                new_cid=next(iter(new))
+                if new_cid in seen_cases:raise CaseError('Повторное создание идентификатора случая.')
+                expected[new_cid]=sorted(ids);seen_cases.add(new_cid)
+            if after!=expected:raise CaseError('Некорректное изменение состава случая.')
         elif d['kind']=='undo':
             original=next((v for v in history if v['id']==d['undo_of']),None)
             if (original is None or req['decision_id']!=original['id'] or not _undoable(original,history,groups)
@@ -254,6 +276,32 @@ def merge(store,case_ids,*,reason,operation_key,actor='local-user',expected_revi
         if any(cid not in groups for cid in cids):raise CaseConflict('Один из случаев уже изменён или объединён.')
         before={cid:groups[cid] for cid in cids};_scope(_members(before),_sources(store))
         return _commit(store,req,operation_key,before,{cids[0]:sorted(_members(before))})
+
+
+def adjust(store,keys,*,kind,reason,operation_key,actor='local-user',expected_revision=None):
+    if kind not in ('split','unlink'):raise CaseError('Неизвестное изменение состава.')
+    values=sorted({store._message_key(k) for k in keys})
+    if not values:raise CaseError('Выберите сообщения одного случая.')
+    with store._write():
+        if store._connection.execute('PRAGMA user_version').fetchone()[0]!=6:
+            raise CaseError('Для изменения состава явно включите v6 с проверенной резервной копией.')
+        req,retry=_begin(store,kind,dict(keys=[list(k) for k in values]),reason,operation_key,actor,expected_revision)
+        if retry:return retry
+        sources=_sources(store);by_key={k:i for i,k in sources.items()}
+        if any(k not in by_key for k in values):raise CaseError('Сообщение не найдено в этой БД.')
+        ids={by_key[k] for k in values};_scope(ids,sources);groups=_groups(store)
+        owners={mid:cid for cid,parts in groups.items() for mid in parts}
+        cids={owners.get(mid) for mid in ids}
+        if None in cids:raise CaseError('Выбраны несвязанные сообщения. Выберите сообщения одного случая.')
+        if len(cids)!=1:raise CaseError('Выбраны разные случаи. Выберите сообщения только одного случая.')
+        cid=next(iter(cids));before={cid:groups[cid]};remaining=sorted(set(groups[cid])-ids)
+        after={cid:remaining} if remaining else {}
+        if kind=='split':
+            if not remaining:raise CaseError('Выбран весь состав. Для выделения оставьте хотя бы одно сообщение в прежнем случае.')
+            if not _eligible(store,ids):raise CaseError('Ответы и подтверждённо удалённые источники сами не создают новый случай.')
+            after[str(uuid4())]=sorted(ids)
+        return _commit(store,req,operation_key,before,after)
+
 
 
 def undo(store,decision_id,*,reason,operation_key,actor='local-user',expected_revision=None):
