@@ -120,6 +120,12 @@ def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,b
         if result is None:raise UIFieldUnavailable(name+'_effect_unconfirmed')
         return result
     cap=adapter._budget() if budget_ms is None else budget_ms
+    # Opt-in full-window lookup policy. Keep the total cap and native guards;
+    # a fresh scan must finish all candidates before asserting uniqueness.
+    weights=getattr(adapter,'lookup_attempt_weights',(1,1,1)) if name in ('message_lookup','recheck_field_lookup') else (1,1,1)
+    if (not isinstance(weights,tuple) or len(weights)!=3
+        or any(type(w) is not int or w<=0 for w in weights)):
+        raise ValueError('invalid_lookup_attempt_weights')
     end=min(deadline or float('inf'),time.monotonic()+cap/1000,
             adapter.deadline if adapter.deadline is not None else float('inf'))
     state={'deadline':end,'slice':end,'id':str(uuid4())};token=_active.set(state);last=None;used=0
@@ -127,7 +133,8 @@ def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,b
         for number in range(1,4):
             if time.monotonic()>=end:break
             used=number
-            state['slice']=time.monotonic()+(end-time.monotonic())/(4-number)
+            now=time.monotonic()
+            state['slice']=now+(end-now)*weights[number-1]/sum(weights[number-1:])
             adapter._event('ui_attempt',operation=name,operation_id=state['id'],attempt=number,max_attempts=3)
             try:
                 result=observe(0)
