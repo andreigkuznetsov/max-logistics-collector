@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 pytest.importorskip('PySide6',reason='Install the desktop extra for actual Qt window tests')
 from PySide6.QtCore import Qt,QTimer
-from PySide6.QtWidgets import QApplication,QMessageBox
+from PySide6.QtWidgets import QApplication,QMessageBox,QInputDialog,QLabel
 from PySide6.QtTest import QTest
 from max_logistics_collector.desktop import make_window
 from max_logistics_collector.desktop_workspace import DesktopSession,create_copy
@@ -41,6 +41,14 @@ def select(w,ids):
 def click(button):QTest.mouseClick(button,Qt.MouseButton.LeftButton)
 
 
+def undo_dialog(w,reason,*,accept=True):
+    def answer():
+        dialog=QApplication.activeModalWidget();assert isinstance(dialog,QInputDialog)
+        dialog.setTextValue(reason)
+        dialog.accept() if accept else dialog.reject()
+    QTimer.singleShot(100,answer);click(w.undo_button)
+
+
 def test_actual_window_two_messages_create_close_reopen_and_undo(app,workspace):
     source,target=workspace
     with DesktopSession(target,enable_cases=True) as s:
@@ -53,7 +61,7 @@ def test_actual_window_two_messages_create_close_reopen_and_undo(app,workspace):
         w.close()
     with DesktopSession(target) as s:
         w=show(app,s);assert 'Связанных случаев набора: 1' in w.counts.text()
-        w.reason.setText('Undo grouping');click(w.undo_button)
+        undo_dialog(w,'Undo grouping')
         assert not s.cases()['groups'] and 'Связанных случаев набора: 0' in w.counts.text()
         select(w,['A']);assert 'Reply text' in w.detail.toPlainText();w.close()
 
@@ -81,7 +89,7 @@ def test_real_merge_confirmation_and_undo_restore_two_cases(app,workspace):
             click(dialog.button(QMessageBox.StandardButton.Yes))
         QTimer.singleShot(100,confirm);click(w.merge_button)
         assert len(s.cases()['groups'])==1
-        w.reason.setText('Restore separate incidents');click(w.undo_button)
+        undo_dialog(w,'Restore separate incidents')
         assert len(s.cases()['groups'])==2;w.close()
 
 
@@ -157,3 +165,65 @@ def test_failed_write_and_failed_refresh_do_not_claim_verified_composition(app,w
         click(w.link_button)
         assert 'перечитать БД не удалось' in w.status.text() and 'Состав перечитан' not in w.status.text()
         assert not w.link_button.isEnabled() and not w.merge_button.isEnabled();w.close()
+
+
+def test_undo_dialog_requires_own_reason_cancel_and_retry_keep_history(app,workspace):
+    _,target=workspace
+    with DesktopSession(target,enable_cases=True) as s:
+        w=show(app,s);select(w,['A','B']);w.reason.setText('Original grouping');click(w.link_button)
+        before=s.cases()
+        undo_dialog(w,'Cancelled reason',accept=False);assert s.cases()==before
+        undo_dialog(w,'   ');assert s.cases()==before and 'Укажите причину отмены' in w.status.text()
+        def deny(action,a,b,db,trigger):return sqlite3.SQLITE_DENY if action==sqlite3.SQLITE_INSERT and a=='case_decisions' else sqlite3.SQLITE_OK
+        s.store._connection.set_authorizer(deny)
+        undo_dialog(w,'Restore separate reports');s.store._connection.set_authorizer(None)
+        assert s.cases()==before and w.pending is not None
+        operation_key=w.pending[1]
+        def retry():
+            dialog=QApplication.activeModalWidget();assert isinstance(dialog,QInputDialog)
+            assert dialog.textValue()=='Restore separate reports';dialog.accept()
+        QTimer.singleShot(100,retry);click(w.undo_button)
+        snapshot=s.cases();decision=snapshot['decisions'][-1]
+        assert not snapshot['groups'] and len(snapshot['decisions'])==2
+        assert decision['reason']=='Restore separate reports' and decision['operation_key']==operation_key
+        assert w.reason.text()=='Original grouping' and 'Restore separate reports' in w.decision_detail.toPlainText()
+        w.close()
+
+
+def test_technical_details_collapsed_and_time_column_clean(app,workspace):
+    import re
+    _,target=workspace
+    with DesktopSession(target,enable_cases=True) as s:
+        w=show(app,s);select(w,['A'])
+        assert w.link_button.text()=='Связать выбранные сообщения'
+        assert w.merge_button.text()=='Объединить выбранные случаи'
+        assert not w.technical.isVisible() and not w.technical_toggle.isChecked()
+        assert all(value not in w.detail.toPlainText() for value in ('Полный ключ','Версия сообщения','present','max_link'))
+        click(w.technical_toggle)
+        assert w.technical.isVisible() and 'Полный ключ' in w.technical.toPlainText()
+        assert 'Версия сообщения: 1' in w.technical.toPlainText() and 'present' in w.technical.toPlainText()
+        assert 'Сверка не загружена' in w.technical.toPlainText()
+        assert w.table.columnCount()==7 and all(re.fullmatch(r'\d{2}:\d{2}',w.table.item(r,1).text()) for r in range(w.table.rowCount()))
+        footer=w.findChild(QLabel,'footer').text()
+        assert 'Время:' not in footer and '+03:00' not in footer and 'МСК' not in footer
+        select(w,['A','B']);assert not w.technical.toPlainText() and not w.technical_toggle.isEnabled()
+        select(w,['C']);assert '"source_message_id": "C"' in w.technical.toPlainText()
+        click(w.technical_toggle);assert not w.technical.isVisible();w.close()
+
+
+@pytest.mark.parametrize('value,precision,zone,offset,expected',[
+    ('2026-11-12T10:05:59','second',None,'+03:00',('2026-11-12','10:05')),
+    ('2026-11-12T23:05:59','second','+00:00','+03:00',('2026-11-13','02:05')),
+    ('2026-11-12T00:05','minute','+03:00','-04:00',('2026-11-11','17:05')),
+    ('2026-11-12T10:05','minute',None,'+03:00',('2026-11-12','10:05')),
+    ('2026-11-12','date',None,'+03:00',('2026-11-12','—')),
+    (None,None,None,'+03:00',('—','—')),
+])
+def test_time_display_only_minutes_keeps_source_and_existing_conversion(value,precision,zone,offset,expected):
+    from types import SimpleNamespace
+    from datetime import timezone,timedelta
+    from max_logistics_collector.desktop import display_time
+    source=SimpleNamespace(message_time_value=value,message_time_precision=precision,message_time_zone=zone)
+    before=vars(source).copy();sign=1 if offset[0]=='+' else -1
+    target=timezone(sign*timedelta(hours=int(offset[1:3]),minutes=int(offset[4:6])))
+    assert display_time(source,target)==expected and vars(source)==before

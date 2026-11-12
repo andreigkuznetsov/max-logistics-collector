@@ -26,16 +26,16 @@ def display_time(version,offset):
     if not version.message_time_value:return ('—','—')
     value=version.message_time_value
     if version.message_time_precision=='date':return value,'—'
-    if not version.message_time_zone:return value[:10],value[11:]+' (пояс неизвестен)'
+    if not version.message_time_zone:return value[:10],value[11:16]
     current=datetime.fromisoformat(value+version.message_time_zone).astimezone(offset)
-    return current.date().isoformat(),current.strftime('%H:%M:%S' if version.message_time_precision=='second' else '%H:%M')
+    return current.date().isoformat(),current.strftime('%H:%M')
 
 
 def make_window(session,*,display_offset='+03:00'):
     from PySide6.QtCore import Qt,QUrl
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,
-        QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QSplitter,QTextEdit,QComboBox,QMessageBox,QTabWidget)
+        QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QSplitter,QTextEdit,QComboBox,QMessageBox,QTabWidget,QToolButton,QInputDialog)
     if not re.fullmatch(r'[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]',display_offset):raise CaseError('Некорректный пояс отображения.')
     sign=1 if display_offset[0]=='+' else -1
     offset=timezone(sign*timedelta(hours=int(display_offset[1:3]),minutes=int(display_offset[4:6])))
@@ -50,26 +50,32 @@ def make_window(session,*,display_offset='+03:00'):
             note.setWordWrap(True);layout.addWidget(note)
             self.search=QLineEdit();self.search.setPlaceholderText('Поиск по тексту, автору, номеру рейса или случаю');self.search.setObjectName('search');layout.addWidget(self.search)
             bar=QHBoxLayout();self.reason=QLineEdit();self.reason.setPlaceholderText('Причина решения — обязательна');self.reason.setMaxLength(2000);self.reason.setObjectName('reason');bar.addWidget(self.reason,1)
-            self.link_button=QPushButton('В один случай');self.link_button.setObjectName('linkCase');bar.addWidget(self.link_button)
-            self.merge_button=QPushButton('Объединить случаи');self.merge_button.setObjectName('mergeCases');bar.addWidget(self.merge_button)
+            self.link_button=QPushButton('Связать выбранные сообщения');self.link_button.setToolTip('Связать сообщения одним случаем или добавить к единственному выбранному случаю.');self.link_button.setObjectName('linkCase');bar.addWidget(self.link_button)
+            self.merge_button=QPushButton('Объединить выбранные случаи');self.merge_button.setToolTip('Объединить весь состав случаев, сообщения которых выбраны в таблице.');self.merge_button.setObjectName('mergeCases');bar.addWidget(self.merge_button)
             self.reload_button=QPushButton('Обновить');self.reload_button.setObjectName('reload');bar.addWidget(self.reload_button);layout.addLayout(bar)
             self.counts=QLabel();self.counts.setObjectName('counts');layout.addWidget(self.counts)
             split=QSplitter(Qt.Orientation.Vertical);layout.addWidget(split,1)
-            self.table=QTableWidget(0,8);self.table.setObjectName('messages');self.table.setHorizontalHeaderLabels(['Дата','Время','Автор','Собственный текст','Номер рейса / кандидат','Ссылка MAX','Случай','Сверка'])
+            self.table=QTableWidget(0,7);self.table.setObjectName('messages');self.table.setHorizontalHeaderLabels(['Дата','Время','Автор','Собственный текст','Номер рейса / кандидат','Ссылка MAX','Случай'])
             self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.table.setAlternatingRowColors(True)
             self.table.setWordWrap(False);self.table.verticalHeader().hide();self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-            for i,width in enumerate((100,165,155,330,180,140,120,260)):self.table.setColumnWidth(i,width)
+            for i,width in enumerate((100,75,155,420,180,180,120)):self.table.setColumnWidth(i,width)
             split.addWidget(self.table)
             panel=QWidget();pl=QVBoxLayout(panel);pl.setContentsMargins(0,8,0,0)
             dl=QHBoxLayout();dl.addWidget(QLabel('Полный текст, источник и ответы'));self.open_button=QPushButton('Открыть ссылку в MAX');self.open_button.setObjectName('openMax');dl.addWidget(self.open_button);dl.addStretch();pl.addLayout(dl)
             self.detail=QTextEdit();self.detail.setReadOnly(True);self.detail.setObjectName('fullText')
+            message_tab=QWidget();message_layout=QVBoxLayout(message_tab);message_layout.setContentsMargins(0,0,0,0);message_layout.addWidget(self.detail,1)
+            self.technical_toggle=QToolButton();self.technical_toggle.setText('Технические сведения');self.technical_toggle.setObjectName('technicalToggle');self.technical_toggle.setCheckable(True)
+            self.technical_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon);self.technical_toggle.setArrowType(Qt.ArrowType.RightArrow);message_layout.addWidget(self.technical_toggle)
+            self.technical=QTextEdit();self.technical.setObjectName('technicalDetails');self.technical.setReadOnly(True);self.technical.setMaximumHeight(180);self.technical.hide();message_layout.addWidget(self.technical)
+            self.technical_toggle.toggled.connect(self.technical.setVisible)
+            self.technical_toggle.toggled.connect(lambda checked:self.technical_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow))
             self.decision_detail=QTextEdit();self.decision_detail.setReadOnly(True);self.decision_detail.setObjectName('decisionHistory')
-            tabs=QTabWidget();tabs.addTab(self.detail,'Полный текст и ответы');tabs.addTab(self.decision_detail,'История решений');pl.addWidget(tabs);split.addWidget(panel);split.setSizes([570,220])
+            tabs=QTabWidget();tabs.addTab(message_tab,'Полный текст и ответы');tabs.addTab(self.decision_detail,'История решений');pl.addWidget(tabs);split.addWidget(panel);split.setSizes([570,220])
             historybar=QHBoxLayout();historybar.addWidget(QLabel('Решение для отмены:'));self.history=QComboBox();self.history.setObjectName('decisions');historybar.addWidget(self.history,1)
             self.undo_button=QPushButton('Отменить решение');self.undo_button.setObjectName('undoCase');historybar.addWidget(self.undo_button);layout.addLayout(historybar)
             self.status=QLabel();self.status.setTextFormat(Qt.TextFormat.PlainText);self.status.setWordWrap(True);self.status.setObjectName('status');layout.addWidget(self.status)
-            footer=QLabel('Счётчики относятся к показанному сохранённому набору, а не к итоговой статистике чата. Время: '+display_offset+'. '+session.verification_warning)
+            footer=QLabel('Счётчики относятся к показанному сохранённому набору, а не к итоговой статистике чата.')
             footer.setWordWrap(True);footer.setObjectName('footer');layout.addWidget(footer)
             self.setStyleSheet('QMainWindow{background:#f4f7f8;color:#1a3440} QLabel#title{font-size:25px;font-weight:650} QLineEdit,QComboBox{padding:8px;border:1px solid #b8c9d1;border-radius:5px;background:white} QPushButton{padding:9px 13px;border-radius:5px;background:#1b655f;color:white} QPushButton:disabled{background:#c5d0d4;color:#53636c} QTableWidget,QTextEdit{background:white;border:1px solid #d6e0e5;selection-background-color:#d2e9e5;selection-color:#183a37} QHeaderView::section{background:#e6eef1;border:0;padding:8px;text-align:left} QLabel#footer{color:#5c707b;font-size:11px} QLabel#status{padding:8px;background:#e9f1f2}')
             self.link_button.clicked.connect(self.link_selected);self.merge_button.clicked.connect(self.merge_selected);self.undo_button.clicked.connect(self.undo_selected)
@@ -122,7 +128,7 @@ def make_window(session,*,display_offset='+03:00'):
                 date,time=display_time(version,offset)
                 candidates=parse_candidates(version.text or '',None)
                 flight='; '.join(dict.fromkeys(c.normalized or c.raw for c in candidates)) or '—'
-                values=[date,time,version.author_name or 'Автор неизвестен',(version.text or ('[без текста]' if version.text is None else '[пустой текст]')).replace('\n',' ')[:220],flight,message_link(MessageKey(*k)),case_name,self.session.verification_text(record)]
+                values=[date,time,version.author_name or 'Автор неизвестен',(version.text or ('[без текста]' if version.text is None else '[пустой текст]')).replace('\n',' ')[:220],flight,message_link(MessageKey(*k)),case_name]
                 if query and query not in '\n'.join([*values,version.text or '']).casefold():continue
                 row=self.table.rowCount();self.table.insertRow(row)
                 for col,value in enumerate(values):
@@ -141,11 +147,15 @@ def make_window(session,*,display_offset='+03:00'):
             keys=self.selected_keys();visible=[MessageKey(*tuple(self.table.item(r,0).data(Qt.ItemDataRole.UserRole))) for r in range(self.table.rowCount()) if self.table.item(r,0) is not None and self.table.item(r,0).data(Qt.ItemDataRole.UserRole) is not None]
             self.counts.setText(f'Показано сообщений: {len(visible)} · Связанных случаев набора: {self._count(visible)} · Выбрано сообщений: {len(keys)} · Связанных случаев выбора: {self._count(keys)}')
             self.open_button.setEnabled(len(keys)==1)
+            self.technical_toggle.setEnabled(len(keys)==1)
             if len(keys)==1:
                 key=keys[0];r=self.by_key[identity(key)];v=r.current_version;cid=self.membership.get(identity(key))
                 lines=[v.text if v.text is not None else '[Собственный текст отсутствует]', '', 'Автор: '+(v.author_name or 'неизвестен'),message_link(key),
-                    'Полный ключ: '+json.dumps(asdict(key),ensure_ascii=False),'Версия сообщения: '+str(v.revision),
-                    'Доступность: '+v.availability,'Случай: '+(f"{self.snapshot['numbers'][cid]} ({cid})" if cid else 'не связан'),self.session.verification_text(r),'','Связи ответов (сохранённые прямые рёбра):']
+                    'Случай: '+(str(self.snapshot['numbers'][cid]) if cid else 'не связан'),'','Связи ответов (сохранённые прямые рёбра):']
+                self.technical.setPlainText('\n'.join(['Полный ключ: '+json.dumps(asdict(key),ensure_ascii=False),'Версия сообщения: '+str(v.revision),
+                    'Доступность: '+v.availability,'UUID случая: '+(cid or 'нет'),self.session.verification_text(r),self.session.verification_warning,
+                    'Сохранённое время: '+str(v.message_time_value),'Точность: '+str(v.message_time_precision),
+                    'Сохранённый пояс: '+(v.message_time_zone or 'неизвестен'),'Пояс отображения: '+display_offset]))
                 outgoing=self.relations.get(identity(key))
                 if outgoing and outgoing.current and outgoing.current.source and not outgoing.conflicted:lines.append('Это ответ на: '+message_link(outgoing.current.source))
                 incoming=[]
@@ -154,15 +164,17 @@ def make_window(session,*,display_offset='+03:00'):
                     ok=MessageKey(*identity(other));incoming.append(message_link(ok)+'\n'+(other.current_version.text or '[без текста]'))
                 lines.extend(incoming or ['Подтверждённых входящих связей в сохранённом наборе нет; полнота ответов не утверждается.'])
                 self.detail.setPlainText('\n'.join(lines))
-            else:self.detail.setPlainText('Выберите одну строку для полного текста и ответов. Для общего случая можно выбрать несколько строк (Ctrl/Shift).')
+            else:
+                self.detail.setPlainText('Выберите одну строку для полного текста и ответов. Для общего случая можно выбрать несколько строк (Ctrl/Shift).')
+                self.technical.clear()
 
         def open_link(self):
             keys=self.selected_keys()
             if len(keys)==1:QDesktopServices.openUrl(QUrl(message_link(keys[0])))
 
-        def _action(self,kind,data,call):
+        def _action(self,kind,data,call,*,reason=None):
             if self._busy:return
-            reason=self.reason.text().strip()
+            reason=(self.reason.text() if reason is None else reason).strip()
             if not reason:self.tell('Укажите причину решения.');return
             signature=json.dumps([kind,data,reason],sort_keys=True,ensure_ascii=False)
             if self.pending is None or self.pending[0]!=signature:self.pending=(signature,str(uuid4()))
@@ -197,7 +209,12 @@ def make_window(session,*,display_offset='+03:00'):
         def undo_selected(self):
             did=self.history.currentData()
             if did is None:self.tell('Нет доступных решений для отмены.');return
-            self._action('undo',did,lambda reason,op,rev:self.session.store.undo_case_decision(did,reason=reason,operation_key=op,expected_revision=rev))
+            previous=json.loads(self.pending[0]) if self.pending else None
+            initial=previous[2] if previous and previous[:2]==['undo',did] else ''
+            reason,accepted=QInputDialog.getMultiLineText(self,'Отменить решение','Причина отмены (обязательна):',initial)
+            if not accepted:return
+            if not reason.strip():self.tell('Укажите причину отмены.');return
+            self._action('undo',did,lambda reason,op,rev:self.session.store.undo_case_decision(did,reason=reason,operation_key=op,expected_revision=rev),reason=reason)
 
     return Window()
 
