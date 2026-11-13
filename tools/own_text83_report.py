@@ -79,16 +79,16 @@ def report(plan,ledger,root,*,stop_reason='not_attempted'):
     raw_unknown=sum(m.current_version.text is None for m in first.messages)
     metadata=[]
     for label,value in book.sheets['О выгрузке']:
-        if label=='Источник':value='Текущий сохранённый набор; адресно проверена только исходная очередь171, включая5 ручных подтверждений пользователя. Полнота чата неизвестна.'
+        if label=='Источник':value='Текущий сохранённый набор. Область адресной проверки — исходная очередь171. Фактически завершённые чтения, попытки и неопределённый остаток указаны отдельно; сверка всей очереди не завершена. Полнота чата неизвестна.'
         elif label=='Собственный текст не подтверждён':value=raw_unknown-len(manual)
         elif label=='Ограничение исходных данных':value='Неопределённые записи нельзя считать пустыми или без рейса. Пять ручных результатов с неизвестным временем хранятся отдельно; их прежнее NULL не переписано как автоматическое чтение.'
         metadata.append((label,value))
-    metadata.extend([('Адресная очередь',171),('Ручных подтверждений без текста',len(manual)),('Время ручной проверки','Неизвестно; время фиксации не выдано за время проверки'),('Автоматических подтверждённых чтений',sum(v['outcome']=='read' for v in ledger.results.values())),('Неопределённых в очереди',counts['unresolved']),('Прежних NULL в рабочей БД',raw_unknown)])
+    metadata.extend([('Адресная очередь',171),('Ручных подтверждений без текста',len(manual)),('Время ручной проверки','Неизвестно; время фиксации не выдано за время проверки'),('Автоматических подтверждённых чтений',sum(v['outcome']=='read' for v in ledger.results.values())),('Автоматических целей с попыткой чтения',len(ledger.results)),('Автоматических целей без попытки',len(plan['records'])-len(ledger.results)),('Неопределённых в очереди',counts['unresolved']),('Прежних NULL в рабочей БД',raw_unknown)])
     labels=dict(confirmed_no_text='Подтверждено отсутствие собственного текста',text_without_candidate='Собственный текст без номера',accepted='Принято',clarification='Требует уточнения',unresolved='Неопределённо')
     detail=[('Полный ключ','Результат','Источник проверки','Время проверки (UTC)','Причина','Собственный текст','Ссылка на сообщение')]
     detail.extend((task.key_id(v['key']),labels[v['category']],v['source'],v['verification_time'] or 'неизвестно',v['reason'],v.get('text'),'https://max.ru/c/'+v['key']['chat_id']+'/'+v['key']['source_message_id']) for v in results)
     sheets={**book.sheets,'О выгрузке':metadata,'Проверка 171':detail};book=replace(book,sheets=sheets)
-    target=write_export(book,root/'Результат_адресной_проверки.xlsx')
+    target=write_export(book,root/'Результат_адресной_проверки_итог.xlsx')
     def totals(p):return dict(accepted=len(p.accepted),clarification=len(p.clarification),manual_excluded=len(p.excluded),automatically_not_included=p.not_included)
     summary=dict(queue=171,manual=5,automatic_read=sum(v['outcome']=='read' for v in ledger.results.values()),categories={k:counts[k] for k in labels},before=totals(oldbook.projection),after=totals(book.projection),public_reopen=True,preservation=preserved,source_fingerprints_unchanged=True,coverage='unknown',work=str(plan['work']),excel=str(target),manual_time='unknown',raw_unknown=raw_unknown)
     writer=core.Writer(root);writer.write('reconciliation.json',results);writer.write('remaining.json',[v for v in results if v['category']=='unresolved']);writer.write('summary.json',summary)

@@ -30,6 +30,9 @@ def test_private_report_manual_unknown_time_reopen_and_full_partition(tmp_path):
     assert result['categories']==dict(confirmed_no_text=6,text_without_candidate=1,accepted=1,clarification=1,unresolved=162)
     assert result['public_reopen'] and result['after']['accepted']==result['before']['accepted']+1
     wb=load_workbook(result['excel']);meta=dict(list(wb['О выгрузке'].values)[1:]);assert meta['Собственный текст не подтверждён']==162
+    assert 'Область адресной проверки' in meta['Источник'] and 'не завершена' in meta['Источник']
+    assert 'адресно проверена' not in meta['Источник']
+    assert meta['Автоматических целей с попыткой чтения']==4 and meta['Автоматических целей без попытки']==162
     assert len(list(wb['Проверка 171'].values))==172
     assert wb['Принятые'].max_row-1==result['after']['accepted'];wb.close()
     with CorrectionSession(work) as s:
