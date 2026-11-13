@@ -86,14 +86,19 @@ def _terminal(t):
         (t.division or 'Без дивизиона') if t.confirmed else 'Принадлежность не определена')
 
 
+def _accepted_order(row):
+    if row.flight_date is None or len(row.route)!=2:raise ExportError('Для принятой записи не загружены дата рейса или справочник.')
+    # ISO date / HH:MM sort chronologically; unknown time sorts after known time.
+    return (-row.flight_date.toordinal(),row.message_date,row.message_time,row.key)
+
+
 def prepare_export(snapshot,*,ui_offset=None,generated_at=None):
     projection=project_snapshot(snapshot,ui_offset=ui_offset)
     generated_at=generated_at or datetime.now(UTC)
     if generated_at.tzinfo is None or generated_at.utcoffset() is None:raise ExportError('Не определён часовой пояс формирования.')
     generated_at=generated_at.replace(microsecond=0);offset=offset_value(ui_offset) or UTC
     rows=[]
-    for row in projection.accepted:
-        if row.flight_date is None or len(row.route)!=2:raise ExportError('Для принятой записи не загружены дата рейса или справочник.')
+    for row in sorted(projection.accepted,key=_accepted_order):
         rows.append((row.flight_date,row.number_text,*_terminal(row.route[0]),*_terminal(row.route[1]),*_message(row),row.link))
     total=len(snapshot.messages)
     if total!=len(projection.accepted)+len(projection.clarification)+len(projection.excluded)+projection.not_included:raise ExportError('Нарушена согласованность количества сообщений.')
