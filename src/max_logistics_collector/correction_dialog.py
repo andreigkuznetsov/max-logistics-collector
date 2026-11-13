@@ -3,7 +3,7 @@ from uuid import uuid4
 
 
 def make_dialog(parent, entry, controller, refreshed, *, undo=False):
-    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtCore import Qt, QUrl, QObject, QEvent
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
         QTextEdit, QLineEdit, QComboBox, QPushButton, QDialogButtonBox, QApplication)
@@ -41,6 +41,10 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
         number = QComboBox(); number.setObjectName('flightNumber'); number.setEditable(True)
         number.addItems(entry.fragments)
         number.setCurrentIndex(-1 if len(entry.fragments)>1 else 0)
+        # Keep source candidates selectable without rewriting typed spelling on
+        # focus loss/Return (Qt's default completer matches without case).
+        number.setCompleter(None)
+        number.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         layout.addWidget(QLabel('Номер рейса · ДДММ + два кода терминалов + цифровой суффикс'))
         layout.addWidget(number)
     note.setTextFormat(Qt.TextFormat.PlainText); note.setWordWrap(True)
@@ -70,7 +74,7 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
             if undo:
                 projection, receipt = controller.undo(entry, reason.text(), operation_key)
             else:
-                projection, receipt = controller.apply(entry, number.currentText(), reason.text(), operation_key)
+                projection, receipt = controller.apply(entry, number.lineEdit().text(), reason.text(), operation_key)
             refreshed(projection)
         except Exception as failure:
             from .storage.errors import StorageError
@@ -80,6 +84,18 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
             return
         dialog.accept()
     apply_button.clicked.connect(confirm)
+    class ConfirmInput(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                # Input Return confirms this dialog, never Qt's implicit first
+                # default button (the source link). Keep the same validation.
+                if apply_button.isEnabled():
+                    apply_button.click()
+                return True
+            return False
+    dialog._confirm_input = ConfirmInput(dialog)
+    for field in ([number, number.lineEdit(), reason] if number is not None else [reason]):
+        field.installEventFilter(dialog._confirm_input)
     return dialog
 
 
