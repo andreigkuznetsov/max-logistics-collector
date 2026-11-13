@@ -117,7 +117,7 @@ def test_search_sort_selection_details_undo_reopen_and_window_sizes(window,app,e
                 reopened_window.showNormal(); reopened_window.resize(*size); app.processEvents(); QTest.qWait(30)
                 assert reopened_window.windowHandle().isExposed()
                 assert reopened_window.tables[tab].height()>reopened_window.centralWidget().height()/2
-                assert reopened_window.correct_button.isVisible() and reopened_window.undo_button.isVisible()
+                assert (reopened_window.correct_button if tab==1 else reopened_window.undo_button).isVisible()
             reopened_window.showMaximized(); app.processEvents(); QTest.qWait(30)
             assert reopened_window.isMaximized()
         reopened_window.close()

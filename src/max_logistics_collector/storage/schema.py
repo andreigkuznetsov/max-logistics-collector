@@ -263,3 +263,8 @@ FLIGHT_DDL = (
         active_id INTEGER REFERENCES flight_decisions(id)
     ) STRICT""",
 )
+
+# Same message journal/state, extended with explicit manual exclusion.
+EXCLUSION_SCHEMA_VERSION = 8
+EXCLUSION_DDL = tuple(sql.replace("kind IN ('apply','undo')", "kind IN ('apply','exclude','undo')")
+                      for sql in FLIGHT_DDL)

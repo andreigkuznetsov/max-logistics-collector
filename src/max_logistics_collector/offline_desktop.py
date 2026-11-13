@@ -64,8 +64,8 @@ def make_window(projection, controller=None):
             title = QLabel('Сообщения с рейсом')
             title.setObjectName('title')
             layout.addWidget(title)
-            self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + projection.not_included} · '
-                f'Принятые: {len(projection.accepted)} · Требуют уточнения: {len(projection.clarification)} · Не включены: {projection.not_included}')
+            self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + len(projection.excluded) + projection.not_included} · '
+                f'Принятые: {len(projection.accepted)} · Требуют уточнения: {len(projection.clarification)} · Исключённые вручную: {len(projection.excluded)} · Не включены автоматически: {projection.not_included}')
             self.summary.setWordWrap(True)
             layout.addWidget(self.summary)
             self.search = QLineEdit()
@@ -77,15 +77,15 @@ def make_window(projection, controller=None):
             self.tabs.setObjectName('flightTabs')
             layout.addWidget(self.tabs, 1)
             self.tables = []
-            self.rows = (projection.accepted, projection.clarification)
-            self.queries = ['', '']
+            self.rows = (projection.accepted, projection.clarification, projection.excluded)
+            self.queries = ['', '', '']
             self.active_tab = 0
-            for index, (name, rows) in enumerate(zip(('Принятые', 'Требуют уточнения'), self.rows)):
-                table = FlightTable(5 + index)
-                table.setObjectName('acceptedTable' if index == 0 else 'clarificationTable')
+            for index, (name, rows) in enumerate(zip(('Принятые', 'Требуют уточнения', 'Исключённые вручную'), self.rows)):
+                table = FlightTable(5 + bool(index))
+                table.setObjectName(('acceptedTable', 'clarificationTable', 'excludedTable')[index])
                 headers = ['Дата сообщения', 'Время', 'Автор', 'Текст сообщения', 'Номер рейса']
                 if index:
-                    headers.append('Причина уточнения')
+                    headers.append('Причина уточнения' if index==1 else 'Причина исключения')
                 table.setHorizontalHeaderLabels(headers)
                 table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
                 table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -96,7 +96,7 @@ def make_window(projection, controller=None):
                 table.verticalHeader().setDefaultSectionSize(32)
                 header = table.horizontalHeader()
                 header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-                for col, width in enumerate((135, 70, 155, 360, 190, 290)[:5+index]):
+                for col, width in enumerate((135, 70, 155, 360, 190, 290)[:5+bool(index)]):
                     table.setColumnWidth(col, width)
                 table.cellDoubleClicked.connect(lambda row, col, i=index: self.open_detail(i, row))
                 for key in ('Return', 'Enter'):
@@ -105,7 +105,7 @@ def make_window(projection, controller=None):
                     shortcut.activated.connect(lambda i=index: self.open_detail(i, self.tables[i].currentRow()))
                 self.tables.append(table)
                 self.tabs.addTab(table, f'{name} ({len(rows)})')
-            self.correct_button = self.undo_button = None
+            self.correct_button = self.undo_button = self.exclude_button = self.undo_exclusion_button = None
             if controller is not None:
                 actions = QHBoxLayout()
                 self.correct_button = QPushButton('Исправить номер рейса')
@@ -114,14 +114,21 @@ def make_window(projection, controller=None):
                 self.undo_button.setObjectName('undoFlight')
                 self.correct_button.clicked.connect(lambda: self.open_decision(False))
                 self.undo_button.clicked.connect(lambda: self.open_decision(True))
-                actions.addWidget(self.correct_button); actions.addWidget(self.undo_button); actions.addStretch()
+                self.exclude_button = QPushButton('Не является номером рейса')
+                self.exclude_button.setObjectName('excludeFlight')
+                self.undo_exclusion_button = QPushButton('Отменить исключение')
+                self.undo_exclusion_button.setObjectName('undoExclusion')
+                self.exclude_button.clicked.connect(lambda: self.open_exclusion(False))
+                self.undo_exclusion_button.clicked.connect(lambda: self.open_exclusion(True))
+                actions.addWidget(self.correct_button); actions.addWidget(self.exclude_button)
+                actions.addWidget(self.undo_button); actions.addWidget(self.undo_exclusion_button); actions.addStretch()
                 layout.addLayout(actions)
                 for table in self.tables:
                     table.itemSelectionChanged.connect(self.update_actions)
             self.visible_count = QLabel()
             layout.addWidget(self.visible_count)
-            footer = QLabel(('Исправления сохраняются только в отдельной демонстрационной копии. ' if controller else 'Только чтение сохранённой копии. ') +
-                'Счётчики не доказывают полноту чата. Двойной щелчок или Enter — полный текст, источник и история.')
+            footer = QLabel(('Ручные решения сохраняются в копии. ' if controller else 'Только чтение копии. ') +
+                'Счётчики не доказывают полноту чата. Enter или двойной щелчок — подробности.')
             footer.setWordWrap(True)
             footer.setObjectName('footer')
             layout.addWidget(footer)
@@ -133,7 +140,7 @@ def make_window(projection, controller=None):
                 'QHeaderView::section{background:#e6eef1;border:0;padding:8px} '
                 'QTabBar::tab{padding:10px 20px} QTabBar::tab:selected{background:#d2e9e5} '
                 'QLabel#footer{color:#526a76} QPushButton{padding:8px 12px}')
-            for index in range(2):
+            for index in range(3):
                 self.render(index)
             self.update_visible()
 
@@ -168,7 +175,7 @@ def make_window(projection, controller=None):
                 values = [entry.message_date, entry.message_time, version.author_name or 'Автор неизвестен',
                           (version.text or '').replace('\n', ' ')[:220], entry.number_text]
                 if index:
-                    values.append(entry.reason_text)
+                    values.append(entry.reason_text if index==1 else entry.exclusion_reason)
                 full = '\n'.join([*values, version.text or '', entry.link]).casefold()
                 if query and query not in full:
                     continue
@@ -199,14 +206,20 @@ def make_window(projection, controller=None):
             entry = self.selected_entry()
             self.correct_button.setEnabled(entry is not None and self.tabs.currentIndex()==1)
             self.undo_button.setEnabled(entry is not None and entry.correction is not None)
+            self.exclude_button.setEnabled(entry is not None and self.tabs.currentIndex()==1 and controller.can_exclude)
+            self.undo_exclusion_button.setEnabled(entry is not None and entry.exclusion is not None)
+            self.correct_button.setVisible(self.tabs.currentIndex()==1)
+            self.exclude_button.setVisible(self.tabs.currentIndex()==1 and controller.can_exclude)
+            self.undo_button.setVisible(self.tabs.currentIndex()==0 or bool(entry and entry.correction))
+            self.undo_exclusion_button.setVisible(self.tabs.currentIndex()==2 or bool(entry and entry.exclusion))
 
         def load_projection(self, value):
-            self.rows = (value.accepted, value.clarification)
-            for index, name in enumerate(('Принятые', 'Требуют уточнения')):
+            self.rows = (value.accepted, value.clarification, value.excluded)
+            for index, name in enumerate(('Принятые', 'Требуют уточнения', 'Исключённые вручную')):
                 self.tabs.setTabText(index, f'{name} ({len(self.rows[index])})')
                 self.render(index)
-            self.summary.setText(f'Сохранённый набор: {len(value.accepted)+len(value.clarification)+value.not_included} · '
-                f'Принятые: {len(value.accepted)} · Требуют уточнения: {len(value.clarification)} · Не включены: {value.not_included}')
+            self.summary.setText(f'Сохранённый набор: {len(value.accepted)+len(value.clarification)+len(value.excluded)+value.not_included} · '
+                f'Принятые: {len(value.accepted)} · Требуют уточнения: {len(value.clarification)} · Исключённые вручную: {len(value.excluded)} · Не включены автоматически: {value.not_included}')
             self.update_visible()
 
         def open_decision(self, undo):
@@ -216,6 +229,14 @@ def make_window(projection, controller=None):
             from .correction_dialog import make_dialog
             dialog = make_dialog(self, entry, controller, self.load_projection, undo=undo)
             dialog.exec()
+
+        def open_exclusion(self, undo):
+            entry = self.selected_entry()
+            if entry is None or (undo and not entry.exclusion) or (not undo and
+                    (self.tabs.currentIndex()!=1 or not controller.can_exclude)):
+                return
+            from .correction_dialog import make_dialog
+            make_dialog(self, entry, controller, self.load_projection, undo=undo, exclude=True).exec()
 
         def open_detail(self, index, row):
             table = self.tables[index]
@@ -234,7 +255,10 @@ def make_window(projection, controller=None):
             label.setWordWrap(True)
             layout.addWidget(label)
             flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')
-            status = QLabel(flight + ('\n' + entry.reason_text if entry.reasons else '\nСтрогий номер проверен по сохранённой дате и справочнику'))
+            description = (entry.reason_text if entry.reasons else
+                'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else
+                'Строгий номер проверен по сохранённой дате и справочнику')
+            status = QLabel(flight + '\n' + description)
             status.setObjectName('flightStatus')
             status.setTextFormat(Qt.TextFormat.PlainText)
             status.setWordWrap(True)
@@ -286,7 +310,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Офлайн-просмотр сохранённых сообщений с рейсом. MAX не запускается.', allow_abbrev=False)
     parser.add_argument('--workspace', required=True, help='Отдельная зарегистрированная демонстрационная копия')
     parser.add_argument('--ui-offset', help='Явно подтверждённое смещение UI, например +03:00; без него неизвестный пояс не подтверждается')
-    parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7')
+    parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8')
     args = parser.parse_args(argv)
     controller = None
     try:

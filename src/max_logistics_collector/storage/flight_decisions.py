@@ -47,8 +47,11 @@ def _record(store, mid, revision=None):
                            chat_id=identity[2], source_message_id=identity[3], current_version=versions[0])
 
 
-def _codes(store, import_id=None):
-    if import_id is None:
+_CURRENT = object()
+
+
+def _codes(store, import_id=_CURRENT):
+    if import_id is _CURRENT:
         import_id = store._connection.execute('SELECT MAX(id) FROM terminal_imports').fetchone()[0]
     return {r[0] for r in store._connection.execute('SELECT DISTINCT code FROM terminal_versions WHERE import_id<=?', (import_id,))}
 
@@ -70,9 +73,9 @@ def checked_number(record, number, codes, ui_offset=None):
     return result.accepted[0]
 
 
-def _basis(store, record, ui_offset, import_id=None):
+def _basis(store, record, ui_offset, import_id=_CURRENT):
     v = record.current_version
-    if import_id is None:
+    if import_id is _CURRENT:
         import_id = store._connection.execute('SELECT MAX(id) FROM terminal_imports').fetchone()[0]
     return dict(key=[record.source_system, record.identity_namespace, record.chat_id, record.source_message_id],
                 source_revision=v.revision, text_is_none=v.text is None,
@@ -95,7 +98,30 @@ def _history(store):
 
 
 def _enabled(store):
-    return store._connection.execute('PRAGMA user_version').fetchone()[0] == 7
+    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (7, 8)
+
+
+def decision_kind(value):
+    if value is None:
+        return None
+    return 'exclude' if value.get('kind') == 'exclude' else 'apply'
+
+
+def _exclude_eligible(record, previous, codes, ui_offset):
+    original = classify([record], codes, ui_offset=ui_offset)
+    if original.not_included:
+        raise DecisionError('В текущем собственном тексте нет кандидата для ручного исключения.')
+    if original.accepted:
+        raise DecisionError('Корректный рейс нельзя исключить этой командой.')
+    if previous and previous['source_revision'] == record.current_version.revision:
+        if decision_kind(previous) == 'exclude':
+            raise DecisionError('Сообщение уже исключено. Сначала отмените исключение.')
+        try:
+            checked_number(record, previous['number'], codes, ui_offset)
+        except DecisionError:
+            pass
+        else:
+            raise DecisionError('Запись уже принята по исправлению. Сначала отмените его.')
 
 
 def validate(store):
@@ -110,6 +136,10 @@ def validate(store):
             raise DecisionError('Нарушен порядок истории исправлений.')
         record = _record(store, mid, row['source_revision'])
         basis = row['basis']
+        catalog = basis['catalog_import_id']
+        if catalog is not None and (type(catalog) is not int or not store._connection.execute(
+                'SELECT 1 FROM terminal_imports WHERE id=?', (catalog,)).fetchone()):
+            raise DecisionError('Не подтверждён справочник решения.')
         if basis != _basis(store, record, basis['ui_offset'], basis['catalog_import_id']):
             raise DecisionError('Повреждено основание исправления.')
         req = row['request']
@@ -117,6 +147,9 @@ def validate(store):
                         actor=row['actor'], source_revision=row['source_revision'],
                         expected_decision=previous['decision_id'] if previous else None,
                         ui_offset=basis['ui_offset'])
+        target = next((d for d in history if d['id'] == row['undo_of']), None) if row['kind'] == 'undo' else None
+        if target and target['kind'] == 'exclude':
+            expected['target_kind'] = 'exclude'
         if req != expected:
             raise DecisionError('История не соответствует запросу.')
         if row['kind'] == 'apply':
@@ -125,9 +158,13 @@ def validate(store):
                 raise DecisionError('Не подтверждён справочник решения.')
             checked_number(record, row['number'], _codes(store, basis['catalog_import_id']), basis['ui_offset'])
             result = dict(decision_id=row['id'], number=row['number'], source_revision=row['source_revision'])
+        elif row['kind'] == 'exclude':
+            if store._connection.execute('PRAGMA user_version').fetchone()[0] != 8 or row['number'] is not None or row['undo_of'] is not None:
+                raise DecisionError('Повреждено ручное исключение.')
+            _exclude_eligible(record, previous, _codes(store, basis['catalog_import_id']), basis['ui_offset'])
+            result = dict(decision_id=row['id'], kind='exclude', source_revision=row['source_revision'])
         else:
-            target = next((d for d in history if d['id'] == row['undo_of']), None)
-            if not previous or target is None or target['kind'] != 'apply' or target['message_id'] != mid or target['id'] != previous['decision_id']:
+            if not previous or target is None or target['kind'] not in ('apply', 'exclude') or target['message_id'] != mid or target['id'] != previous['decision_id']:
                 raise DecisionError('Неверная отмена исправления.')
             if row['number'] is not None:
                 raise DecisionError('Отмена не может изменять номер.')
@@ -148,7 +185,7 @@ def snapshot(store):
     return dict(history=_history(store), states={r[0]:dict(revision=r[1], active_id=r[2]) for r in store._connection.execute('SELECT message_id,revision,active_id FROM flight_decision_state')})
 
 
-def _begin(store, key, number, reason, operation_key, source_revision, expected_decision, ui_offset, actor, kind):
+def _begin(store, key, number, reason, operation_key, source_revision, expected_decision, ui_offset, actor, kind, target_kind=None):
     if not _enabled(store):
         raise DecisionError('Исправления не включены. Подготовьте отдельную копию v7.')
     validate(store); _operation(operation_key); _text(reason,255,'Причина обязательна, максимум 255 символов.')
@@ -158,6 +195,8 @@ def _begin(store, key, number, reason, operation_key, source_revision, expected_
     identity = store._message_key(key)
     req = dict(kind=kind,key=list(identity),number=number,reason=reason,actor=actor,source_revision=source_revision,
                expected_decision=expected_decision,ui_offset=ui_offset)
+    if target_kind == 'exclude':
+        req['target_kind'] = 'exclude'
     found = store._connection.execute('SELECT id,request_json FROM flight_decisions WHERE operation_key=?',(operation_key,)).fetchone()
     if found:
         if found[1] != _json(req):
@@ -179,6 +218,8 @@ def _append(store, record, req, operation_key, before, after, basis, undo_of=Non
     did = store._connection.execute('SELECT COALESCE(MAX(id),0)+1 FROM flight_decisions').fetchone()[0]
     if req['kind']=='apply':
         after = dict(decision_id=did,number=req['number'],source_revision=req['source_revision'])
+    elif req['kind']=='exclude':
+        after = dict(decision_id=did,kind='exclude',source_revision=req['source_revision'])
     store._connection.execute('INSERT INTO flight_decisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (did,operation_key,record.id,req['source_revision'],_utc_text(store._service_time()),req['kind'],req['actor'],req['reason'],req['number'],undo_of,_json(req),_json(basis),_json(before),_json(after)))
     store._connection.execute('INSERT INTO flight_decision_state VALUES(?,?,?) ON CONFLICT(message_id) DO UPDATE SET revision=excluded.revision,active_id=excluded.active_id',
@@ -197,6 +238,8 @@ def apply(store,key,number,*,reason,operation_key,source_revision,expected_decis
             raise DecisionError('В собственном тексте текущей версии нет кандидата для исправления.')
         if before is None and original.accepted:
             raise DecisionError('Запись уже принята. Исправляйте запись из уточнения.')
+        if before and before['source_revision']==source_revision and decision_kind(before)=='exclude':
+            raise DecisionError('Сначала отмените действующее исключение.')
         if before and before['source_revision']==source_revision:
             try:
                 checked_number(record,before['number'],_codes(store),ui_offset)
@@ -208,12 +251,23 @@ def apply(store,key,number,*,reason,operation_key,source_revision,expected_decis
         return _append(store,record,req,operation_key,before,None,_basis(store,record,ui_offset))
 
 
-def undo(store,key,*,reason,operation_key,source_revision,expected_decision,actor='local-user'):
+def undo(store,key,*,reason,operation_key,source_revision,expected_decision,actor='local-user',target_kind='apply'):
     with store._write():
-        record,before,req,retry = _begin(store,key,None,reason,operation_key,source_revision,expected_decision,None,actor,'undo')
+        record,before,req,retry = _begin(store,key,None,reason,operation_key,source_revision,expected_decision,None,actor,'undo',target_kind)
         if retry:
             return retry
-        if before is None:
-            raise DecisionError('Нет действующего исправления для отмены.')
+        if before is None or decision_kind(before) != target_kind:
+            raise DecisionError('Нет действующего исключения для отмены.' if target_kind=='exclude' else 'Нет действующего исправления для отмены.')
         target = next(d for d in _history(store) if d['id']==before['decision_id'])
         return _append(store,record,req,operation_key,before,target['before'],_basis(store,record,None),target['id'])
+
+
+def exclude(store,key,*,reason,operation_key,source_revision,expected_decision,ui_offset=None,actor='local-user'):
+    with store._write():
+        if store._connection.execute('PRAGMA user_version').fetchone()[0] != 8:
+            raise DecisionError('Для ручных исключений явно подготовьте отдельную копию v8.')
+        record,before,req,retry = _begin(store,key,None,reason,operation_key,source_revision,expected_decision,ui_offset,actor,'exclude')
+        if retry:
+            return retry
+        _exclude_eligible(record,before,_codes(store),ui_offset)
+        return _append(store,record,req,operation_key,before,None,_basis(store,record,ui_offset))

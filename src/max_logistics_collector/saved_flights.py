@@ -129,6 +129,7 @@ class SavedFlight:
     correction: dict | None = None
     history: tuple = ()
     decision_note: str = ''
+    exclusion: dict | None = None
 
     @property
     def key(self):
@@ -140,11 +141,16 @@ class SavedFlight:
 
     @property
     def accepted(self):
-        return not self.reasons
+        return not self.reasons and self.exclusion is None
 
     @property
     def reason_text(self):
         return '; '.join([*(REASONS[r] for r in self.reasons), *([self.decision_note] if self.decision_note else [])])
+
+    @property
+    def exclusion_reason(self):
+        return next((event['reason'] for event in self.history
+                     if self.exclusion and event['id']==self.exclusion['decision_id']), '')
 
     @property
     def number_text(self):
@@ -157,6 +163,7 @@ class SavedFlights:
     clarification: tuple[SavedFlight, ...]
     not_included: int
     not_included_reasons: dict[str, int]
+    excluded: tuple[SavedFlight, ...] = ()
 
     @property
     def reason_counts(self):

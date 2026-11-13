@@ -19,7 +19,7 @@ from .errors import (
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
 from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION, REPLY_DDL, REPLY_SCHEMA_VERSION
-from .schema import CASE_DDL, CASE_SCHEMA_VERSION, FLIGHT_DDL, FLIGHT_SCHEMA_VERSION
+from .schema import CASE_DDL, CASE_SCHEMA_VERSION, FLIGHT_DDL, FLIGHT_SCHEMA_VERSION, EXCLUSION_DDL, EXCLUSION_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
     _nonempty, _utc, _utc_text,
@@ -48,7 +48,7 @@ def _schema(connection: sqlite3.Connection) -> list[tuple]:
     ).fetchall()
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=7)
 def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
     connection = sqlite3.connect(":memory:", autocommit=True)
     try:
@@ -58,7 +58,8 @@ def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
             CATALOG_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL,
             REPLY_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL,
             CASE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL,
-            FLIGHT_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+FLIGHT_DDL}
+            FLIGHT_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+FLIGHT_DDL,
+            EXCLUSION_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL}
         for statement in statements[version]:
             connection.execute(statement)
         return _schema(connection)
@@ -72,7 +73,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, FLIGHT_SCHEMA_VERSION) or actual != _expected_schema(version):
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -223,7 +224,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (CASE_SCHEMA_VERSION,FLIGHT_SCHEMA_VERSION):return
+            if version in (CASE_SCHEMA_VERSION,FLIGHT_SCHEMA_VERSION,EXCLUSION_SCHEMA_VERSION):return
             if version!=REPLY_SCHEMA_VERSION:raise UnsupportedSchemaError('Требуется явное расширение до v4.')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
                 raise RunStateError('Перед расширением схемы завершите активный запуск.')
@@ -235,7 +236,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version = self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version == FLIGHT_SCHEMA_VERSION:
+            if version in (FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION):
                 return
             if version != CASE_SCHEMA_VERSION:
                 raise UnsupportedSchemaError('Для исправлений требуется подготовленная копия v5.')
@@ -245,6 +246,47 @@ class Store:
                 self._connection.execute(statement)
             self._connection.execute(f'PRAGMA user_version={FLIGHT_SCHEMA_VERSION}')
             _check_schema(self._connection)
+
+    def _enable_flight_exclusions(self):
+        with self._write():
+            _check_schema(self._connection)
+            version = self._connection.execute('PRAGMA user_version').fetchone()[0]
+            if version == EXCLUSION_SCHEMA_VERSION:
+                return
+            if version != FLIGHT_SCHEMA_VERSION:
+                raise UnsupportedSchemaError('Для исключений требуется подготовленная копия v7.')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
+                raise RunStateError('Перед расширением завершите активный запуск.')
+            from .flight_decisions import validate
+            validate(self)
+            self._connection.execute('ALTER TABLE flight_decisions RENAME TO flight_decisions_v7')
+            self._connection.execute('ALTER TABLE flight_decision_state RENAME TO flight_decision_state_v7')
+            for statement in EXCLUSION_DDL:
+                self._connection.execute(statement)
+            for table in ('flight_decisions', 'flight_decision_state'):
+                self._connection.execute(f'INSERT INTO {table} SELECT * FROM {table}_v7')
+                for left, right in ((table, table+'_v7'), (table+'_v7', table)):
+                    if self._connection.execute(f'SELECT * FROM {left} EXCEPT SELECT * FROM {right}').fetchone():
+                        raise StorageError('Миграция изменила прежние решения.')
+            self._connection.execute('DROP TABLE flight_decision_state_v7')
+            self._connection.execute('DROP TABLE flight_decisions_v7')
+            self._connection.execute(f'PRAGMA user_version={EXCLUSION_SCHEMA_VERSION}')
+            _check_schema(self._connection)
+            validate(self)
+
+    def exclude_flight(self, key, *, reason, operation_key, source_revision,
+                       expected_decision, ui_offset=None, actor='local-user'):
+        from .flight_decisions import exclude
+        return exclude(self, key, reason=reason, operation_key=operation_key,
+                       source_revision=source_revision, expected_decision=expected_decision,
+                       ui_offset=ui_offset, actor=actor)
+
+    def undo_flight_exclusion(self, key, *, reason, operation_key, source_revision,
+                             expected_decision, actor='local-user'):
+        from .flight_decisions import undo
+        return undo(self, key, reason=reason, operation_key=operation_key,
+                    source_revision=source_revision, expected_decision=expected_decision,
+                    actor=actor, target_kind='exclude')
 
     def flight_decision_snapshot(self):
         from .flight_decisions import snapshot
