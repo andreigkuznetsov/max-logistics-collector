@@ -52,7 +52,7 @@ def request(code,name,country,organization_state='unknown',region_code=None,divi
 
 
 def enabled(store):
-    return store._connection.execute('PRAGMA user_version').fetchone()[0]==9
+    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10)
 
 
 def legacy_at(store,import_id=_CURRENT):
@@ -86,7 +86,7 @@ def _hierarchy_check(store,req,import_id):
     return regions,divisions
 
 
-def known_codes(store,import_id=_CURRENT,addition_id=_CURRENT):
+def known_codes(store,import_id=_CURRENT,addition_id=_CURRENT,structure_revision=_CURRENT):
     if store._connection.execute('PRAGMA user_version').fetchone()[0]<3:return frozenset()
     if import_id is _CURRENT:
         import_id=store._connection.execute('SELECT MAX(id) FROM terminal_imports').fetchone()[0]
@@ -95,34 +95,50 @@ def known_codes(store,import_id=_CURRENT,addition_id=_CURRENT):
         if addition_id is _CURRENT:
             addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
         codes.update(r[0] for r in store._connection.execute('SELECT code FROM directory_terminals WHERE operation_id<=?',(addition_id,)))
+    if store._connection.execute('PRAGMA user_version').fetchone()[0]==10 and structure_revision is not None:
+        from .structure import state_at
+        revision=None if structure_revision is _CURRENT else structure_revision
+        codes.update(state_at(store,revision)[0]['terminals'])
     return frozenset(codes)
 
 
-def snapshot(store):
+def legacy_snapshot(store,*,import_id=_CURRENT,addition_id=_CURRENT):
     entries=[]
-    for row in legacy_at(store):
+    for row in legacy_at(store,import_id):
         entries.append(dict(row,country=None,organization_state='division' if row['division_code'] else 'region_direct',
                             effective_from=None,source='import'))
     countries=();operations=()
+    if addition_id is _CURRENT and enabled(store):addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
     if enabled(store):
         countries=tuple(dict(id=r[0],name=r[1]) for r in store._connection.execute('SELECT id,name FROM directory_countries ORDER BY name_key'))
         sql=('SELECT t.code,t.name,c.name,t.organization_state,t.region_code,t.division_code,t.effective_from,o.source_import_id '
              'FROM directory_terminals t JOIN directory_countries c ON c.id=t.country_id '
-             'JOIN directory_operations o ON o.id=t.operation_id ORDER BY t.code')
-        for code,name,country,state,region,division,effective,import_id in store._connection.execute(sql):
-            regions,divisions=hierarchy(store,import_id)
+             'JOIN directory_operations o ON o.id=t.operation_id WHERE o.id<=? ORDER BY t.code')
+        for code,name,country,state,region,division,effective,row_import_id in store._connection.execute(sql,(addition_id,)):
+            regions,divisions=hierarchy(store,row_import_id)
             entries.append(dict(code=code,name=name,country=country,organization_state=state,
                 region_code=region,region=regions.get(region),division_code=division,
                 division=divisions.get(division,{}).get('name'),effective_from=effective,source='manual'))
         operations=tuple(dict(id=r[0],operation_key=r[1],recorded_at=r[2],actor=r[3],request=json.loads(r[4]),
-            source_import_id=r[5],result=json.loads(r[6])) for r in store._connection.execute('SELECT * FROM directory_operations ORDER BY id'))
-    regions,divisions=hierarchy(store)
+            source_import_id=r[5],result=json.loads(r[6])) for r in store._connection.execute('SELECT * FROM directory_operations WHERE id<=? ORDER BY id',(addition_id,)))
+    regions,divisions=hierarchy(store,import_id)
     return dict(entries=tuple(sorted(entries,key=lambda r:r['code'])),countries=countries,
                 regions=regions,divisions=divisions,operations=operations)
 
 
+def snapshot(store):
+    if store._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+        from .structure import snapshot as current
+        return current(store)
+    return legacy_snapshot(store)
+
+
 def membership(entry,flight_date):
     """No import timestamp or present membership is substituted for a historical fact."""
+    if entry and 'periods' in entry and flight_date is not None:
+        from .structure import _period_at
+        period=_period_at(entry,flight_date)
+        return bool(period and period['organization_state']!='unknown')
     if entry is None or entry['organization_state']=='unknown' or entry['effective_from'] is None or flight_date is None:
         return False
     day=flight_date.isoformat() if isinstance(flight_date,date) else flight_date

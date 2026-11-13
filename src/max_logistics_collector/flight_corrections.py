@@ -52,7 +52,7 @@ def project(messages, codes, decisions, *, ui_offset=None, directory=None):
             confirmed=bool(match) and all(membership(lookup.get(match[name]),row.flight_date) for name in ('departure','arrival'))
             rows[key]=replace(row,organization_confirmed=confirmed,organization_note=
                 'Историческая принадлежность подтверждена' if confirmed else
-                'Историческая принадлежность не подтверждена; распределение по регионам недоступно')
+                'Принадлежность не определена; входит в общий итог, без распределения по регионам')
     excluded = tuple(row for row in rows.values() if row.exclusion and not row.reasons)
     accepted = tuple(row for row in rows.values() if row.accepted)
     clarification = tuple(row for row in rows.values() if row.reasons)
@@ -73,13 +73,13 @@ class CorrectionSession(DesktopSession):
         offset_value(ui_offset)
         super().__init__(workspace)
         self.ui_offset = ui_offset
-        if self.schema_version not in (7,8,9):
+        if self.schema_version not in (7,8,9,10):
             self.close()
-            raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7/v8/v9.')
+            raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7/v8/v9/v10.')
 
     @property
     def can_exclude(self):
-        return self.schema_version in (8,9)
+        return self.schema_version in (8,9,10)
 
     @staticmethod
     def _expected(entry):
@@ -92,7 +92,7 @@ class CorrectionSession(DesktopSession):
 
     @property
     def can_add_terminal(self):
-        return self.schema_version==9
+        return self.schema_version==10
 
     def directory(self):
         return self.store.terminal_directory_snapshot()

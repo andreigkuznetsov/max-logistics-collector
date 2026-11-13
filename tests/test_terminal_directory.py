@@ -58,7 +58,7 @@ def test_add_unknown_reclassify_reopen_receipt_and_preserve_decisions(directory_
         assert 'unknown_terminal' in entry(s,'MSQ').reasons
         view,receipt=add(s,'msq',operation_key=operation)
         assert receipt['code']=='MSQ' and receipt['country_created']
-        assert entry(s,'MSQ',True).organization_note.startswith('Историческая принадлежность не подтверждена')
+        assert entry(s,'MSQ',True).organization_note.startswith('Принадлежность не определена')
         assert not entry(s,'MSQ',True).organization_confirmed
         assert 'format' in entry(s,'MSQ_LOWER').reasons
         assert 'unknown_terminal' in entry(s,'BOTH_UNKNOWN').reasons

@@ -1,4 +1,5 @@
-"""Offline directory and add-only terminal dialog; no catalog editor or MAX activity."""
+"""Offline add-only directory. Nested entities remain drafts until the terminal commits."""
+from copy import deepcopy
 from uuid import uuid4
 
 
@@ -7,69 +8,122 @@ def unknown_codes(entry,codes):
     result=[]
     for fragment in entry.fragments:
         match=STRICT.fullmatch(fragment)
-        if match:
-            result.extend(match[k] for k in ('departure','arrival') if match[k] not in codes)
+        if match:result.extend(match[k] for k in ('departure','arrival') if match[k] not in codes)
     return tuple(dict.fromkeys(result))
+
+
+def country_title(row):
+    return row['name']+(' ('+row['code']+')' if row.get('code') else ' (код не задан)')
+
+
+def make_entity_dialog(parent,kind,state,on_added,*,parent_code=None):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog,QVBoxLayout,QFormLayout,QLineEdit,QComboBox,QLabel,QDialogButtonBox
+    from .storage.structure import _entity
+    from .terminal_catalog import CatalogError
+    plural={'country':'countries','region':'regions','division':'divisions'}[kind]
+    title={'country':'Добавить страну','region':'Добавить регион','division':'Добавить дивизион'}[kind]
+    d=QDialog(parent);d.setObjectName('add'+kind.title()+'Dialog');d.setWindowTitle(title);d.resize(510,250)
+    layout=QVBoxLayout(d);form=QFormLayout();layout.addLayout(form)
+    code=QLineEdit();code.setObjectName('entityCode');name=QLineEdit();name.setObjectName('entityName')
+    form.addRow('Код *',code);form.addRow('Название *',name)
+    ancestor=QComboBox();ancestor.setObjectName('entityParent')
+    if kind!='country':
+        source=state['countries'] if kind=='region' else state['regions']
+        ancestor.addItem('Выберите родительскую запись',None)
+        for key,row in sorted(source.items()):ancestor.addItem(country_title(row) if kind=='region' else row['name']+' ['+key+']',key)
+        ancestor.setCurrentIndex(max(0,ancestor.findData(parent_code)))
+        form.addRow('Страна *' if kind=='region' else 'Регион *',ancestor)
+    hint=QLabel('Черновик: будет сохранён только вместе с терминалом. Отмена добавления терминала удаляет все черновики.');hint.setWordWrap(True);layout.addWidget(hint)
+    error=QLabel();error.setObjectName('entityError');error.setWordWrap(True);error.setTextFormat(Qt.TextFormat.PlainText);layout.addWidget(error)
+    buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Save).setText('Добавить в черновик');buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName('saveEntity')
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена');buttons.rejected.connect(d.reject);layout.addWidget(buttons)
+    def confirm():
+        entity=dict(code=code.text(),name=name.text())
+        if kind!='country':entity['country_ref' if kind=='region' else 'region_code']=ancestor.currentData()
+        try:
+            key=code.text().strip().upper()
+            if key in state[plural]:raise CatalogError('Запись с таким кодом уже существует.')
+            trial=deepcopy(state);key=_entity(trial,kind,entity)
+            if len(trial[plural])!=len(state[plural])+1:raise CatalogError('Запись с таким названием уже существует.')
+        except (CatalogError,KeyError) as exc:error.setText(str(exc))
+        else:
+            on_added(key,trial[plural][key]);d.accept()
+    buttons.accepted.connect(confirm)
+    return d
 
 
 def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QComboBox,QLineEdit,
-        QLabel,QTextEdit,QDialogButtonBox)
-    dialog=QDialog(parent);dialog.setObjectName('addTerminalDialog');dialog.setWindowTitle('Добавить терминал')
-    dialog.resize(760,610);layout=QVBoxLayout(dialog)
+    from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QComboBox,QLineEdit,
+        QLabel,QTextEdit,QDialogButtonBox,QPushButton)
+    dialog=QDialog(parent);dialog.setObjectName('addTerminalDialog');dialog.setWindowTitle('Добавить терминал');dialog.resize(800,540)
+    layout=QVBoxLayout(dialog)
     if source_entry is not None:
-        label=QLabel('Из сообщения: '+source_entry.message_date+' · '+source_entry.message_time)
-        layout.addWidget(label)
+        layout.addWidget(QLabel('Из сообщения: '+source_entry.message_date+' · '+source_entry.message_time))
         original=QTextEdit();original.setObjectName('terminalSourceText');original.setReadOnly(True)
         original.setPlainText(source_entry.record.current_version.text or '');original.setMaximumHeight(95);layout.addWidget(original)
+    directory=controller.directory()
+    state=dict(countries={r['ref']:dict(code=r['code'],name=r['name']) for r in directory['countries']},regions=deepcopy(directory['regions']),divisions=deepcopy(directory['divisions']))
+    drafts={kind:[] for kind in ('country','region','division')}
     form=QFormLayout();layout.addLayout(form)
-    code=QComboBox();code.setObjectName('terminalCode');code.setEditable(True);code.setInsertPolicy(QComboBox.InsertPolicy.NoInsert);code.setCompleter(None)
-    code.addItems(codes)
+    code=QComboBox();code.setObjectName('terminalCode');code.setEditable(True);code.setInsertPolicy(QComboBox.InsertPolicy.NoInsert);code.setCompleter(None);code.addItems(codes)
     if len(codes)!=1:code.setCurrentIndex(-1)
     code.lineEdit().setPlaceholderText('AAA или A00; при двух неизвестных выберите один')
     name=QLineEdit();name.setObjectName('terminalName')
-    country=QComboBox();country.setObjectName('terminalCountry');country.setEditable(True);country.setInsertPolicy(QComboBox.InsertPolicy.NoInsert);country.setCompleter(None)
-    directory=controller.directory();country.addItems([r['name'] for r in directory['countries']]);country.setCurrentIndex(-1)
-    country.lineEdit().setPlaceholderText('Выберите страну или введите название новой')
-    country_note=QLabel();country_note.setObjectName('newCountryNote');country_note.setWordWrap(True);country_note.setTextFormat(Qt.TextFormat.PlainText)
+    country=QComboBox();country.setObjectName('terminalCountry')
     mode=QComboBox();mode.setObjectName('terminalOrganization')
     for title,value in [('Принадлежность пока неизвестна','unknown'),('Регион напрямую — отсутствие дивизиона подтверждено','region_direct'),('Через дивизион выбранного региона','division')]:mode.addItem(title,value)
-    region=QComboBox();region.setObjectName('terminalRegion');region.addItem('Выберите существующий регион',None)
-    for key,value in sorted(directory['regions'].items()):region.addItem(value+' ['+key+']',key)
-    division=QComboBox();division.setObjectName('terminalDivision')
-    effective=QLineEdit();effective.setObjectName('terminalEffectiveFrom');effective.setPlaceholderText('ГГГГ-ММ-ДД; оставить пустым, если дата не подтверждена')
-    for title,widget in [('Код *',code),('Название *',name),('Страна *',country),('',country_note),('Организационная принадлежность',mode),('Регион',region),('Дивизион',division),('Дата начала действия (подтверждённая)',effective)]:form.addRow(title,widget)
-    note=QLabel('Страна — географический атрибут. Неизвестная принадлежность не означает подчинение стране. Без подтверждённой даты историческое распределение недоступно.')
-    note.setWordWrap(True);layout.addWidget(note)
+    region=QComboBox();region.setObjectName('terminalRegion');division=QComboBox();division.setObjectName('terminalDivision')
+    adds={}
+    def entity_row(widget,kind):
+        row=QHBoxLayout();row.addWidget(widget,1);button=QPushButton('Добавить…');button.setObjectName('add'+kind.title());row.addWidget(button);adds[kind]=button;return row
+    form.addRow('Код *',code);form.addRow('Название *',name);form.addRow('Страна *',entity_row(country,'country'))
+    form.addRow('Организационная принадлежность',mode);form.addRow('Регион',entity_row(region,'region'));form.addRow('Дивизион',entity_row(division,'division'))
+    note=QLabel('Первая установленная принадлежность применяется ко всей истории. Неизвестная принадлежность не означает подчинение стране. Новые страна, регион и дивизион — черновики до сохранения терминала.');note.setWordWrap(True);layout.addWidget(note)
     error=QLabel();error.setObjectName('terminalError');error.setWordWrap(True);error.setTextFormat(Qt.TextFormat.PlainText);error.setStyleSheet('color:#b42318');layout.addWidget(error)
     buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
     save=buttons.button(QDialogButtonBox.StandardButton.Save);save.setText('Добавить терминал');save.setObjectName('saveTerminal')
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена');buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
     operation_key=str(uuid4())
-    def country_changed():
-        value=country.currentText().strip()
-        existing={r['name'].casefold() for r in directory['countries']}
-        country_note.setText('Новая страна будет добавлена вместе с терминалом.' if value and value.casefold() not in existing else '')
     def divisions_changed():
-        division.clear();division.addItem('Выберите дивизион',None)
-        for key,row in sorted(directory['divisions'].items()):
+        previous=division.currentData();division.clear();division.addItem('Выберите дивизион',None)
+        for key,row in sorted(state['divisions'].items()):
             if row['region_code']==region.currentData():division.addItem(row['name']+' ['+key+']',key)
+        division.setCurrentIndex(max(0,division.findData(previous)))
+    def regions_changed():
+        previous=region.currentData();region.clear();region.addItem('Выберите регион',None)
+        for key,row in sorted(state['regions'].items()):
+            if row['country_ref']==country.currentData() and country.currentData() is not None:region.addItem(row['name']+' ['+key+']',key)
+        region.setCurrentIndex(max(0,region.findData(previous)));divisions_changed()
+    def countries_changed(selected=None):
+        previous=country.currentData() if selected is None else selected
+        country.clear();country.addItem('Выберите страну',None)
+        for key,row in sorted(state['countries'].items()):country.addItem(country_title(row),key)
+        country.setCurrentIndex(max(0,country.findData(previous)));regions_changed()
     def mode_changed():
-        known=mode.currentData()!='unknown'
-        region.setEnabled(known);division.setEnabled(mode.currentData()=='division');effective.setEnabled(known)
-        if not known:
-            region.setCurrentIndex(0);effective.clear()
-        if mode.currentData()!='division':division.setCurrentIndex(0)
-    country.currentTextChanged.connect(country_changed);region.currentIndexChanged.connect(divisions_changed);mode.currentIndexChanged.connect(mode_changed)
-    divisions_changed();mode_changed()
+        region.setEnabled(mode.currentData()!='unknown');adds['region'].setEnabled(mode.currentData()!='unknown')
+        division.setEnabled(mode.currentData()=='division');adds['division'].setEnabled(mode.currentData()=='division')
+    def open_entity(kind):
+        def added(key,value):
+            plural={'country':'countries','region':'regions','division':'divisions'}[kind]
+            state[plural][key]=value;drafts[kind].append(deepcopy(value))
+            if kind=='country':countries_changed(key)
+            elif kind=='region':
+                country.setCurrentIndex(country.findData(value['country_ref']));regions_changed();region.setCurrentIndex(region.findData(key))
+            else:
+                parent=value['region_code'];country.setCurrentIndex(country.findData(state['regions'][parent]['country_ref']));regions_changed();region.setCurrentIndex(region.findData(parent));divisions_changed();division.setCurrentIndex(division.findData(key))
+        make_entity_dialog(dialog,kind,state,added,parent_code=country.currentData() if kind=='region' else region.currentData()).exec()
+    for kind,button in adds.items():button.clicked.connect(lambda checked=False,kind=kind:open_entity(kind))
+    country.currentIndexChanged.connect(regions_changed);region.currentIndexChanged.connect(divisions_changed);mode.currentIndexChanged.connect(mode_changed)
+    countries_changed();mode_changed()
     def confirm():
         save.setEnabled(False)
         try:
-            state=mode.currentData()
-            view,_=controller.add_terminal(operation_key=operation_key,code=code.lineEdit().text(),name=name.text(),country=country.lineEdit().text(),
-                organization_state=state,region_code=region.currentData() if state!='unknown' else None,
-                division_code=division.currentData() if state=='division' else None,effective_from=(effective.text().strip() or None) if state!='unknown' else None)
+            state_value=mode.currentData()
+            view,_=controller.add_terminal(operation_key=operation_key,code=code.lineEdit().text(),name=name.text(),country_ref=country.currentData(),drafts=drafts,
+                organization_state=state_value,region_code=region.currentData() if state_value!='unknown' else None,division_code=division.currentData() if state_value=='division' else None)
             on_saved(view)
         except Exception as exc:
             from .terminal_catalog import CatalogError
@@ -80,36 +134,52 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
     return dialog
 
 
+def make_terminal_details(parent,row):
+    from PySide6.QtWidgets import QDialog,QVBoxLayout,QTextEdit,QDialogButtonBox
+    import json
+    d=QDialog(parent);d.setObjectName('terminalDetails');d.setWindowTitle('Терминал '+row['code']);d.resize(820,560)
+    layout=QVBoxLayout(d);text=QTextEdit();text.setObjectName('terminalDetailsText');text.setReadOnly(True);layout.addWidget(text)
+    parts=[row['code']+' — '+row['name'],'Страна: '+country_title(dict(name=row['country'] or 'не указана',code=row.get('country_code'))),'Источник: '+row['source'],'Применимость принадлежности:']
+    for p in row.get('periods',[]):
+        bounds=('Вся история' if p['start'] is None else 'С '+p['start'])+(' до '+p['end']+' (не включая)' if p['end'] else '')
+        parts.append(bounds+': '+{'unknown':'Принадлежность не определена','region_direct':'Регион напрямую, без дивизиона','division':'Через дивизион'}[p['organization_state']]+'; регион '+str(p['region_code'] or '—')+'; дивизион '+str(p['division_code'] or '—'))
+    if row.get('legacy_effective_from'):parts.append('Прежняя дата v9 (сохранена как метаданные, не ограничивает первую принадлежность): '+row['legacy_effective_from'])
+    parts.append('Техническая история:')
+    for event in row.get('history',[]):parts.append(event['recorded_at']+' · '+event['actor']+' · '+event['request']['kind']+' · '+json.dumps(event['receipt'],ensure_ascii=False))
+    text.setPlainText('\n'.join(parts));buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть');buttons.rejected.connect(d.reject);layout.addWidget(buttons);return d
+
+
 def make_directory_dialog(parent,controller,on_saved,*,directory=None):
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QPushButton,
-        QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView)
+    from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QPushButton,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView)
     d=QDialog(parent);d.setObjectName('terminalDirectory');d.setWindowTitle('Справочник терминалов');d.resize(1150,720)
     layout=QVBoxLayout(d);search=QLineEdit();search.setObjectName('terminalSearch');search.setPlaceholderText('Поиск по коду и названию');search.setClearButtonEnabled(True);layout.addWidget(search)
-    table=QTableWidget(0,8);table.setObjectName('terminalTable')
-    table.setHorizontalHeaderLabels(['Код','Название','Страна','Принадлежность','Регион','Дивизион','Дата начала действия','Историческое основание'])
-    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table=QTableWidget(0,6);table.setObjectName('terminalTable');table.setHorizontalHeaderLabels(['Код','Название','Страна','Принадлежность','Регион','Дивизион'])
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-    for col,width in enumerate((85,230,145,180,170,170,155,220)):table.setColumnWidth(col,width)
+    for col,width in enumerate((85,230,180,210,170,170)):table.setColumnWidth(col,width)
     layout.addWidget(table,1);count=QLabel();count.setObjectName('terminalCount');layout.addWidget(count)
-    info=QLabel('Код может быть распознан без подтверждённой исторической принадлежности. Отсутствие страны или даты в старом импорте не заполняется предположением.');info.setWordWrap(True);layout.addWidget(info)
-    actions=QHBoxLayout();layout.addLayout(actions)
-    add=QPushButton('Добавить терминал');add.setObjectName('addTerminal');actions.addWidget(add)
-    add.setVisible(controller is not None and controller.can_add_terminal)
+    info=QLabel('Первая подтверждённая принадлежность действует за всю историю. Подробности и техническая история: двойной щелчок или Enter.');info.setWordWrap(True);layout.addWidget(info)
+    actions=QHBoxLayout();layout.addLayout(actions);add=QPushButton('Добавить терминал');add.setObjectName('addTerminal');actions.addWidget(add);add.setVisible(controller is not None and controller.can_add_terminal)
+    details=QPushButton('Подробности');details.setObjectName('terminalDetailsButton');actions.addWidget(details)
     close=QPushButton('Закрыть');close.clicked.connect(d.accept);actions.addStretch();actions.addWidget(close)
+    for button in (add,details,close):
+        button.setAutoDefault(False);button.setDefault(False)
     current=directory if directory is not None else controller.directory()
     def render():
         rows=[r for r in current['entries'] if search.text().strip().casefold() in (r['code']+' '+r['name']).casefold()]
         table.setSortingEnabled(False);table.setRowCount(len(rows))
         for i,row in enumerate(rows):
-            state={'unknown':'Неизвестна','region_direct':'Напрямую в регион','division':'Через дивизион'}[row['organization_state']]
-            values=[row['code'],row['name'],row['country'] or 'не указана',state,row['region'] or 'не подтверждён',row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else 'не подтверждён'),row['effective_from'] or 'не подтверждена','С указанной даты' if row['effective_from'] else 'Не подтверждено на дату рейса']
+            state={'unknown':'Принадлежность не определена','region_direct':'Напрямую в регион','division':'Через дивизион'}[row['organization_state']]
+            values=[row['code'],row['name'],country_title(dict(name=row['country'],code=row.get('country_code'))) if row['country'] else 'не указана',state,row['region'] or '—',row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '—')]
             for j,value in enumerate(values):
-                cell=QTableWidgetItem(value);cell.setData(Qt.ItemDataRole.UserRole,row['code']);cell.setToolTip('<qt>'+__import__('html').escape(value)+'</qt>');table.setItem(i,j,cell)
+                cell=QTableWidgetItem(value);cell.setData(Qt.ItemDataRole.UserRole,row);cell.setToolTip('<qt>'+__import__('html').escape(value)+'</qt>');table.setItem(i,j,cell)
         table.setSortingEnabled(True);count.setText('Показано: '+str(len(rows))+' из '+str(len(current['entries'])))
     def saved(view):
         nonlocal current
         on_saved(view);current=controller.directory();render()
-    def open_add():make_add_dialog(d,controller,saved).exec()
-    add.clicked.connect(open_add);search.textChanged.connect(render);render()
-    return d
+    def open_details():
+        cell=table.item(table.currentRow(),0)
+        if cell:make_terminal_details(d,cell.data(Qt.ItemDataRole.UserRole)).exec()
+    table.itemActivated.connect(lambda *_:open_details());details.clicked.connect(open_details)
+    add.clicked.connect(lambda:make_add_dialog(d,controller,saved).exec());search.textChanged.connect(render);render();return d

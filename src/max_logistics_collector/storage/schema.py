@@ -301,3 +301,19 @@ DIRECTORY_DDL = (
           OR (organization_state='division' AND region_code IS NOT NULL AND division_code IS NOT NULL))
     ) STRICT""",
 )
+
+
+STRUCTURE_SCHEMA_VERSION = 10
+STRUCTURE_TABLES = ('catalog_structure_events',)
+STRUCTURE_DDL = (
+    """CREATE TABLE catalog_structure_events (
+        id INTEGER PRIMARY KEY,
+        operation_key TEXT NOT NULL UNIQUE,
+        recorded_at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+        before_json TEXT NOT NULL CHECK(json_valid(before_json)),
+        after_json TEXT NOT NULL CHECK(json_valid(after_json)),
+        receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json))
+    ) STRICT""",
+)
