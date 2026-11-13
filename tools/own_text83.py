@@ -84,6 +84,18 @@ class Ledger:
 
 
 def run_queue(rows,ledger,budget,read,*,allow_local_failure,stop=lambda:False,emit=lambda v:None):
+    pilot_path=ledger.root/'first-success.json'
+    first_key=rows[0]['key'];first=ledger.results.get(token(first_key))
+    pilot=bool(first and first['outcome']=='read')
+    if pilot_path.exists():
+        proof=load(pilot_path)
+        if not pilot or proof!=dict(key=first_key,queue_sha256=ledger.queue_hash,record_sha256=core.digest(ledger.root/'records'/(token(first_key)+'.json'))):raise core.Stop('first_success_evidence_changed')
+    elif pilot:
+        # Crash after durable first reading but before gate: recover from that
+        # reading only, never reopen the completed control.
+        ledger.writer.write('first-success.json',dict(key=first_key,queue_sha256=ledger.queue_hash,record_sha256=core.digest(ledger.root/'records'/(token(first_key)+'.json'))))
+    elif ledger.results:
+        return 'pilot_unresolved'
     for row in rows:
         if token(row['key']) in ledger.results:continue
         if stop():return 'paused_operator'
@@ -100,6 +112,10 @@ def run_queue(rows,ledger,budget,read,*,allow_local_failure,stop=lambda:False,em
                 identity_confirmed=False,safe_after_failure=True,reason=str(error),error_type=type(error).__name__)
         ledger.commit(value)
         ledger.writer.write('partial.json',dict(stage='durable',key=row['key']))
+        if not pilot:
+            if value['outcome']!='read':return 'pilot_unresolved'
+            ledger.writer.write('first-success.json',dict(key=row['key'],queue_sha256=ledger.queue_hash,record_sha256=core.digest(ledger.root/'records'/(token(row['key'])+'.json'))))
+            pilot=True
         emit(dict(event='record_saved',processed=len(ledger.results),read=sum(v['outcome']=='read' for v in ledger.results.values())))
     return 'queue_finished'
 

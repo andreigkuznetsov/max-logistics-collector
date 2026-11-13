@@ -15,28 +15,60 @@ from .ui_recovery import run_ui,restore_after_error,UIFieldUnavailable,UITargetL
 OWN_STRUCTURE_JS=r'''n=>{
  const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>b.closest('.messageWrapper')===n);
  const bad=reason=>({confirmed:false,reason});
+ const is=(e,tag,cls)=>e.tagName===tag&&e.classList.contains(cls);
+ const kids=e=>[...e.children];
+ const blank=e=>[...e.childNodes].every(v=>v.nodeType!==3||!v.nodeValue.trim());
+ // Complete observed photo topology, not "some image anywhere". Images are
+ // structure only: no src/alt/pixel/OCR inspection. Unknown nested captions fail.
+ const mediaOK=e=>{
+  const grids=kids(e);if(!is(e,'DIV','media')||!blank(e)||grids.length!==1||!is(grids[0],'DIV','grid')||!blank(grids[0]))return false;
+  const tiles=kids(grids[0]);if(!tiles.length)return false;
+  return tiles.every(t=>{
+   if(!is(t,'BUTTON','tile')||!blank(t)||t.children.length>1)return false;
+   if(!t.children.length)return true; // observed pending media tile, own slot is separate
+   const box=t.children[0];if(!is(box,'DIV','image-placeholder')||!blank(box)||box.children.length>1)return false;
+   return !box.children.length||(is(box.children[0],'IMG','image')&&!box.children[0].children.length);
+  });
+ };
+ const nameOK=e=>{
+  if(!is(e,'SPAN','name')||!blank(e)||e.children.length!==1)return false;
+  const child=e.children[0];return is(child,'SPAN','name')?nameOK(child):is(child,'SPAN','text')&&!child.children.length;
+ };
+ const headerOK=e=>{
+  if(!is(e,'DIV','header')||!blank(e)||e.children.length!==1)return false;
+  const button=e.children[0],c=kids(button);
+  return is(button,'BUTTON','header')&&blank(button)&&c.length>=1&&c.length<=2&&nameOK(c[0])&&
+   (c.length===1||(is(c[1],'SPAN','role')&&!c[1].children.length));
+ };
+ const metaOK=e=>{
+  if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
+  const div=e.children[0];return is(div,'DIV','meta')&&div.classList.contains('meta--text')&&blank(div)&&div.children.length===1&&is(div.children[0],'SPAN','text')&&!div.children[0].children.length;
+ };
+ const quoteOK=e=>{
+  if(!is(e,'DIV','link')||!blank(e)||e.children.length!==1)return false;
+  const mark=e.children[0],c=kids(mark);
+  if(!is(mark,'BUTTON','mark')||!blank(mark)||c.length!==2||!is(c[0],'SPAN','author')||!is(c[1],'SPAN','text'))return false;
+  if(!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
+  // Quoted text stays under its explicit preview slot. A new sibling cannot
+  // be silently treated as quote. Interior plain text/emoji are never parsed.
+  return !c[1].children.length; // observed plain preview; unknown nested markup stays unresolved
+ };
  if(!n.isConnected||bodies.length!==1)return bad('own_body_not_unique');
  const b=bodies[0],box=b.getBoundingClientRect();
  if(box.width<=0||box.height<=0)return bad('own_body_not_visible');
  if(b.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'))return bad('own_body_loading');
- const children=[...b.children],texts=children.filter(e=>e.classList.contains('text'));
+ const children=kids(b),texts=children.filter(e=>e.classList.contains('text'));
  if(texts.length>1)return bad('own_text_not_unique');
  const kinds=[];let media=0,quotes=0;
  for(const e of children){
   if(e.classList.contains('text')){kinds.push('own_text');continue;}
-  if(e.classList.contains('header')){kinds.push('header');continue;}
-  if(e.classList.contains('meta')){kinds.push('meta');continue;}
-  if(e.classList.contains('media')){
-   if(!e.querySelector('img,video,audio,.tile,.image-placeholder'))return bad('unsupported_media_structure');
-   if(e.querySelector('.caption,[data-caption],.text'))return bad('nested_caption_unconfirmed');
-   media++;kinds.push('media');continue;
-  }
-  if(e.classList.contains('link')&&e.querySelector('button.mark .author')&&e.querySelector('button.mark .text')){
-   quotes++;kinds.push('quote');continue;
-  }
+  if(e.classList.contains('header')){if(!headerOK(e))return bad('unsupported_header_structure');kinds.push('header');continue;}
+  if(e.classList.contains('meta')){if(!metaOK(e))return bad('unsupported_meta_structure');kinds.push('meta');continue;}
+  if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
+  if(e.classList.contains('link')){if(!quoteOK(e))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
   return bad('unrecognized_body_child');
  }
- if([...b.childNodes].some(e=>e.nodeType===3&&e.nodeValue.trim()))return bad('own_text_outside_supported_slot');
+ if(!blank(b))return bad('own_text_outside_supported_slot');
  if(!texts.length&&!media&&!quotes)return bad('own_body_content_unconfirmed');
  if(texts.some(e=>e.querySelector('.link,.mark,.meta,.header')))return bad('technical_or_quote_inside_own_slot');
  return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,kinds};

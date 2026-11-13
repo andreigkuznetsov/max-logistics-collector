@@ -30,10 +30,10 @@ def card(page,body):
 
 
 @pytest.mark.parametrize('body,expected',[
- ('<div class="media"><button class="tile"></button></div><span class="meta">12:00</span>',''),
- ('<div class="link"><button class="mark"><span class="author">Quote author</span><span class="text">0311ROVMOI1</span></button></div><span class="meta">12:00</span>',''),
- ('<div class="header">not own text</div><span class="text">0311ROVMOI1 own caption</span><span class="meta">12:00</span>','0311ROVMOI1 own caption'),
- ('<div class="media"><button class="tile"></button></div><span class="text">Own caption</span>','Own caption'),
+ ('<div class="media"><div class="grid"><button class="tile"><div class="image-placeholder"></div></button></div></div><span class="meta"><div class="meta meta--text"><span class="text">12:00</span></div></span>',''),
+ ('<div class="link"><button class="mark"><span class="author"><span class="name"><span class="text">Quote author</span></span></span><span class="text">0311ROVMOI1</span></button></div><span class="meta"><div class="meta meta--text"><span class="text">12:00</span></div></span>',''),
+ ('<div class="header"><button class="header"><span class="name"><span class="name"><span class="text">Example author</span></span></span><span class="role"></span></button></div><span class="text">0311ROVMOI1 own caption</span><span class="meta"><div class="meta meta--text"><span class="text">12:00</span></div></span>','0311ROVMOI1 own caption'),
+ ('<div class="media"><div class="grid"><button class="tile"><div class="image-placeholder"></div></button></div></div><span class="text">Own caption</span>','Own caption'),
 ])
 def test_structural_own_text_not_quote_or_clock(page,body,expected):
     node=card(page,body)
@@ -43,12 +43,12 @@ def test_structural_own_text_not_quote_or_clock(page,body,expected):
 
 
 @pytest.mark.parametrize('body',[
- '<span class="meta">12:00</span>',
+ '<span class="meta"><div class="meta meta--text"><span class="text">12:00</span></div></span>',
  '<div class="media"><span class="caption">caption not supported</span><button class="tile"></button></div>',
  '<div class="unknown">content</div>',
  '<span class="text">one</span><span class="text">two</span>',
  '<div class="media"><button class="tile"></button><div class="skeleton"></div></div>',
- 'unmapped own text<div class="media"><button class="tile"></button></div>',
+ 'unmapped own text<div class="media"><div class="grid"><button class="tile"><div class="image-placeholder"></div></button></div></div>',
  '<span class="text"><span class="link">quote</span></span>',
 ])
 def test_missing_slot_alone_never_proves_empty(page,body):
@@ -161,3 +161,49 @@ def test_windows_job_closes_only_its_owned_child(tmp_path):
     finally:k.CloseHandle(h)
     child.wait(timeout=10)
     assert time.monotonic()-start<10 and not marker.exists()
+
+
+@pytest.mark.parametrize('name',['photo','reply'])
+def test_anonymized_real_topology_and_textless_variant(page,name):
+    html=(Path(__file__).parent/'fixtures'/'own_text83'/(name+'.html')).read_text('utf8')
+    page.set_content('<style>.bubbleContent{width:500px;min-height:30px}</style>'+html)
+    node=page.query_selector('.messageWrapper')
+    try:
+        text,shape=own_reading(node);assert text=='Example own '+('caption' if name=='photo' else 'reply')
+        node.query_selector('.bubbleContent > .text').evaluate('n=>n.remove()')
+        assert own_reading(node)[0]==''
+    finally:node.dispose()
+
+
+@pytest.mark.parametrize('name,selector,mutation',[
+ ('photo','.media','sibling'),('photo','.tile','sibling'),('photo','.image-placeholder','sibling'),
+ ('photo','.media','raw'),('photo','.grid','raw'),('photo','.tile','raw'),
+ ('reply','.link','sibling'),('reply','.mark','sibling'),('reply','.author','sibling'),
+ ('reply','.link','raw'),('reply','.mark','raw'),('reply','.header','sibling'),
+ ('reply','.meta','sibling'),('reply','.meta--text','sibling'),
+])
+def test_unknown_caption_anywhere_in_ignored_branch_is_not_empty(page,name,selector,mutation):
+    html=(Path(__file__).parent/'fixtures'/'own_text83'/(name+'.html')).read_text('utf8')
+    page.set_content('<style>.bubbleContent{width:500px;min-height:30px}</style>'+html)
+    node=page.query_selector('.messageWrapper')
+    try:
+        node.query_selector('.bubbleContent > .text').evaluate('n=>n.remove()')
+        node.query_selector(selector).evaluate("(n,kind)=>{if(kind==='raw')n.append('Own text 0311ROVMOI1');else{const c=document.createElement('span');c.className='unknownCaption';c.textContent='Own text 0311ROVMOI1';n.append(c)}}",mutation)
+        with pytest.raises(UIFieldUnavailable):own_reading(node)
+    finally:node.dispose()
+
+
+def test_first_unresolved_stops_before_next_and_does_not_repeat(tmp_path):
+    (tmp_path/'records').mkdir();ledger=task.Ledger(tmp_path,rows(),'hash');calls=[]
+    def read(r,end):calls.append(r);raise UIExhausted('own_text_read',3,UIFieldUnavailable('unknown_first_body'))
+    status=task.run_queue(rows(),ledger,fake_budget(),read,allow_local_failure=lambda e:True)
+    assert status=='pilot_unresolved' and len(calls)==1 and len(ledger.results)==1
+    assert not (tmp_path/'first-success.json').exists()
+    assert task.run_queue(rows(),ledger,fake_budget(),read,allow_local_failure=lambda e:True)=='pilot_unresolved' and len(calls)==1
+
+
+def test_resume_restores_gate_from_durable_first_read_without_ui_replay(tmp_path):
+    (tmp_path/'records').mkdir();ledger=task.Ledger(tmp_path,rows(),'hash');ledger.commit(value(0));calls=[]
+    task.run_queue(rows(),ledger,fake_budget(),lambda r,d:(calls.append(r['key']['source_message_id']) or value(int(r['key']['source_message_id']))),allow_local_failure=lambda e:False)
+    assert calls==['1','2'] and (tmp_path/'first-success.json').exists()
+    assert task.run_queue(rows(),ledger,fake_budget(),lambda *args:pytest.fail('completed UI must not repeat'),allow_local_failure=lambda e:False)=='queue_finished'
