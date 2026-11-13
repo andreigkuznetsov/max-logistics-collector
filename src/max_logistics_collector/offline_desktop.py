@@ -249,13 +249,18 @@ def make_window(projection, controller=None):
             dialog.setWindowTitle('Полный текст и источник')
             dialog.resize(800, 600)
             layout = QVBoxLayout(dialog)
-            label = QLabel(f'Дата сообщения: {entry.message_date} · {entry.message_time} · '
-                           f'{version.author_name or "Автор неизвестен"}')
+            label = QLabel(f'Дата сообщения: {entry.message_date} · {entry.message_time}')
+            label.setObjectName('messageTimestamp')
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
+            author = QLabel('Автор: ' + (version.author_name or 'не установлен'))
+            author.setObjectName('messageAuthor')
+            author.setTextFormat(Qt.TextFormat.PlainText)
+            author.setWordWrap(True)
+            layout.addWidget(author)
             flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')
-            description = (entry.reason_text if entry.reasons else
+            description = ('Причина уточнения: '+entry.reason_text if entry.reasons else
                 'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else
                 'Строгий номер проверен по сохранённой дате и справочнику')
             status = QLabel(flight + '\n' + description)
@@ -299,6 +304,7 @@ def make_window(projection, controller=None):
             buttons.addStretch()
             layout.addLayout(buttons)
             close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            close.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть')
             close.rejected.connect(dialog.reject)
             layout.addWidget(close)
             dialog.exec()
