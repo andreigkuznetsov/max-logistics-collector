@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "source": "Согласование пользователя 13.11.2026",
+  "groups": [
+    {
+      "country": {
+        "code": "KZ",
+        "name": "Казахстан"
+      },
+      "region": {
+        "code": "ALA",
+        "name": "Алматы"
+      },
+      "terminals": [
+        {
+          "code": "PWQ",
+          "name": "Павлодар"
+        },
+        {
+          "code": "KOV",
+          "name": "Кокшетау"
+        },
+        {
+          "code": "PLX",
+          "name": "Семей"
+        },
+        {
+          "code": "URA",
+          "name": "Уральск"
+        },
+        {
+          "code": "KZO",
+          "name": "Кызылорда"
+        },
+        {
+          "code": "DMB",
+          "name": "Тараз"
+        },
+        {
+          "code": "PPK",
+          "name": "Петропавловск"
+        },
+        {
+          "code": "TSE",
+          "name": "Астана"
+        },
+        {
+          "code": "ALA",
+          "name": "Алматы"
+        },
+        {
+          "code": "AKX",
+          "name": "Актобе"
+        },
+        {
+          "code": "KGF",
+          "name": "Караганда"
+        },
+        {
+          "code": "GUY",
+          "name": "Атырау"
+        },
+        {
+          "code": "CIT",
+          "name": "Шымкент"
+        },
+        {
+          "code": "SCO",
+          "name": "Актау"
+        },
+        {
+          "code": "KSN",
+          "name": "Костанай"
+        },
+        {
+          "code": "UKK",
+          "name": "Усть-Каменогорск"
+        },
+        {
+          "code": "DZN",
+          "name": "Жезказган"
+        },
+        {
+          "code": "TDK",
+          "name": "Талдыкорган"
+        },
+        {
+          "code": "EKB",
+          "name": "Экибастуз"
+        },
+        {
+          "code": "BXH",
+          "name": "Балхаш"
+        },
+        {
+          "code": "AKS",
+          "name": "Аксай"
+        },
+        {
+          "code": "HSA",
+          "name": "Туркестан"
+        }
+      ]
+    },
+    {
+      "country": {
+        "code": "BY",
+        "name": "Беларусь"
+      },
+      "region": {
+        "code": "BY1",
+        "name": "Минск"
+      },
+      "terminals": [
+        {
+          "code": "GME",
+          "name": "Гомель"
+        },
+        {
+          "code": "MVQ",
+          "name": "Могилев"
+        },
+        {
+          "code": "BQT",
+          "name": "Брест"
+        },
+        {
+          "code": "VTB",
+          "name": "Витебск"
+        },
+        {
+          "code": "GNA",
+          "name": "Гродно"
+        },
+        {
+          "code": "MSQ",
+          "name": "Минск"
+        },
+        {
+          "code": "PIN",
+          "name": "Пинск"
+        },
+        {
+          "code": "ORS",
+          "name": "Орша"
+        },
+        {
+          "code": "MOZ",
+          "name": "Мозырь"
+        },
+        {
+          "code": "BOV",
+          "name": "Борисов"
+        },
+        {
+          "code": "MLD",
+          "name": "Молодечно"
+        },
+        {
+          "code": "LDA",
+          "name": "Лида"
+        },
+        {
+          "code": "SOK",
+          "name": "Солигорск"
+        },
+        {
+          "code": "POL",
+          "name": "Полоцк"
+        },
+        {
+          "code": "BRN",
+          "name": "Барановичи"
+        },
+        {
+          "code": "BBK",
+          "name": "Бобруйск"
+        }
+      ]
+    },
+    {
+      "country": {
+        "code": "AM",
+        "name": "Армения"
+      },
+      "region": {
+        "code": "ARM",
+        "name": "Армения"
+      },
+      "terminals": [
+        {
+          "code": "EVN",
+          "name": "Ереван"
+        }
+      ]
+    },
+    {
+      "country": {
+        "code": "KG",
+        "name": "Кыргызстан"
+      },
+      "region": {
+        "code": "BK",
+        "name": "Бишкек"
+      },
+      "terminals": [
+        {
+          "code": "FRU",
+          "name": "Бишкек"
+        },
+        {
+          "code": "OSS",
+          "name": "Ош"
+        }
+      ]
+    }
+  ]
+}

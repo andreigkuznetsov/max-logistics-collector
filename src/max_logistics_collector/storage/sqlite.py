@@ -19,7 +19,7 @@ from .errors import (
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
 from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION, REPLY_DDL, REPLY_SCHEMA_VERSION
-from .schema import CASE_DDL, CASE_SCHEMA_VERSION, FLIGHT_DDL, FLIGHT_SCHEMA_VERSION, EXCLUSION_DDL, EXCLUSION_SCHEMA_VERSION
+from .schema import CASE_DDL, CASE_SCHEMA_VERSION, FLIGHT_DDL, FLIGHT_SCHEMA_VERSION, EXCLUSION_DDL, EXCLUSION_SCHEMA_VERSION, DIRECTORY_DDL, DIRECTORY_SCHEMA_VERSION, STRUCTURE_DDL, STRUCTURE_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
     _nonempty, _utc, _utc_text,
@@ -48,7 +48,7 @@ def _schema(connection: sqlite3.Connection) -> list[tuple]:
     ).fetchall()
 
 
-@lru_cache(maxsize=7)
+@lru_cache(maxsize=9)
 def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
     connection = sqlite3.connect(":memory:", autocommit=True)
     try:
@@ -59,7 +59,9 @@ def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
             REPLY_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL,
             CASE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL,
             FLIGHT_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+FLIGHT_DDL,
-            EXCLUSION_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL}
+            EXCLUSION_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL,
+            DIRECTORY_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL+DIRECTORY_DDL,
+            STRUCTURE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL+DIRECTORY_DDL+STRUCTURE_DDL}
         for statement in statements[version]:
             connection.execute(statement)
         return _schema(connection)
@@ -73,7 +75,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION) or actual != _expected_schema(version):
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION, DIRECTORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -224,7 +226,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (CASE_SCHEMA_VERSION,FLIGHT_SCHEMA_VERSION,EXCLUSION_SCHEMA_VERSION):return
+            if version in (CASE_SCHEMA_VERSION,FLIGHT_SCHEMA_VERSION,EXCLUSION_SCHEMA_VERSION,DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION):return
             if version!=REPLY_SCHEMA_VERSION:raise UnsupportedSchemaError('Требуется явное расширение до v4.')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
                 raise RunStateError('Перед расширением схемы завершите активный запуск.')
@@ -236,7 +238,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version = self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION):
+            if version in (FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION, DIRECTORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION):
                 return
             if version != CASE_SCHEMA_VERSION:
                 raise UnsupportedSchemaError('Для исправлений требуется подготовленная копия v5.')
@@ -251,7 +253,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version = self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version == EXCLUSION_SCHEMA_VERSION:
+            if version in (EXCLUSION_SCHEMA_VERSION,DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION):
                 return
             if version != FLIGHT_SCHEMA_VERSION:
                 raise UnsupportedSchemaError('Для исключений требуется подготовленная копия v7.')
@@ -287,6 +289,65 @@ class Store:
         return undo(self, key, reason=reason, operation_key=operation_key,
                     source_revision=source_revision, expected_decision=expected_decision,
                     actor=actor, target_kind='exclude')
+
+    def _enable_terminal_directory(self):
+        with self._write():
+            _check_schema(self._connection)
+            version=self._connection.execute('PRAGMA user_version').fetchone()[0]
+            if version in (DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION):return
+            if version!=EXCLUSION_SCHEMA_VERSION:
+                raise UnsupportedSchemaError('Для справочника требуется отдельная подготовленная копия v8.')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
+                raise RunStateError('Сначала завершите активный запуск.')
+            for statement in DIRECTORY_DDL:self._connection.execute(statement)
+            self._connection.execute('PRAGMA user_version=9')
+            _check_schema(self._connection)
+            from .directory import validate
+            validate(self)
+            from .flight_decisions import validate as validate_flights
+            validate_flights(self)
+
+    def _enable_catalog_structure(self):
+        with self._write():
+            _check_schema(self._connection)
+            version=self._connection.execute('PRAGMA user_version').fetchone()[0]
+            if version==10:return
+            if version!=9:raise UnsupportedSchemaError('Для структуры нужна подготовленная отдельная копия v9.')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():raise RunStateError('Сначала завершите активный запуск.')
+            for statement in STRUCTURE_DDL:self._connection.execute(statement)
+            self._connection.execute('PRAGMA user_version=10')
+            from .structure import initialize
+            initialize(self)
+            _check_schema(self._connection)
+
+    def preview_catalog_baseline(self,bundle):
+        from .structure import baseline_plan
+        with self._read():return baseline_plan(self,bundle)
+
+    def apply_catalog_baseline(self,plan,*,confirmation):
+        from .structure import apply_baseline
+        return apply_baseline(self,plan,confirmation)
+
+    def change_terminal_membership(self,**values):
+        from .structure import change_membership
+        return change_membership(self,**values)
+
+    def terminal_directory_snapshot(self):
+        from .directory import snapshot,validate
+        with self._read():
+            validate(self)
+            return snapshot(self)
+
+    def known_terminal_codes(self):
+        from .directory import known_codes
+        with self._read():return known_codes(self)
+
+    def add_directory_terminal(self, **values):
+        if self._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+            from .structure import add_terminal
+            return add_terminal(self,**values)
+        from .directory import add
+        return add(self,**values)
 
     def flight_decision_snapshot(self):
         from .flight_decisions import snapshot

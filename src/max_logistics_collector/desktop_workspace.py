@@ -73,8 +73,8 @@ class DesktopSession:
             if enable_cases:
                 self.store.enable_cases(self.workspace/('before-cases-'+str(uuid4())+'.sqlite3'))
             self.schema_version=self.store._connection.execute('PRAGMA user_version').fetchone()[0]
-            if self.schema_version not in (4,5,7,8):raise CaseError('Окно поддерживает снимки v4/v5/v7/v8; сначала выполните явные прежние миграции.')
-            self.enabled=self.schema_version in (5,7,8)
+            if self.schema_version not in (4,5,7,8,9,10):raise CaseError('Окно поддерживает снимки v4/v5/v7/v8/v9/v10; сначала выполните явные прежние миграции.')
+            self.enabled=self.schema_version in (5,7,8,9,10)
             if verification is not None:
                 if not verification_sha256 or digest(verification)!=verification_sha256:raise CaseError('Хеш файла сверки не подтверждён.')
                 values=json.loads(Path(verification).read_text(encoding='utf8'))

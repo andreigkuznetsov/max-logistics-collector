@@ -14,6 +14,7 @@ class OfflineSnapshot:
     terminal_codes: frozenset[str]
     sha256: str
     decisions: dict | None = None
+    directory: dict | None = None
 
 
 def read_saved(workspace):
@@ -39,7 +40,8 @@ def read_saved(workspace):
         store._connection.execute('PRAGMA query_only=ON')
         before = (database.stat().st_size, database.stat().st_mtime_ns, digest(database))
         messages = tuple(store.get_message(key) for key in store.list_message_keys())
-        codes = frozenset(t.code for t in store.list_terminals())
+        codes = store.known_terminal_codes()
+        directory = store.terminal_directory_snapshot()
         decisions = store.flight_decision_snapshot()
         if any(message is None for message in messages):
             raise ValueError('missing_saved_message')
@@ -47,4 +49,4 @@ def read_saved(workspace):
             raise ValueError('offline_database_changed_during_read')
     if before != (database.stat().st_size, database.stat().st_mtime_ns, digest(database)):
         raise ValueError('offline_database_changed_on_close')
-    return OfflineSnapshot(messages, codes, before[2], decisions)
+    return OfflineSnapshot(messages, codes, before[2], decisions, directory)
