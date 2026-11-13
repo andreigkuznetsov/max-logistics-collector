@@ -233,3 +233,33 @@ CASE_DDL = (
         after_json TEXT NOT NULL CHECK(json_valid(after_json) AND json_type(after_json)='object')
     ) STRICT""",
 )
+
+# Version 6 belongs to the unmerged case-split prototype and is not accepted.
+FLIGHT_SCHEMA_VERSION = 7
+FLIGHT_TABLES = ('flight_decisions', 'flight_decision_state')
+FLIGHT_DDL = (
+    """CREATE TABLE flight_decisions (
+        id INTEGER PRIMARY KEY,
+        operation_key TEXT NOT NULL UNIQUE,
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        source_revision INTEGER NOT NULL,
+        recorded_at TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('apply','undo')),
+        actor TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 255),
+        number TEXT,
+        undo_of INTEGER UNIQUE REFERENCES flight_decisions(id),
+        request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+        basis_json TEXT NOT NULL CHECK(json_valid(basis_json)),
+        before_json TEXT NOT NULL CHECK(json_valid(before_json)),
+        after_json TEXT NOT NULL CHECK(json_valid(after_json)),
+        FOREIGN KEY(message_id,source_revision) REFERENCES message_versions(message_id,revision),
+        CHECK((kind='undo')=(undo_of IS NOT NULL)),
+        CHECK((kind='apply')=(number IS NOT NULL))
+    ) STRICT""",
+    """CREATE TABLE flight_decision_state (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+        revision INTEGER NOT NULL REFERENCES flight_decisions(id),
+        active_id INTEGER REFERENCES flight_decisions(id)
+    ) STRICT""",
+)

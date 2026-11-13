@@ -126,5 +126,8 @@ def validate_history(connection):
         if schema_version >= 5:
             from .cases import validate as validate_cases
             validate_cases(store)
+        if schema_version == 7:
+            from .flight_decisions import validate as validate_flights
+            validate_flights(store)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         raise StorageError('Invalid stored application representation') from exc
