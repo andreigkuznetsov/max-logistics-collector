@@ -39,10 +39,9 @@ def read_saved(workspace):
             raise ValueError('registration_outside_offline_workspace')
         store._connection.execute('PRAGMA query_only=ON')
         before = (database.stat().st_size, database.stat().st_mtime_ns, digest(database))
-        messages = tuple(store.get_message(key) for key in store.list_message_keys())
-        codes = store.known_terminal_codes()
-        directory = store.terminal_directory_snapshot()
-        decisions = store.flight_decision_snapshot()
+        state=store.saved_flight_snapshot()
+        messages=state.messages;codes=state.terminal_codes
+        directory=state.directory;decisions=state.decisions
         if any(message is None for message in messages):
             raise ValueError('missing_saved_message')
         if before != (database.stat().st_size, database.stat().st_mtime_ns, digest(database)):

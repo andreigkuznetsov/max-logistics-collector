@@ -58,3 +58,12 @@ class ObservationRecord:
     result: str
     effective_revision: int
     conflicts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FlightSnapshot:
+    """Messages, decisions and directory detached from one SQLite read transaction."""
+    messages: tuple[MessageRecord, ...]
+    terminal_codes: frozenset[str]
+    decisions: dict
+    directory: dict
