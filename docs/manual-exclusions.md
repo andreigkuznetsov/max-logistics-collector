@@ -129,3 +129,14 @@ undo использовал expected=None вместо активного иск
 Среда: Windows10 x64, Python3.14.10, Qt6.11.3; WindowsServer не проверялся.
 Normal1280×820, small780×540 и maximize проверены на настоящих окнах.
 Внешние открытия подменены, MAX/новый сбор не запускались.
+
+## Независимые frozen проверки
+
+На b784169df06a80c36097aed17fbc275164ad6768 отдельные независимые субагенты выполнили
+36 собственных domain/native Qt сценариев PR-review и12 системных сценариев.
+Полные отчёты: [PR-review](https://github.com/andreigkuznetsov/max-logistics-collector/pull/103#issuecomment-6845346921),
+[общий аудит102](https://github.com/andreigkuznetsov/max-logistics-collector/issues/102#issuecomment-6845400544).
+Новых дефектов исполнения не выявлено; DOC102-1 в текущем плане исправляется
+документационной дельтой. Финальное exact-SHA заключение и применимость неизменных
+результатов фиксируются в [итоге102](https://github.com/andreigkuznetsov/max-logistics-collector/issues/102#issuecomment-6845400927).
+Чужие выполнения не прибавляются к79 авторским как единый fresh full suite.

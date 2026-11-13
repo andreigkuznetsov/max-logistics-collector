@@ -2,6 +2,33 @@
 
 ## Текущий этап #29: ручные исключения, v8 — 13.11.2026
 
+Функциональный [PR103](https://github.com/andreigkuznetsov/max-logistics-collector/pull/103)
+фактически связан с29 через Development; merge/закрытие не выполнялись. Первичный
+проверенный head **b784169df06a80c36097aed17fbc275164ad6768**:
+
+- Независимый `/root/exclusion103_review`, fork:none, в реализации не участвовал:
+  [полный PR-review](https://github.com/andreigkuznetsov/max-logistics-collector/pull/103#issuecomment-6845346921),
+ 36 различных собственных успешных domain/native Qt сценариев; промежуточный
+  отказ его doubleclick-стенда сохранён/разобран, адресный повтор прошёл.
+- Независимый `/root/exclusion102_system`, fork:none, в реализации не участвовал:
+  [полный общий системный отчёт102](https://github.com/andreigkuznetsov/max-logistics-collector/issues/102#issuecomment-6845400544),
+  весь рабочий код70 модулей:57 exact reuse100 и13 заново,6 controls unchanged,
+ 12 собственных migration/fault/B5/recovery/backup/restore/gate сценариев прошли.
+ 76 hashes/blobs сохранены. Прежние результаты не объявлены свежими.
+- Новых runtime/data-loss блокеров не найдено. DOC102-1/P2: устаревшие текущие
+  строки плана наb784. Исправление ограничено документацией в последующем коммите;
+  новый SHA требует адресной независимой применимости обоих проверяющих.
+- Оба первоначальных frozen-раунда завершены, реальный статус completed подтверждён;
+  инструмента удаления агента нет, удаление не заявляется. Дальнейшая exact-SHA
+  перепроверка — отдельное задание тем же независимым проверяющим.
+
+Окончательный проверенный SHA, закрытие DOC102-1 и актуальный статус кандидата
+публикуются в [итоговой регистрации102](https://github.com/andreigkuznetsov/max-logistics-collector/issues/102#issuecomment-6845400927)
+и PR103. Эта ссылка отделяет фактическое положительное заключение на новый commit
+от первичного замечанияb784; отсутствие итогового отчёта не заменяется обещанием.
+Кандидат не main: до его merge текущий main-счётчик поc879 остаётся1.
+
+
 Фактическая база main **9306923e5667b48e98f501a666de5b72c0213b1a**. Последний завершённый
 общий checked baseline #100 — **c879400c368bed6478014c9a87938e44b05ae565**
 ([полный итог](https://github.com/andreigkuznetsov/max-logistics-collector/issues/100#issuecomment-6844215663)).
