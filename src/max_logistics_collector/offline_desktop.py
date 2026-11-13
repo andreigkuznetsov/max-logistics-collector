@@ -5,7 +5,7 @@ import sys
 from .offline_snapshot import read_saved
 
 
-def make_window(projection, controller=None, *, directory=None):
+def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None):
     from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
     from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence
     from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -67,7 +67,14 @@ def make_window(projection, controller=None, *, directory=None):
             heading.addWidget(title); heading.addStretch()
             self.catalog_button=QPushButton('Справочник терминалов')
             self.catalog_button.setObjectName('openTerminalDirectory')
-            heading.addWidget(self.catalog_button);layout.addLayout(heading)
+            heading.addWidget(self.catalog_button)
+            self.export_button=QPushButton('Выгрузить Excel');self.export_button.setObjectName('exportExcel')
+            self.export_button.setToolTip('Весь сохранённый набор: поиск и выбранная вкладка не ограничивают выгрузку')
+            loader=controller.saved_snapshot if controller else snapshot_loader
+            self.export_button.setVisible(loader is not None)
+            from .excel_dialog import export_current
+            self.export_button.clicked.connect(lambda:export_current(self,loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory))
+            heading.addWidget(self.export_button);layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
             self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + len(projection.excluded) + projection.not_included} · '
@@ -239,8 +246,9 @@ def make_window(projection, controller=None, *, directory=None):
             codes=unknown_codes(entry,{r['code'] for r in self.directory_snapshot['entries']})
             if codes:make_add_dialog(self,controller,self.load_projection,codes=codes,source_entry=entry).exec()
 
-        def load_projection(self, value):
-            if controller:self.directory_snapshot=controller.directory()
+        def load_projection(self, value, *, directory=None):
+            if directory is not None:self.directory_snapshot=directory
+            elif controller:self.directory_snapshot=controller.directory()
             self.rows = (value.accepted, value.clarification, value.excluded)
             for index, name in enumerate(('Принятые', 'Требуют уточнения', 'Исключённые вручную')):
                 self.tabs.setTabText(index, f'{name} ({len(self.rows[index])})')
@@ -349,15 +357,16 @@ def main(argv=None):
     controller = None
     try:
         from PySide6.QtWidgets import QApplication
-        from .flight_corrections import CorrectionSession, project
+        from .flight_corrections import CorrectionSession, project_snapshot
         if args.edit_flights:
             controller = CorrectionSession(args.workspace, ui_offset=args.ui_offset)
             projection = controller.projection()
         else:
             saved = read_saved(args.workspace)
-            projection = project(saved.messages, saved.terminal_codes, saved.decisions, ui_offset=args.ui_offset,directory=saved.directory)
+            projection = project_snapshot(saved,ui_offset=args.ui_offset)
         app = QApplication.instance() or QApplication(sys.argv[:1])
-        window = make_window(projection, controller, directory=saved.directory if controller is None else None)
+        window = make_window(projection, controller, directory=saved.directory if controller is None else None,
+            snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace)
         window.show()
         return app.exec()
     except ImportError:

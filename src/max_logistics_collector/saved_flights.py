@@ -119,6 +119,17 @@ def message_clock(version, ui_offset=None):
 
 
 @dataclass(frozen=True)
+class TerminalAtDate:
+    code: str
+    name: str | None
+    country: str | None
+    country_code: str | None
+    region: str | None
+    division: str | None
+    confirmed: bool
+
+
+@dataclass(frozen=True)
 class SavedFlight:
     record: object
     fragments: tuple[str, ...]
@@ -132,6 +143,7 @@ class SavedFlight:
     exclusion: dict | None = None
     organization_note: str = ''
     organization_confirmed: bool = False
+    route: tuple[TerminalAtDate, ...] = ()
 
     @property
     def key(self):

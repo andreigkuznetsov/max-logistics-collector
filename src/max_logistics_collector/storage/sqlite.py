@@ -367,6 +367,23 @@ class Store:
         return undo(self, key, reason=reason, operation_key=operation_key,
                     source_revision=source_revision, expected_decision=expected_decision, actor=actor)
 
+    def saved_flight_snapshot(self):
+        """One consistent, read-only state for both the offline UI and export."""
+        from .records import FlightSnapshot
+        from .directory import known_codes,snapshot as directory_snapshot,validate
+        from .flight_decisions import snapshot as decision_snapshot
+        with self._read():
+            messages=[]
+            cursor=self._connection.execute('SELECT * FROM messages ORDER BY id')
+            for row in cursor.fetchall():
+                values=self._record_values(cursor,row,('first_seen_at','last_seen_at','last_present_at'))
+                versions=self._version_records(self._connection.execute(
+                    'SELECT * FROM message_versions WHERE message_id=? ORDER BY revision DESC LIMIT 1',(values['id'],)))
+                if not versions:raise StorageError('У сообщения отсутствует текущая версия.')
+                messages.append(MessageRecord(**values,current_version=versions[0]))
+            validate(self)
+            return FlightSnapshot(tuple(messages),known_codes(self),decision_snapshot(self),directory_snapshot(self))
+
     def list_message_keys(self):
         with self._read():
             return [MessageKey(*r) for r in self._connection.execute(

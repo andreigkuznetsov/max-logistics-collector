@@ -43,14 +43,14 @@ def project(messages, codes, decisions, *, ui_offset=None, directory=None):
             else:
                 rows[key] = replace(row,reasons=(),flight_date=checked.flight_date,**overlay)
     if directory is not None:
-        from .storage.directory import membership
+        from .storage.directory import terminal_at
         from .saved_flights import STRICT
-        lookup={entry['code']:entry for entry in directory['entries']}
         for key,row in rows.items():
             if not row.accepted:continue
             match=STRICT.fullmatch(row.number_text)
-            confirmed=bool(match) and all(membership(lookup.get(match[name]),row.flight_date) for name in ('departure','arrival'))
-            rows[key]=replace(row,organization_confirmed=confirmed,organization_note=
+            route=tuple(terminal_at(directory,match[name],row.flight_date) for name in ('departure','arrival')) if match else ()
+            confirmed=bool(route) and all(t.confirmed for t in route)
+            rows[key]=replace(row,route=route,organization_confirmed=confirmed,organization_note=
                 'Историческая принадлежность подтверждена' if confirmed else
                 'Принадлежность не определена; входит в общий итог, без распределения по регионам')
     excluded = tuple(row for row in rows.values() if row.exclusion and not row.reasons)
@@ -66,6 +66,10 @@ def project(messages, codes, decisions, *, ui_offset=None, directory=None):
         skipped[reason] -= 1
     return SavedFlights(accepted,clarification,base.not_included-len(extra),
                         {key:value for key,value in skipped.items() if value},excluded)
+
+
+def project_snapshot(state,*,ui_offset=None):
+    return project(state.messages,state.terminal_codes,state.decisions,ui_offset=ui_offset,directory=state.directory)
 
 
 class CorrectionSession(DesktopSession):
@@ -86,9 +90,11 @@ class CorrectionSession(DesktopSession):
         value = entry.correction or entry.exclusion
         return value['decision_id'] if value else None
 
+    def saved_snapshot(self):
+        return self.store.saved_flight_snapshot()
+
     def projection(self):
-        messages = self.messages()
-        return project(messages,self.store.known_terminal_codes(),self.store.flight_decision_snapshot(),ui_offset=self.ui_offset,directory=self.directory())
+        return project_snapshot(self.saved_snapshot(),ui_offset=self.ui_offset)
 
     @property
     def can_add_terminal(self):

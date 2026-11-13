@@ -37,7 +37,7 @@ def test_reopen_quote_own_reply_duplicate_observation_and_cases_do_not_change_ro
 
 
 def test_query_only_enforced_during_public_reads(saved_copy, monkeypatch):
-    original = _ManagedStore.list_message_keys
+    original = _ManagedStore.saved_flight_snapshot
     attempts = []
     def inspect(store):
         assert store._connection.execute('PRAGMA query_only').fetchone() == (1,)
@@ -45,7 +45,7 @@ def test_query_only_enforced_during_public_reads(saved_copy, monkeypatch):
             store._connection.execute("DELETE FROM messages")
         attempts.append(True)
         return original(store)
-    monkeypatch.setattr(_ManagedStore, 'list_message_keys', inspect)
+    monkeypatch.setattr(_ManagedStore, 'saved_flight_snapshot', inspect)
     assert len(read_saved(saved_copy[1]).messages) == 19 and attempts == [True]
 
 

@@ -145,6 +145,22 @@ def membership(entry,flight_date):
     return entry['effective_from']<=day
 
 
+def terminal_at(directory,code,flight_date):
+    """Resolve display metadata using the same historical admission as the UI."""
+    from ..saved_flights import TerminalAtDate
+    entry=next((r for r in directory['entries'] if r['code']==code),None)
+    if entry is None:return TerminalAtDate(code,None,None,None,None,None,False)
+    confirmed=membership(entry,flight_date);region=division=None
+    if confirmed:
+        if 'periods' in entry:
+            from .structure import _period_at,_period_context
+            period=_period_at(entry,flight_date);context=_period_context(directory,entry,period)
+            region=context['regions'][period['region_code']]['name']
+            if period['division_code'] is not None:division=context['divisions'][period['division_code']]['name']
+        else:region=entry['region'];division=entry['division']
+    return TerminalAtDate(code,entry['name'],entry['country'],entry.get('country_code'),region,division,confirmed)
+
+
 def add(store,*,operation_key,actor='local-user',**values):
     req=request(**values);actor=_text(actor,'Не указан автор операции.',200)
     try:
