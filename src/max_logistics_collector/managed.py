@@ -83,6 +83,10 @@ class _ManagedStore(Store):
         """Explicit v5→v7; verified native backup precedes the first schema write."""
         return self._verified_migration(backup_path, self._enable_flight_decisions, timeout=timeout)
 
+    def enable_flight_exclusions(self, backup_path, *, timeout=30.0):
+        """Explicit v7→v8 with verified backup; never on normal open."""
+        return self._verified_migration(backup_path, self._enable_flight_exclusions, timeout=timeout)
+
     def _verified_migration(self, backup_path, migrate, *, timeout):
         self._check_active()
         from .backup import _Deadline, _owned_connection

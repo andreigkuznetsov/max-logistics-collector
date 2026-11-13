@@ -2,20 +2,21 @@
 from dataclasses import replace
 
 from .desktop_workspace import DesktopSession
-from .saved_flights import classify, SavedFlight, SavedFlights, identity, message_clock, offset_value
+from .saved_flights import classify, SavedFlight, SavedFlights, identity, message_clock, offset_value, candidate_fragments
 from .storage.flight_decisions import checked_number, DecisionError
 
 
 def project(messages, codes, decisions, *, ui_offset=None):
     base = classify(messages, codes, ui_offset=ui_offset)
     rows = {row.key: row for row in (*base.accepted, *base.clarification)}
-    by_id = {r.id:r for r in messages}
-    events = {d['id']:d for d in decisions['history']}
+    base_keys = set(rows)
+    by_id = {record.id: record for record in messages}
+    events = {event['id']: event for event in decisions['history']}
     for mid, state in decisions['states'].items():
         record = by_id.get(mid)
-        if record is None or record.current_version.availability == 'deleted_confirmed':
+        if record is None:
             continue
-        history = tuple(d for d in decisions['history'] if d['message_id']==mid)
+        history = tuple(event for event in decisions['history'] if event['message_id']==mid)
         key = identity(record); row = rows.get(key)
         active = events.get(state['active_id'])
         if active is None:
@@ -24,30 +25,36 @@ def project(messages, codes, decisions, *, ui_offset=None):
             continue
         if row is None:
             _,day,time = message_clock(record.current_version,ui_offset)
-            row = SavedFlight(record,(),(),None,day,time)
-        correction = active['after']
+            row = SavedFlight(record,candidate_fragments(record.current_version.text or ''),(),None,day,time)
+        is_excluded = active['kind']=='exclude'
+        overlay = dict(correction=None if is_excluded else active['after'],
+                       exclusion=active['after'] if is_excluded else None, history=history)
         if record.current_version.revision != active['source_revision']:
             rows[key] = replace(row,reasons=tuple(dict.fromkeys(('decision_stale',*row.reasons))),
-                                flight_date=None,correction=correction,history=history)
-            continue
-        try:
-            checked = checked_number(record,active['number'],codes,ui_offset)
-        except DecisionError as error:
-            rows[key] = replace(row,reasons=('decision_invalid',),flight_date=None,
-                                correction=correction,history=history,decision_note=str(error))
+                                flight_date=None,**overlay)
+        elif is_excluded:
+            rows[key] = replace(row,reasons=(),flight_date=None,**overlay)
         else:
-            rows[key] = replace(row,reasons=(),flight_date=checked.flight_date,
-                                correction=correction,history=history)
+            try:
+                checked = checked_number(record,active['number'],codes,ui_offset)
+            except DecisionError as error:
+                rows[key] = replace(row,reasons=('decision_invalid',),flight_date=None,
+                                    decision_note=str(error),**overlay)
+            else:
+                rows[key] = replace(row,reasons=(),flight_date=checked.flight_date,**overlay)
+    excluded = tuple(row for row in rows.values() if row.exclusion and not row.reasons)
     accepted = tuple(row for row in rows.values() if row.accepted)
-    clarification = tuple(row for row in rows.values() if not row.accepted)
-    # An active stale decision can retain a row that no longer has an own candidate.
-    included_extra = len(rows)-len(base.accepted)-len(base.clarification)
+    clarification = tuple(row for row in rows.values() if row.reasons)
+    # Retain stale manual decisions even if the new source has no own candidate.
     skipped = dict(base.not_included_reasons)
-    for key in rows:
-        if not any(r.key==key for r in (*base.accepted,*base.clarification)):
-            reason = 'text_unavailable' if rows[key].record.current_version.text is None else 'no_candidate'
-            skipped[reason] = skipped.get(reason,0)-1
-    return SavedFlights(accepted,clarification,base.not_included-included_extra,{k:v for k,v in skipped.items() if v})
+    extra = set(rows)-base_keys
+    for key in extra:
+        version = rows[key].record.current_version
+        reason = ('deleted_confirmed' if version.availability=='deleted_confirmed' else
+                  'text_unavailable' if version.text is None else 'no_candidate')
+        skipped[reason] -= 1
+    return SavedFlights(accepted,clarification,base.not_included-len(extra),
+                        {key:value for key,value in skipped.items() if value},excluded)
 
 
 class CorrectionSession(DesktopSession):
@@ -55,9 +62,18 @@ class CorrectionSession(DesktopSession):
         offset_value(ui_offset)
         super().__init__(workspace)
         self.ui_offset = ui_offset
-        if self.schema_version != 7:
+        if self.schema_version not in (7,8):
             self.close()
-            raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7.')
+            raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7/v8.')
+
+    @property
+    def can_exclude(self):
+        return self.schema_version == 8
+
+    @staticmethod
+    def _expected(entry):
+        value = entry.correction or entry.exclusion
+        return value['decision_id'] if value else None
 
     def projection(self):
         messages = self.messages()
@@ -66,14 +82,26 @@ class CorrectionSession(DesktopSession):
     def apply(self, entry, number, reason, operation_key):
         result = self.store.correct_flight(self._key(entry),number,reason=reason,operation_key=operation_key,
             source_revision=entry.record.current_version.revision,
-            expected_decision=entry.correction['decision_id'] if entry.correction else None,
+            expected_decision=self._expected(entry),
             ui_offset=self.ui_offset)
         return self.projection(),result
 
     def undo(self, entry, reason, operation_key):
         result = self.store.undo_flight_correction(self._key(entry),reason=reason,operation_key=operation_key,
             source_revision=entry.record.current_version.revision,
-            expected_decision=entry.correction['decision_id'] if entry.correction else None)
+            expected_decision=self._expected(entry))
+        return self.projection(),result
+
+    def exclude(self, entry, reason, operation_key):
+        result = self.store.exclude_flight(self._key(entry),reason=reason,operation_key=operation_key,
+            source_revision=entry.record.current_version.revision,
+            expected_decision=self._expected(entry),ui_offset=self.ui_offset)
+        return self.projection(),result
+
+    def undo_exclusion(self, entry, reason, operation_key):
+        result = self.store.undo_flight_exclusion(self._key(entry),reason=reason,operation_key=operation_key,
+            source_revision=entry.record.current_version.revision,
+            expected_decision=self._expected(entry))
         return self.projection(),result
 
     @staticmethod

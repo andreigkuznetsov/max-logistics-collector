@@ -2,15 +2,17 @@
 from uuid import uuid4
 
 
-def make_dialog(parent, entry, controller, refreshed, *, undo=False):
+def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=False):
     from PySide6.QtCore import Qt, QUrl, QObject, QEvent
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
         QTextEdit, QLineEdit, QComboBox, QPushButton, QDialogButtonBox, QApplication)
 
     dialog = QDialog(parent)
-    dialog.setObjectName('undoFlightDialog' if undo else 'correctFlightDialog')
-    dialog.setWindowTitle('Отменить исправление' if undo else 'Исправить номер рейса')
+    dialog.setObjectName(('undoExclusionDialog' if undo else 'excludeFlightDialog') if exclude else
+                         ('undoFlightDialog' if undo else 'correctFlightDialog'))
+    dialog.setWindowTitle(('Отменить исключение' if undo else 'Не является номером рейса') if exclude else
+                          ('Отменить исправление' if undo else 'Исправить номер рейса'))
     dialog.resize(780, 680)
     layout = QVBoxLayout(dialog)
     label = QLabel('Дата сообщения: '+entry.message_date+' · '+entry.message_time)
@@ -32,7 +34,15 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
     source_buttons.addWidget(open_button); source_buttons.addWidget(copy_button)
     source_buttons.addWidget(copy_status); source_buttons.addStretch()
     layout.addLayout(source_buttons)
-    if undo:
+    candidate = None
+    if exclude:
+        layout.addWidget(QLabel('Предполагаемый номер в исходном тексте'))
+        candidate = QLineEdit('; '.join(entry.fragments)); candidate.setObjectName('candidateNumber')
+        candidate.setReadOnly(True); layout.addWidget(candidate)
+        note = QLabel(('После отмены прежнее решение будет проверено по текущей версии, дате и справочнику.'
+                       if undo else 'Подтвердите: эта запись не является номером рейса. Сообщение и история сохраняются.'))
+        number = None
+    elif undo:
         note = QLabel('Текущее исправление: '+entry.correction['number']+
             '\nПосле отмены прежнее решение будет проверено по текущей версии и справочнику.')
         number = None
@@ -57,7 +67,8 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
     error.setWordWrap(True); error.setStyleSheet('color:#a82b26'); layout.addWidget(error)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
     apply_button = buttons.button(QDialogButtonBox.StandardButton.Apply)
-    apply_button.setText('Отменить исправление' if undo else 'Применить')
+    apply_button.setText(('Отменить исключение' if undo else 'Исключить') if exclude else
+                         ('Отменить исправление' if undo else 'Применить'))
     apply_button.setObjectName('confirmDecision'); apply_button.setEnabled(False)
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
     buttons.rejected.connect(dialog.reject)
@@ -71,7 +82,10 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
     def confirm():
         apply_button.setEnabled(False); error.clear()
         try:
-            if undo:
+            if exclude:
+                action = controller.undo_exclusion if undo else controller.exclude
+                projection, receipt = action(entry, reason.text(), operation_key)
+            elif undo:
                 projection, receipt = controller.undo(entry, reason.text(), operation_key)
             else:
                 projection, receipt = controller.apply(entry, number.lineEdit().text(), reason.text(), operation_key)
@@ -94,9 +108,16 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False):
                 return True
             return False
     dialog._confirm_input = ConfirmInput(dialog)
-    for field in ([number, number.lineEdit(), reason] if number is not None else [reason]):
+    for field in ([number, number.lineEdit(), reason] if number is not None else
+                  [candidate, reason] if candidate is not None else [reason]):
         field.installEventFilter(dialog._confirm_input)
     return dialog
+
+
+def decision_text(value):
+    if value is None:
+        return 'исходное распознавание'
+    return 'Ручное исключение' if value.get('kind')=='exclude' else value['number']
 
 
 def history_text(entry):
@@ -106,11 +127,17 @@ def history_text(entry):
                      ' · версия сообщения '+str(entry.correction['source_revision']))
     else:
         lines.append('Действующего исправления нет.')
+    if entry.exclusion:
+        lines.append('Сохранённое ручное исключение · версия сообщения '+str(entry.exclusion['source_revision'])+
+                     '\nПричина: '+entry.exclusion_reason)
+    events = {event['id']:event for event in entry.history}
     for event in entry.history:
-        before = event['before']['number'] if event['before'] else 'исходное распознавание'
-        after = event['after']['number'] if event['after'] else 'исходное распознавание'
+        before = decision_text(event['before'])
+        after = decision_text(event['after'])
+        action = ('Исключение' if event['kind']=='exclude' else 'Применение' if event['kind']=='apply' else
+                  'Отмена исключения' if events[event['undo_of']]['kind']=='exclude' else 'Отмена исправления')
         lines.append(event['recorded_at']+' · '+event['actor']+' · '+
-                     ('Применение' if event['kind']=='apply' else 'Отмена')+
+                     action+
                      '\nИсходные кандидаты версии '+str(event['source_revision'])+': '+('; '.join(event['basis']['raw_fragments']) or 'нет')+
                      '\nДо: '+before+' → После: '+after+'\nПричина: '+event['reason'])
     return '\n\n'.join(lines)

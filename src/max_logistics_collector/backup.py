@@ -162,7 +162,7 @@ def _data_digest(connection, deadline):
     digest = hashlib.sha256()
     from .storage.schema import CATALOG_TABLES,REPLY_TABLES,CASE_TABLES,FLIGHT_TABLES
     version=connection.execute('PRAGMA user_version').fetchone()[0]
-    for table in _TABLES + (CATALOG_TABLES if version >= 3 else ()) + (REPLY_TABLES if version >= 4 else ()) + (CASE_TABLES if version >= 5 else ()) + (FLIGHT_TABLES if version == 7 else ()):
+    for table in _TABLES + (CATALOG_TABLES if version >= 3 else ()) + (REPLY_TABLES if version >= 4 else ()) + (CASE_TABLES if version >= 5 else ()) + (FLIGHT_TABLES if version in (7,8) else ()):
         deadline.check()
         digest.update(table.encode('ascii') + b'\0')
         cursor = connection.execute(f'SELECT * FROM {table} ORDER BY rowid')

@@ -56,7 +56,7 @@ def inspect_dialog(expected, opened, *, click_open=True):
 def test_tabs_counts_and_filter_belong_to_current_tab_only(window, app):
     w = window
     assert w.tabs.tabText(0) == 'Принятые (5)' and w.tabs.tabText(1) == 'Требуют уточнения (10)'
-    assert [t.rowCount() for t in w.tables] == [5, 10]
+    assert [t.rowCount() for t in w.tables] == [5, 10, 0]
     w.search.setText('OWN_REPLY')
     assert w.tables[0].rowCount() == 1 and w.tables[1].rowCount() == 10
     w.tabs.setCurrentIndex(1)
