@@ -156,6 +156,7 @@ def _workbook(book):
 def _save(book,path):
     """Use the existing text/readback contract; preserve literal CR on Windows XML."""
     from openpyxl import LXML
+    from openpyxl.utils.escape import unescape
     from .message_register import verify_workbook
     wb=_workbook(book)
     try:
@@ -167,10 +168,13 @@ def _save(book,path):
                 content=source.read(item.filename)
                 if item.filename.startswith('xl/worksheets/') and item.filename.endswith('.xml'):
                     if not LXML and os.linesep=='\r\n':content=content.replace(b'\r\n',b'\n')
+                    # Escape only the lead underscore, including overlapping patterns.
+                    # After serialization avoids openpyxl truncating the expanded XML text.
+                    content=re.sub(rb'_x(?=[0-9A-Fa-f]{4}_)',b'_x005F_x',content)
                     content=content.replace(b'\r',b'&#13;')
                 target.writestr(item,content)
         stream.flush();os.fsync(stream.fileno())
-    verify_workbook(path,book.sheets)
+    verify_workbook(path,book.sheets,text_decoder=unescape)
 
 
 def write_export(book,path,*,expected=None):

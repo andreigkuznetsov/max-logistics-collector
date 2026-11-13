@@ -211,7 +211,7 @@ def workbook_for(sheets, generated_at):
     return wb
 
 
-def verify_workbook(path, sheets):
+def verify_workbook(path, sheets, *, text_decoder=None):
     from openpyxl import load_workbook
     from datetime import date,time
     with path.open('rb') as stream:
@@ -224,6 +224,7 @@ def verify_workbook(path, sheets):
                 for i,row in enumerate(rows,1):
                     for j,expected in enumerate(row,1):
                         cell=ws.cell(i,j);actual=cell.value
+                        if text_decoder is not None and isinstance(actual,str):actual=text_decoder(actual)
                         if isinstance(expected,date) and not isinstance(expected,datetime) and isinstance(actual,datetime):actual=actual.date()
                         if expected=='':actual='' if actual is None else actual
                         if actual!=expected or cell.data_type in ('f','e'):raise RegisterError('workbook_content_mismatch')

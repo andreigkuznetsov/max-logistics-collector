@@ -149,3 +149,31 @@ def test_same_revision_invalid_correction_is_not_accepted(tmp_path):
         assert 'Неизвестный терминал' in wb['Требуют уточнения'].cell(2,6).value
         assert dict(list(wb['О выгрузке'].values)[1:])['Принятые']==0
     finally:wb.close()
+
+
+@pytest.mark.parametrize('literal',[
+    '_x0041_', '_x000D_', '_x005F_', '_x005f_', '_x005F_x0041_',
+    '_x0041_x0042_', 'x005F_ _X0041_ _x00aF_ _xD800_',
+    '_x0041_'*4680+'😀',
+],ids=['letter','carriage','underscore-upper','underscore-lower','nested','overlap','mixed','near-limit'])
+def test_excel_xstring_literals_are_preserved_in_all_text_fields(tmp_path,literal):
+    from openpyxl.utils.escape import unescape
+    snapshot=state(('0711GOJMOI1 '+literal,'0711gojmoi1 '+literal,'0711gojmoi1 '+literal))
+    for r in snapshot.messages:
+        r.current_version.author_name='Автор '+literal
+        if len(literal)<100:r.source_message_id+='_'+literal
+    for t in snapshot.directory['entries']:t.update(name='Город '+literal,country='Страна '+literal)
+    snapshot.directory['regions']['R']['name']='Регион '+literal
+    event=dict(id=1,message_id=3,source_revision=1,kind='exclude',number=None,
+        after=dict(decision_id=1,source_revision=1,kind='exclude'),reason=literal)
+    snapshot.decisions.update(history=[event],states={3:dict(active_id=1)})
+    b=book(snapshot);wb=load(write_export(b,tmp_path/'literal.xlsx'))
+    try:
+        for name,rows in b.sheets.items():
+            for i,row in enumerate(rows,1):
+                for j,expected in enumerate(row,1):
+                    cell=wb[name].cell(i,j)
+                    if isinstance(expected,str):assert unescape(cell.value or '')==expected
+                    if cell.hyperlink:assert cell.hyperlink.target==expected
+        assert all(c.data_type!='f' for ws in wb for row in ws for c in row)
+    finally:wb.close()
