@@ -130,6 +130,17 @@ def sources_unchanged(plan):
         if any(actual[f]!=expected[f] for f in ('sha256','size','mtime_ns')):raise core.Stop('protected_source_changed')
 
 
+def await_admission(path,nonce):
+    """The venv redirector PID can differ from Python's actual process PID."""
+    path=Path(path)
+    core.Writer(path.parent).write(path.name+'.request.json',dict(pid=os.getpid(),nonce=nonce))
+    end=time.monotonic()+30
+    while not path.exists():
+        if time.monotonic()>=end:raise core.Stop('watchdog_admission_timeout')
+        time.sleep(0.05)
+    if load(path)!=dict(pid=os.getpid(),nonce=nonce):raise core.Stop('watchdog_admission_changed')
+
+
 def live(args,plan,rows,queue_hash):
     from max_logistics_collector import full_history as full
     from max_logistics_collector.max_browser import BrowserAdapter
@@ -143,11 +154,7 @@ def live(args,plan,rows,queue_hash):
     from max_logistics_collector.desktop_workspace import outside
     if not args.run_max:raise core.Stop('explicit_run_flag_required')
     if not args.admission_file:raise core.Stop('watchdog_required')
-    wait_end=time.monotonic()+30
-    while not args.admission_file.exists():
-        if time.monotonic()>=wait_end:raise core.Stop('watchdog_admission_timeout')
-        time.sleep(0.05)
-    if load(args.admission_file)!=dict(pid=os.getpid(),nonce=args.admission_nonce):raise core.Stop('watchdog_admission_changed')
+    await_admission(args.admission_file,args.admission_nonce)
     runtime=Path(__file__).resolve().parents[1];verify_runtime(runtime,args.reviewed_sha)
     if Path(full.__file__).resolve().parents[2]!=runtime:raise core.Stop('wrong_runtime_import')
     root=outside(args.queue.parent/'progress')

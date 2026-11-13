@@ -18,6 +18,8 @@ def job():
     k.CreateJobObjectW.argtypes=[ctypes.c_void_p,w.LPCWSTR];k.CreateJobObjectW.restype=w.HANDLE
     k.SetInformationJobObject.argtypes=[w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD];k.SetInformationJobObject.restype=w.BOOL
     k.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE];k.AssignProcessToJobObject.restype=w.BOOL
+    k.OpenProcess.argtypes=[w.DWORD,w.BOOL,w.DWORD];k.OpenProcess.restype=w.HANDLE
+    k.IsProcessInJob.argtypes=[w.HANDLE,w.HANDLE,ctypes.POINTER(w.BOOL)];k.IsProcessInJob.restype=w.BOOL
     k.CloseHandle.argtypes=[w.HANDLE];k.CloseHandle.restype=w.BOOL
     h=k.CreateJobObjectW(None,None)
     if not h:raise ctypes.WinError(ctypes.get_last_error())
@@ -25,6 +27,27 @@ def job():
     if not k.SetInformationJobObject(h,9,ctypes.byref(limit),ctypes.sizeof(limit)):
         k.CloseHandle(h);raise ctypes.WinError(ctypes.get_last_error())
     return k,h
+
+
+def admit(k,h,child,path,nonce,*,timeout=30):
+    request=Path(path).with_name(Path(path).name+'.request.json');end=time.monotonic()+timeout
+    while not request.exists():
+        if child.poll() is not None:raise core.Stop('child_exited_before_admission')
+        if time.monotonic()>=end:raise core.Stop('child_request_timeout')
+        time.sleep(0.05)
+    value=task.load(request)
+    if (value.get('nonce')!=nonce or type(value.get('pid')) is not int
+        or not 0<value['pid']<2**32):raise core.Stop('child_request_changed')
+    process=k.OpenProcess(0x1000,False,value['pid'])
+    if not process:raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        member=w.BOOL()
+        if not k.IsProcessInJob(process,h,ctypes.byref(member)):raise ctypes.WinError(ctypes.get_last_error())
+        if not member.value:raise core.Stop('requested_process_outside_owned_job')
+    finally:
+        if not k.CloseHandle(process):raise ctypes.WinError(ctypes.get_last_error())
+    core.Writer(Path(path).parent).write(Path(path).name,value)
+    return value
 
 
 def main(argv=None):
@@ -51,7 +74,7 @@ def main(argv=None):
         with (root/('watch-'+nonce+'.stdout')).open('x',encoding='utf8') as out,(root/('watch-'+nonce+'.stderr')).open('x',encoding='utf8') as err:
             child=subprocess.Popen(cmd,stdout=out,stderr=err)
             if not k.AssignProcessToJobObject(h,int(child._handle)):raise ctypes.WinError(ctypes.get_last_error())
-            core.Writer(root).write(admission.name,dict(pid=child.pid,nonce=nonce))
+            admit(k,h,child,admission,nonce,timeout=min(30,max(0,b.remaining())))
             try:receipt['exit_code']=child.wait(timeout=max(0,b.remaining()))
             except subprocess.TimeoutExpired:receipt.update(hard_stop=True,exit_code=None)
     finally:
