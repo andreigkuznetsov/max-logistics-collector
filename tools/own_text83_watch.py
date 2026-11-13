@@ -54,6 +54,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument('--queue',type=Path,required=True);p.add_argument('--queue-sha256',required=True);p.add_argument('--reviewed-sha',required=True)
     p.add_argument('--run-max',action='store_true');p.add_argument('--resume',action='store_true')
+    p.add_argument('--preinput-proof',type=Path)
     a=p.parse_args(argv)
     if not a.run_max:raise core.Stop('explicit_run_flag_required')
     if os.name!='nt':raise core.Stop('windows_job_required')
@@ -72,6 +73,7 @@ def main(argv=None):
     try:
         cmd=[sys.executable,str(Path(__file__).with_name('own_text83.py')),'--queue',str(a.queue),'--queue-sha256',a.queue_sha256,'--reviewed-sha',a.reviewed_sha,'--run-max','--resume','--admission-file',str(admission),'--admission-nonce',nonce]
         with (root/('watch-'+nonce+'.stdout')).open('x',encoding='utf8') as out,(root/('watch-'+nonce+'.stderr')).open('x',encoding='utf8') as err:
+            if a.preinput_proof is not None:cmd.extend(['--preinput-proof',str(a.preinput_proof)])
             child=subprocess.Popen(cmd,stdout=out,stderr=err)
             if not k.AssignProcessToJobObject(h,int(child._handle)):raise ctypes.WinError(ctypes.get_last_error())
             admit(k,h,child,admission,nonce,timeout=min(30,max(0,b.remaining())))

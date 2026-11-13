@@ -141,9 +141,59 @@ def await_admission(path,nonce):
     if load(path)!=dict(pid=os.getpid(),nonce=nonce):raise core.Stop('watchdog_admission_changed')
 
 
+def make_adapter(page,contract,scope,period,offset,*,expected_title,deadline,diagnostics):
+    from max_logistics_collector.full_history import HistoryAdapter
+    from max_logistics_collector.max_browser import BrowserAdapter
+    from max_logistics_collector.reply_diagnostics import ReplyDiagnostics
+    if not isinstance(diagnostics,ReplyDiagnostics):raise core.Stop('copy_diagnostics_required')
+    class OwnAdapter(HistoryAdapter):
+        _fields=BrowserAdapter._fields
+    return OwnAdapter(page,contract,scope,period,offset,expected_title=expected_title,deadline=deadline,
+        scroll_limit=0,diagnostics=diagnostics,ui_zone='Europe/Moscow',recovery_enabled=True)
+
+
+def reconcile_preinput(root,previous,ledger,proof_path,new_sha):
+    """One independently classified bootstrap failure; never a general unsafe override."""
+    import re
+    from max_logistics_collector.private_files import check_private
+    if proof_path is None:raise core.Stop('previous_session_unsafe_no_replay')
+    check_private(proof_path);proof=load(proof_path)
+    old_sha='4769afdba177cfea52a5a33137910da741f6fa4c'
+    error="'NoneType' object has no attribute 'copy_active' and no __dict__ for setting new attributes"
+    sid=previous['session_id']
+    if (proof.get('classification')!='diagnostics_missing_before_native' or proof.get('session_id')!=sid
+        or proof.get('previous_runtime_sha')!=old_sha or proof.get('approved_runtime_sha')!=new_sha
+        or proof.get('queue_sha256')!=ledger.queue_hash or not proof.get('reviewer')
+        or not re.fullmatch(r'https://github.com/andreigkuznetsov/max-logistics-collector/pull/[0-9]+#issuecomment-[0-9]+',proof.get('independent_review_url',''))
+        or ledger.results):raise core.Stop('preinput_proof_basis_changed')
+    out=Path(root)/'sessions'/sid;report_path=out/'report.json';nav_path=out/'diagnostics'/'00001-navigation.json'
+    watch_name=proof.get('watch_name','')
+    if not re.fullmatch(r'watch-[a-f0-9]{32}\.json',watch_name):raise core.Stop('preinput_watch_identity')
+    watch_path=Path(root)/watch_name
+    for path,field in ((report_path,'report_sha256'),(nav_path,'navigation_sha256'),(watch_path,'watch_sha256')):
+        if core.digest(path)!=proof.get(field):raise core.Stop('preinput_evidence_changed')
+    report=load(report_path);nav=load(nav_path);watch=load(watch_path)
+    if (report.get('runtime_sha')!=old_sha or report.get('queue_sha256')!=ledger.queue_hash
+        or report.get('status')!='stopped' or report.get('safe_to_resume') is not False
+        or any(report.get(f) is not True for f in ('browser_closed','sources_unchanged','source_profile_unchanged','headless'))
+        or report.get('processed')!=0 or report.get('read')!=0 or report.get('error_notes')!=[]
+        or report.get('finalization_error') or report.get('error_type')!='AttributeError' or report.get('error')!=error
+        or watch.get('runtime_sha')!=old_sha or watch.get('queue_sha256')!=ledger.queue_hash
+        or watch.get('exit_code')!=1 or watch.get('hard_stop')):raise core.Stop('not_proven_preinput_bootstrap')
+    candidates=nav.get('candidate_results',[]);first=next(iter(ledger.rows.values()))['key']
+    if (nav.get('actions')!=['goto'] or nav.get('confirmed') is not False or nav.get('message_confirmed') is not False
+        or nav.get('expected_message_id')!=first['source_message_id'] or nav.get('error_type')!='AttributeError'
+        or nav.get('error')!=error or len(candidates)!=1):raise core.Stop('preinput_navigation_changed')
+    c=candidates[0]
+    if (c.get('expected_key')!=first or c.get('obtained_key') is not None or c.get('identity_checks_passed') is not False
+        or c.get('matches_expected') is not False or c.get('error_chain')!=[dict(type='AttributeError',message=error)]):raise core.Stop('preinput_candidate_changed')
+    # Original report and safe_to_resume=False remain immutable. New admission is
+    # pinned to its independent review and new exact caller SHA, within old budget.
+    return dict(proof_sha256=core.digest(proof_path),review_url=proof['independent_review_url'],previous_session=sid)
+
+
 def live(args,plan,rows,queue_hash):
     from max_logistics_collector import full_history as full
-    from max_logistics_collector.max_browser import BrowserAdapter
     from max_logistics_collector.own_text_check import read_target
     from max_logistics_collector.access import session_gate
     from max_logistics_collector.private_files import private_directory,check_private
@@ -174,15 +224,18 @@ def live(args,plan,rows,queue_hash):
                 m=bykey[key_id(row['key'])]
                 if m.id in active or m.current_version.revision!=row['expected_revision'] or m.current_version.text is not None:raise core.Stop('work_basis_changed')
         # Incomplete/unsafe previous sessions never receive another browser launch.
+        reconciled=None
         if (root/'active.json').exists():
             previous=load(root/'active.json');receipt=root/'sessions'/previous['session_id']/'report.json'
-            if not receipt.exists() or load(receipt).get('safe_to_resume') is not True:raise core.Stop('previous_session_unsafe_no_replay')
+            if not receipt.exists():raise core.Stop('previous_session_unsafe_no_replay')
+            if load(receipt).get('safe_to_resume') is not True:reconciled=reconcile_preinput(root,previous,ledger,args.preinput_proof,args.reviewed_sha)
         budget=Budget(root,queue_hash,resume=args.resume)
         if len(ledger.results)==len(rows) or not budget.can_start():return 0
         if (root/'operator-stop.json').exists():raise core.Stop('operator_stop_pending')
         sid=str(uuid4());out=root/'sessions'/sid;private_directory(out,exclusive=True);private_directory(out/'diagnostics',exclusive=True)
         writer=core.Writer(out);core.Writer(root).write('active.json',dict(session_id=sid))
         report=dict(runtime_sha=args.reviewed_sha,queue_sha256=queue_hash,headless=True,status='admission',safe_to_resume=False,browser_closed=False)
+        if reconciled is not None:report['preinput_reconciliation']=reconciled
         page=None;failure=None;profile_before=None;profile=None
         try:
             browser=Path(plan['profile_workspace']);config,contract,scope,offset=load_probe_config(browser)
@@ -203,13 +256,10 @@ def live(args,plan,rows,queue_hash):
             url='https://web.max.ru/c/'+scope.chat_id+'/'+first['key']['source_message_id']
             os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(Path(plan['browsers']).resolve(strict=True))
             writer.write('launch-once.json',dict(started_epoch=time.time(),headless=True))
-            class OwnAdapter(full.HistoryAdapter):
-                # HistoryAdapter acquires own_header for historical author collection;
-                # this task must not do that. Native copy safety remains inherited.
-                _fields=BrowserAdapter._fields
+            diagnostics=full.HistoryDiagnostics(out/'diagnostics');diagnostics.history_selector=contract.timeline;diagnostics.menu_button=contract.menu_button
             with full.browser_session(out/'browser-profile',url,deadline=budget.action_deadline(),headless=True) as page:
-                adapter=OwnAdapter(page,contract,scope,full.RequestedPeriod('2000-01-01T00:00:00+00:00','2026-11-08T14:12:00+00:00'),offset,
-                    expected_title=config['chat_title'],deadline=budget.action_deadline(),scroll_limit=0,ui_zone='Europe/Moscow',recovery_enabled=True)
+                adapter=make_adapter(page,contract,scope,full.RequestedPeriod('2000-01-01T00:00:00+00:00','2026-11-08T14:12:00+00:00'),offset,
+                    expected_title=config['chat_title'],deadline=budget.action_deadline(),diagnostics=diagnostics)
                 adapter.card_limit=1000;adapter.navigation_budget_s=90
                 full.require_authenticated(page)
                 report['status']=run_queue(rows,ledger,budget,lambda row,end:read_target(adapter,row,end,writer.save),
@@ -283,7 +333,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument('--queue',type=Path,required=True);p.add_argument('--queue-sha256',required=True)
     p.add_argument('--reviewed-sha',required=True);p.add_argument('--run-max',action='store_true');p.add_argument('--resume',action='store_true')
-    p.add_argument('--admission-file',type=Path);p.add_argument('--admission-nonce')
+    p.add_argument('--admission-file',type=Path);p.add_argument('--admission-nonce');p.add_argument('--preinput-proof',type=Path)
     a=p.parse_args(argv)
     if core.digest(a.queue)!=a.queue_sha256:raise core.Stop('queue_hash_changed')
     plan=load(a.queue);rows=validate(plan)

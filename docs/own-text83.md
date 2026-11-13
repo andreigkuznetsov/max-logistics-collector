@@ -106,3 +106,28 @@ meta, и persisted first-success gate. Добавлены реальные об�
 Реальные local WinAPI/venv positive и negative проверки пройдены, новый exactSHA
 перепроверяется независимо до следующей попытки. Уже начатый persisted deadline
 не переносится и не продлевается; завершённых объектов нет, очередь166сохранена.
+
+## Диагностический контракт настоящего HistoryAdapter
+
+Первая живая сессия4769 остановилась на первой цели с AttributeError None.copy_active,
+без подтверждённых чтений. Не переданный ReplyDiagnostics нарушил обязательный
+контракт BufferedCopyMixin. Независимо установлено по exact runtime/MRO и saved
+navigation/report/watch: исключение произошло до super/native Copy, actions только
+goto, candidate obtained_key=null/identity=false,0results, браузер закрыт, исходные
+БД/профиль не изменились. Это ошибка нового caller, не дефект MAX и не пустой текст.
+
+Фабрика make_adapter теперь требует настоящий ReplyDiagnostics; live передаёт
+существующий HistoryDiagnostics. Добавлена интеграция настоящего HistoryAdapter
+с native Copy/clipboard/owned menu на локальном перехваченном HTML, без MAX;
+проверяется отсутствие author/reply проверок. Отсутствующая диагностика отклоняется
+до native input. Общие recovery/storage механизмы не меняются.
+
+Старый report и safe_to_resume=false остаются неизменны. Отдельная узкая admission
+может принять только независимый preinput proof для этого exact4769bootstrap:
+точные report/navigation/watch digest, очередь/session/new approved SHA, реальная
+ссылка на отдельное независимое заключение. Обязательны0records/read/processed,
+единственный неподтверждённый candidate, actions=[goto], точный AttributeError,
+closed/source/profile=true, отсутствие notes/finalization error/hard stop. Любое
+иное unsafe или изменение evidence по-прежнему запрещает продолжение. Proof не
+применяется к следующей неуспешной сессии и не разрешает повтор завершённых ключей.
+Уже начатый общий deadline не меняется; до независимого новогоSHA review нет MAX.
