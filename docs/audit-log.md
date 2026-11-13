@@ -2,6 +2,30 @@
 
 ## Кандидат #28: просмотр и добавление терминала v9
 
+Функциональный [PR105](https://github.com/andreigkuznetsov/max-logistics-collector/pull/105)
+фактически связан с28 через Development; merge/закрытие не выполнялись. Первичный
+полностью исследованный head **251d1ac140b62d8b9f2ba7ac1df4cff414a338ed**:
+
+- /root/terminal105_review, первоначальныйfork:none, в реализации не участвовал:
+  [полный PR/nativeQt отчёт](https://github.com/andreigkuznetsov/max-logistics-collector/pull/105#issuecomment-6847309007),
+ 24собственных successful сценария; отдельный отказ внешней partialrenamefixture
+  сохранён/исправлен с адресным повтором. Авторские43 не присвоены проверяющему.
+- /root/terminal104_system, первоначальныйfork:none, в реализации не участвовал:
+  [полный общий104](https://github.com/andreigkuznetsov/max-logistics-collector/issues/104#issuecomment-6847375098),
+ 72runtime/6controls:56reuse102/14changed/2new;18собственных успешныхriskcases,
+ 78blobs сохранены. Две кодировочные ошибки собственного стенда сохранены отдельно,
+ исправлены только снаружи продукта, повторены лишь2затронутых сценария.
+- Блокеров runtime/data-safety нет. Единственный D1/P3 — неверная текущая
+  Dev29 вместо28 и неполное разделение add-only/effective-status от будущего
+  полного редактора/переводов/региональных отчётов. Исправление в следующем
+  документационном коммите, без изменения runtime/tests/schema.
+- Оба исходных frozen-раунда фактически completed; удаления агента не заявляются.
+  Новый exactSHA требует адресной независимой перепроверки. Прежний checked102/cf96
+  не обнуляется одним PR-review; окончательный checked104/закрытиеD1 и статус
+  всего кандидата — в [итоговой регистрации104](https://github.com/andreigkuznetsov/max-logistics-collector/issues/104#issuecomment-6847318349).
+  Пока новый кандидат не main, достижимый main-baseline102/cf96 иcount1 остаются.
+
+
 База main **4c4d3dcf1192d202e6681584c27a13bdc2f350ec**. Последний завершённый общий
 checked baseline102 — **cf96ae315bc4a5da448292791de8a00e135e3bdb**, не merge4c4 и
 не UI/docsreview18e. После него first-parent содержит один рабочийmerge103/4c4:
