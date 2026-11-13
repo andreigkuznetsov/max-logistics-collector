@@ -2,6 +2,19 @@
 
 ## Текущий пакет PR105: структура и исторические состояния v10
 
+Независимый раунд20cc завершён/completed обоими агентами, код былзаморожен:
+[полный PR](https://github.com/andreigkuznetsov/max-logistics-collector/pull/105#issuecomment-6848946461),
+[полный общий104](https://github.com/andreigkuznetsov/max-logistics-collector/issues/104#issuecomment-6849075452).
+PR-review15passed/1реальныйfailed; system12passed/2реальныхfailed, whole74runtime/6controls/JSON,
+58reuse/14changed/2newотносительноddcc. S104-V10-1/P2 historicalmanualmigration,
+S104-V10-2/P2 falsecleanpreview, D105-V10-1/P3 текущиеdocs. На20ccположительный
+baselineнеустановлен. После обоихcompleted внесены адресныеfix втомжеPR:
+frozenlegacyhierarchy поsource_import_id +sourceevent, currentchecksдляновыхпериодов,
+итоговаяпроверкаpreview, currentstatusdocs.7новыхregressionspassed+адресныйv9prefixpassed;
+renamefixtureсначалаотклонёнкакнесогласованныйимпорт, исправлен/повторёнтолькоон.
+Всего37различныхавторскихположительныхсценариевссохранениемисходныхXML/ограничений.
+НовыйexactSHA снова передаётся обоим независимымпроверяющим; старыеотчёты неизменны.
+
 Пакет согласован13.11.2026 в том же PR105; [границы](https://github.com/andreigkuznetsov/max-logistics-collector/pull/105#issuecomment-6848085682),
 [остаток редактора #28](https://github.com/andreigkuznetsov/max-logistics-collector/issues/28#issuecomment-6848451312).
 Ветка feat/terminal-catalog-add, отдельный worktree; исходный head ddcc00be1c244ffd5372889667adcea38861d60e.

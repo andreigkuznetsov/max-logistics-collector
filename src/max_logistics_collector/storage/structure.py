@@ -24,7 +24,7 @@ def _date(value):
 
 
 def _foundation(store,import_id,addition_id):
-    from .directory import legacy_snapshot
+    from .directory import legacy_snapshot,hierarchy
     for table,value in (('terminal_imports',import_id),('directory_operations',addition_id)):
         if value is not None and (type(value) is not int or not store._connection.execute('SELECT 1 FROM '+table+' WHERE id=?',(value,)).fetchone()):raise CatalogError('Неизвестное историческое основание структуры.')
     old=legacy_snapshot(store,import_id=import_id,addition_id=addition_id)
@@ -37,7 +37,22 @@ def _foundation(store,import_id,addition_id):
         s['terminals'][row['code']]=dict(code=row['code'],name=row['name'],country_ref=country,source=row['source'],
             periods=[dict(id=1,start=None,end=None,organization_state=row['organization_state'],region_code=row['region_code'],division_code=row['division_code'])],
             legacy_effective_from=row['effective_from'])
+        if row['source']=='manual':
+            regions,divisions=hierarchy(store,row['source_import_id'])
+            operation=next(e for e in old['operations'] if e['request']['code']==row['code'])
+            s['terminals'][row['code']]['legacy_basis']=dict(source_import_id=row['source_import_id'],operation=deepcopy(operation),
+                regions={key:dict(code=key,name=name,country_ref=None) for key,name in regions.items()},
+                divisions={key:dict(code=key,**value) for key,value in divisions.items()})
+            s['terminals'][row['code']]['periods'][0]['legacy_basis']=True
     return s
+
+
+def _period_context(state,terminal,period):
+    """Only migrated v9 periods retain that version's independent geography contract."""
+    if not period.get('legacy_basis'):return state
+    legacy=terminal.get('legacy_basis')
+    if terminal['source']!='manual' or not isinstance(legacy,dict):raise CatalogError('Отсутствует историческое основание карточки.')
+    return dict(state,regions=legacy['regions'],divisions=legacy['divisions'])
 
 
 def _country(s,entity):
@@ -116,7 +131,7 @@ def _change(s,req):
     elif mode=='correct':
         target=next((p for p in periods if p['id']==req['period_id']),None)
         if target is None:raise CatalogError('Период исправления не найден.')
-        target.update(a)
+        target.pop('legacy_basis',None);target.update(a)
     elif mode=='transfer':
         start=_date(req['from_date']);last=periods[-1]
         if last['organization_state']=='unknown':raise CatalogError('Сначала установите первую принадлежность.')
@@ -230,7 +245,9 @@ def _validate_state(s):
             for bound in ('start','end'):
                 if p[bound] is not None:_date(p[bound])
             if p['start'] is not None and p['end'] is not None and p['start']>=p['end']:raise CatalogError('Пустой исторический период.')
-            _assignment(s,t['country_ref'],p['organization_state'],p['region_code'],p['division_code'])
+            if 'legacy_basis' in p and type(p['legacy_basis']) is not bool:raise CatalogError('Неверная отметка исторического основания.')
+            context=_period_context(s,t,p)
+            _assignment(context,t['country_ref'],p['organization_state'],p['region_code'],p['division_code'])
 
 
 def state_at(store,revision=None):
@@ -297,6 +314,8 @@ def baseline_plan(store,bundle):
     codes=[r[0] for r in store._connection.execute('SELECT code FROM terminal_versions WHERE import_id=? ORDER BY code',(first,))]
     req=dict(kind='baseline',bundle=bundle,russian_codes=codes)
     trial=deepcopy(state);receipt=_baseline(trial,req)
+    try:_validate_state(trial)
+    except (CatalogError,KeyError,TypeError) as error:receipt['conflicts'].append('Итоговая проверка структуры: '+str(error))
     digest=sha256(_json(dict(base=len(events),request=req,receipt=receipt)).encode('utf8')).hexdigest()
     return dict(base=len(events),request=req,receipt=receipt,digest=digest)
 
@@ -316,9 +335,10 @@ def apply_baseline(store,plan,confirmation):
 def snapshot(store):
     state,events=state_at(store);entries=[]
     for code,t in sorted(state['terminals'].items()):
-        p=t['periods'][-1];r=state['regions'].get(p['region_code']);d=state['divisions'].get(p['division_code']);c=state['countries'].get(t['country_ref'])
+        p=t['periods'][-1];context=_period_context(state,t,p)
+        r=context['regions'].get(p['region_code']);d=context['divisions'].get(p['division_code']);c=state['countries'].get(t['country_ref'])
         entries.append(dict(code=code,name=t['name'],country=c['name'] if c else None,country_code=c['code'] if c else None,country_ref=t['country_ref'],
             organization_state=p['organization_state'],region_code=p['region_code'],region=r['name'] if r else None,division_code=p['division_code'],division=d['name'] if d else None,effective_from=p['start'],
-            source=t['source'],periods=deepcopy(t['periods']),legacy_effective_from=t['legacy_effective_from'],history=[e for e in events if e['request'].get('code')==code or e['request']['kind'] in ('initialize','baseline','import_snapshot')]))
+            source=t['source'],periods=deepcopy(t['periods']),legacy_effective_from=t['legacy_effective_from'],legacy_basis=deepcopy(t.get('legacy_basis')),history=[e for e in events if e['request'].get('code')==code or e['request']['kind'] in ('initialize','baseline','import_snapshot')]))
     return dict(entries=tuple(entries),countries=tuple(dict(ref=k,**v) for k,v in sorted(state['countries'].items())),
         regions=deepcopy(state['regions']),divisions=deepcopy(state['divisions']),operations=events,revision=len(events))

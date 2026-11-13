@@ -118,7 +118,7 @@ def legacy_snapshot(store,*,import_id=_CURRENT,addition_id=_CURRENT):
             regions,divisions=hierarchy(store,row_import_id)
             entries.append(dict(code=code,name=name,country=country,organization_state=state,
                 region_code=region,region=regions.get(region),division_code=division,
-                division=divisions.get(division,{}).get('name'),effective_from=effective,source='manual'))
+                division=divisions.get(division,{}).get('name'),effective_from=effective,source='manual',source_import_id=row_import_id))
         operations=tuple(dict(id=r[0],operation_key=r[1],recorded_at=r[2],actor=r[3],request=json.loads(r[4]),
             source_import_id=r[5],result=json.loads(r[6])) for r in store._connection.execute('SELECT * FROM directory_operations WHERE id<=? ORDER BY id',(addition_id,)))
     regions,divisions=hierarchy(store,import_id)
