@@ -5,7 +5,7 @@ import sys
 from .offline_snapshot import read_saved
 
 
-def make_window(projection, controller=None):
+def make_window(projection, controller=None, *, directory=None):
     from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
     from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence
     from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -63,9 +63,16 @@ def make_window(projection, controller=None):
             layout.setContentsMargins(20, 18, 20, 16)
             title = QLabel('Сообщения с рейсом')
             title.setObjectName('title')
-            layout.addWidget(title)
+            heading = QHBoxLayout()
+            heading.addWidget(title); heading.addStretch()
+            self.catalog_button=QPushButton('Справочник терминалов')
+            self.catalog_button.setObjectName('openTerminalDirectory')
+            heading.addWidget(self.catalog_button);layout.addLayout(heading)
+            self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
+            self.catalog_button.clicked.connect(self.open_catalog)
             self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + len(projection.excluded) + projection.not_included} · '
-                f'Принятые: {len(projection.accepted)} · Требуют уточнения: {len(projection.clarification)} · Исключённые вручную: {len(projection.excluded)} · Не включены автоматически: {projection.not_included}')
+                f'Принятые: {len(projection.accepted)} · Требуют уточнения: {len(projection.clarification)} · Исключённые вручную: {len(projection.excluded)} · Не включены автоматически: {projection.not_included} · '
+                f'Историческая структура подтверждена: {sum(r.organization_confirmed for r in projection.accepted)} из {len(projection.accepted)} принятых')
             self.summary.setWordWrap(True)
             layout.addWidget(self.summary)
             self.search = QLineEdit()
@@ -105,7 +112,7 @@ def make_window(projection, controller=None):
                     shortcut.activated.connect(lambda i=index: self.open_detail(i, self.tables[i].currentRow()))
                 self.tables.append(table)
                 self.tabs.addTab(table, f'{name} ({len(rows)})')
-            self.correct_button = self.undo_button = self.exclude_button = self.undo_exclusion_button = None
+            self.correct_button = self.undo_button = self.exclude_button = self.undo_exclusion_button = self.add_terminal_button = None
             if controller is not None:
                 actions = QHBoxLayout()
                 self.correct_button = QPushButton('Исправить номер рейса')
@@ -120,6 +127,10 @@ def make_window(projection, controller=None):
                 self.undo_exclusion_button.setObjectName('undoExclusion')
                 self.exclude_button.clicked.connect(lambda: self.open_exclusion(False))
                 self.undo_exclusion_button.clicked.connect(lambda: self.open_exclusion(True))
+                self.add_terminal_button=QPushButton('Добавить терминал')
+                self.add_terminal_button.setObjectName('addUnknownTerminal')
+                self.add_terminal_button.clicked.connect(self.add_unknown_terminal)
+                actions.addWidget(self.add_terminal_button)
                 actions.addWidget(self.correct_button); actions.addWidget(self.exclude_button)
                 actions.addWidget(self.undo_button); actions.addWidget(self.undo_exclusion_button); actions.addStretch()
                 layout.addLayout(actions)
@@ -212,14 +223,31 @@ def make_window(projection, controller=None):
             self.exclude_button.setVisible(self.tabs.currentIndex()==1 and controller.can_exclude)
             self.undo_button.setVisible(self.tabs.currentIndex()==0 or bool(entry and entry.correction))
             self.undo_exclusion_button.setVisible(self.tabs.currentIndex()==2 or bool(entry and entry.exclusion))
+            from .terminal_desktop import unknown_codes
+            can_add=bool(entry and self.tabs.currentIndex()==1 and controller.can_add_terminal and
+                unknown_codes(entry,{r['code'] for r in self.directory_snapshot['entries']}))
+            self.add_terminal_button.setVisible(can_add);self.add_terminal_button.setEnabled(can_add)
+
+        def open_catalog(self):
+            from .terminal_desktop import make_directory_dialog
+            make_directory_dialog(self,controller,self.load_projection,directory=self.directory_snapshot).exec()
+
+        def add_unknown_terminal(self):
+            from .terminal_desktop import unknown_codes,make_add_dialog
+            entry=self.selected_entry()
+            if entry is None or self.tabs.currentIndex()!=1 or not controller.can_add_terminal:return
+            codes=unknown_codes(entry,{r['code'] for r in self.directory_snapshot['entries']})
+            if codes:make_add_dialog(self,controller,self.load_projection,codes=codes,source_entry=entry).exec()
 
         def load_projection(self, value):
+            if controller:self.directory_snapshot=controller.directory()
             self.rows = (value.accepted, value.clarification, value.excluded)
             for index, name in enumerate(('Принятые', 'Требуют уточнения', 'Исключённые вручную')):
                 self.tabs.setTabText(index, f'{name} ({len(self.rows[index])})')
                 self.render(index)
             self.summary.setText(f'Сохранённый набор: {len(value.accepted)+len(value.clarification)+len(value.excluded)+value.not_included} · '
-                f'Принятые: {len(value.accepted)} · Требуют уточнения: {len(value.clarification)} · Исключённые вручную: {len(value.excluded)} · Не включены автоматически: {value.not_included}')
+                f'Принятые: {len(value.accepted)} · Требуют уточнения: {len(value.clarification)} · Исключённые вручную: {len(value.excluded)} · Не включены автоматически: {value.not_included} · '
+                f'Историческая структура подтверждена: {sum(r.organization_confirmed for r in value.accepted)} из {len(value.accepted)} принятых')
             self.update_visible()
 
         def open_decision(self, undo):
@@ -263,7 +291,7 @@ def make_window(projection, controller=None):
             description = ('Причина уточнения: '+entry.reason_text if entry.reasons else
                 'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else
                 'Строгий номер проверен по сохранённой дате и справочнику')
-            status = QLabel(flight + '\n' + description)
+            status = QLabel(flight + '\n' + description + ('\n'+entry.organization_note if entry.organization_note else ''))
             status.setObjectName('flightStatus')
             status.setTextFormat(Qt.TextFormat.PlainText)
             status.setWordWrap(True)
@@ -316,7 +344,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Офлайн-просмотр сохранённых сообщений с рейсом. MAX не запускается.', allow_abbrev=False)
     parser.add_argument('--workspace', required=True, help='Отдельная зарегистрированная демонстрационная копия')
     parser.add_argument('--ui-offset', help='Явно подтверждённое смещение UI, например +03:00; без него неизвестный пояс не подтверждается')
-    parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8')
+    parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8/v9')
     args = parser.parse_args(argv)
     controller = None
     try:
@@ -327,9 +355,9 @@ def main(argv=None):
             projection = controller.projection()
         else:
             saved = read_saved(args.workspace)
-            projection = project(saved.messages, saved.terminal_codes, saved.decisions, ui_offset=args.ui_offset)
+            projection = project(saved.messages, saved.terminal_codes, saved.decisions, ui_offset=args.ui_offset,directory=saved.directory)
         app = QApplication.instance() or QApplication(sys.argv[:1])
-        window = make_window(projection, controller)
+        window = make_window(projection, controller, directory=saved.directory if controller is None else None)
         window.show()
         return app.exec()
     except ImportError:

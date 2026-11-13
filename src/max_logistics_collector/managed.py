@@ -87,6 +87,10 @@ class _ManagedStore(Store):
         """Explicit v7→v8 with verified backup; never on normal open."""
         return self._verified_migration(backup_path, self._enable_flight_exclusions, timeout=timeout)
 
+    def enable_terminal_directory(self, backup_path, *, timeout=30.0):
+        """Explicit additive v8→v9 after verified backup; no automatic migration."""
+        return self._verified_migration(backup_path,self._enable_terminal_directory,timeout=timeout)
+
     def _verified_migration(self, backup_path, migrate, *, timeout):
         self._check_active()
         from .backup import _Deadline, _owned_connection

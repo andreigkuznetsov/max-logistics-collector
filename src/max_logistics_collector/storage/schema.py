@@ -268,3 +268,36 @@ FLIGHT_DDL = (
 EXCLUSION_SCHEMA_VERSION = 8
 EXCLUSION_DDL = tuple(sql.replace("kind IN ('apply','undo')", "kind IN ('apply','exclude','undo')")
                       for sql in FLIGHT_DDL)
+
+
+DIRECTORY_SCHEMA_VERSION = 9
+DIRECTORY_TABLES = ('directory_countries', 'directory_operations', 'directory_terminals')
+DIRECTORY_DDL = (
+    """CREATE TABLE directory_countries (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL UNIQUE
+    ) STRICT""",
+    """CREATE TABLE directory_operations (
+        id INTEGER PRIMARY KEY,
+        operation_key TEXT NOT NULL UNIQUE,
+        recorded_at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+        source_import_id INTEGER REFERENCES terminal_imports(id),
+        result_json TEXT NOT NULL CHECK(json_valid(result_json))
+    ) STRICT""",
+    """CREATE TABLE directory_terminals (
+        code TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        country_id INTEGER NOT NULL REFERENCES directory_countries(id),
+        organization_state TEXT NOT NULL CHECK(organization_state IN ('unknown','region_direct','division')),
+        region_code TEXT,
+        division_code TEXT,
+        effective_from TEXT,
+        operation_id INTEGER NOT NULL UNIQUE REFERENCES directory_operations(id),
+        CHECK((organization_state='unknown' AND region_code IS NULL AND division_code IS NULL AND effective_from IS NULL)
+          OR (organization_state='region_direct' AND region_code IS NOT NULL AND division_code IS NULL)
+          OR (organization_state='division' AND region_code IS NOT NULL AND division_code IS NOT NULL))
+    ) STRICT""",
+)

@@ -48,6 +48,10 @@ def apply(store, plan, confirmation):
         if not enabled(store):raise CatalogError('explicit_catalog_migration_required')
         if store._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
             raise RunStateError('Catalog import requires no active runs')
+        if store._connection.execute('PRAGMA user_version').fetchone()[0]==9:
+            manual={r[0] for r in store._connection.execute('SELECT code FROM directory_terminals')}
+            if any(row.code in manual for _,row in plan.rows):
+                raise CatalogError('Импорт пересекается с вручную добавленным терминалом; изменение его основания требует отдельной операции.')
         if generation(store)!=plan.base:raise CatalogError('stale_import_plan')
         checked=make_plan(plan.source,plan.rows,current(store),plan.base,plan.errors)
         if checked!=plan or plan.errors:raise CatalogError('invalid_import_plan')

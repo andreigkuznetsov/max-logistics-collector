@@ -1,5 +1,30 @@
 # Журнал аудитов
 
+## Кандидат #28: просмотр и добавление терминала v9
+
+База main **4c4d3dcf1192d202e6681584c27a13bdc2f350ec**. Последний завершённый общий
+checked baseline102 — **cf96ae315bc4a5da448292791de8a00e135e3bdb**, не merge4c4 и
+не UI/docsreview18e. После него first-parent содержит один рабочийmerge103/4c4:
+фактический diff runtime/schema/state/UI, **count1**. Новый функциональный кандидат
+ещё не слит; сам подготовленный PR не увеличивает счётчик. Релиз не готовится.
+
+Аддитивная9/country/unknown vsdirect/effective и новый исторический catalogbasis
+требуют досрочного общего аудита независимо от count — [#104](https://github.com/andreigkuznetsov/max-logistics-collector/issues/104).
+Доказательства102 переиспользуются только с обоснованной точной картой модулей;
+новые schema/ledger/каталог/health/backup/restore/Qt взаимодействия проверяются заново.
+Полные отчёты независимых exact-SHA PR-review и общего104 с реальнымиID/ownchecks/
+ограничениями/completed публикуются в PR/#104. До опубликованного положительного
+итога104 не считается завершённым и baseline102не заменяется обещанием.
+
+Пользователь отдельно согласовал допуск knowncodes с отдельной исторической
+готовностью; [контракт](terminal-directory.md). MSQ не hardcoded, принадлежность/дата
+не выдуманы. Авторские43 различных сценария выполнены в адресных завершённых
+прогонах (16newmodel,12newsystem,4newQt,2affectedoffline,2keyboard,7snapshot/history),
+не единый fullsuite. Первичные fixture-отказы сохранены отдельно и не выданы заpass.
+Реальная исходнаяБД/старое демо/профили/история не меняются,MAXне запускается;
+83напаузе,95не сливается,171 не проверяются. Merge/закрытиеIssueне разрешены.
+
+
 ## Разрешённая интеграция PR103 — 13.11.2026
 
 [Предсливная проверка и фактический итог merge/main/Development/задач](https://github.com/andreigkuznetsov/max-logistics-collector/pull/103#issuecomment-6846101407)

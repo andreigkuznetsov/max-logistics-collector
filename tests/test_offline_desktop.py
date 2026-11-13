@@ -68,7 +68,7 @@ def test_tabs_counts_and_filter_belong_to_current_tab_only(window, app):
     assert '1 из 5' in w.visible_count.text()
     w.search.setText('no matching value')
     assert w.tables[0].rowCount() == 0 and '0 из 5' in w.visible_count.text()
-    assert not any(w.findChildren(QPushButton))
+    assert [button.objectName() for button in w.findChildren(QPushButton)]==['openTerminalDirectory']
 
 
 def test_sorted_searched_tab_switch_enter_and_copy_open_use_full_identity(window, app, monkeypatch):

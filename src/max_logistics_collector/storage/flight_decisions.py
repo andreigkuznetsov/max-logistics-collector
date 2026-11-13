@@ -48,12 +48,15 @@ def _record(store, mid, revision=None):
 
 
 _CURRENT = object()
+_LEGACY = object()
 
 
-def _codes(store, import_id=_CURRENT):
-    if import_id is _CURRENT:
-        import_id = store._connection.execute('SELECT MAX(id) FROM terminal_imports').fetchone()[0]
-    return {r[0] for r in store._connection.execute('SELECT DISTINCT code FROM terminal_versions WHERE import_id<=?', (import_id,))}
+def _codes(store, import_id=_CURRENT, addition_id=_CURRENT):
+    from .directory import known_codes
+    kwargs={}
+    if import_id is not _CURRENT:kwargs['import_id']=import_id
+    if addition_id is not _CURRENT:kwargs['addition_id']=addition_id
+    return known_codes(store,**kwargs)
 
 
 def checked_number(record, number, codes, ui_offset=None):
@@ -73,16 +76,21 @@ def checked_number(record, number, codes, ui_offset=None):
     return result.accepted[0]
 
 
-def _basis(store, record, ui_offset, import_id=_CURRENT):
+def _basis(store, record, ui_offset, import_id=_CURRENT, addition_id=_CURRENT):
     v = record.current_version
     if import_id is _CURRENT:
         import_id = store._connection.execute('SELECT MAX(id) FROM terminal_imports').fetchone()[0]
-    return dict(key=[record.source_system, record.identity_namespace, record.chat_id, record.source_message_id],
+    result = dict(key=[record.source_system, record.identity_namespace, record.chat_id, record.source_message_id],
                 source_revision=v.revision, text_is_none=v.text is None,
                 text_sha256=sha256((v.text or '').encode('utf8')).hexdigest(),
                 raw_fragments=list(candidate_fragments(v.text or '')),
                 message_time_value=v.message_time_value, message_time_precision=v.message_time_precision,
                 message_time_zone=v.message_time_zone, ui_offset=ui_offset, catalog_import_id=import_id)
+    if addition_id is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0]==9:
+        if addition_id is _CURRENT:
+            addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
+        result['catalog_addition_id']=addition_id
+    return result
 
 
 def _history(store):
@@ -98,7 +106,7 @@ def _history(store):
 
 
 def _enabled(store):
-    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (7, 8)
+    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (7, 8, 9)
 
 
 def decision_kind(value):
@@ -140,7 +148,12 @@ def validate(store):
         if catalog is not None and (type(catalog) is not int or not store._connection.execute(
                 'SELECT 1 FROM terminal_imports WHERE id=?', (catalog,)).fetchone()):
             raise DecisionError('Не подтверждён справочник решения.')
-        if basis != _basis(store, record, basis['ui_offset'], basis['catalog_import_id']):
+        addition=basis.get('catalog_addition_id')
+        if 'catalog_addition_id' in basis:
+            if store._connection.execute('PRAGMA user_version').fetchone()[0]!=9 or (addition is not None and
+                    (type(addition) is not int or not store._connection.execute('SELECT 1 FROM directory_operations WHERE id=?',(addition,)).fetchone())):
+                raise DecisionError('Не подтверждено основание добавленного терминала.')
+        if basis != _basis(store, record, basis['ui_offset'], basis['catalog_import_id'],basis.get('catalog_addition_id',_LEGACY)):
             raise DecisionError('Повреждено основание исправления.')
         req = row['request']
         expected = dict(kind=row['kind'], key=basis['key'], number=row['number'], reason=row['reason'],
@@ -153,15 +166,14 @@ def validate(store):
         if req != expected:
             raise DecisionError('История не соответствует запросу.')
         if row['kind'] == 'apply':
-            if row['undo_of'] is not None or type(basis['catalog_import_id']) is not int or not store._connection.execute(
-                    'SELECT 1 FROM terminal_imports WHERE id=?', (basis['catalog_import_id'],)).fetchone():
+            if row['undo_of'] is not None or (catalog is None and addition is None):
                 raise DecisionError('Не подтверждён справочник решения.')
-            checked_number(record, row['number'], _codes(store, basis['catalog_import_id']), basis['ui_offset'])
+            checked_number(record, row['number'], _codes(store, basis['catalog_import_id'],addition), basis['ui_offset'])
             result = dict(decision_id=row['id'], number=row['number'], source_revision=row['source_revision'])
         elif row['kind'] == 'exclude':
-            if store._connection.execute('PRAGMA user_version').fetchone()[0] != 8 or row['number'] is not None or row['undo_of'] is not None:
+            if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (8,9) or row['number'] is not None or row['undo_of'] is not None:
                 raise DecisionError('Повреждено ручное исключение.')
-            _exclude_eligible(record, previous, _codes(store, basis['catalog_import_id']), basis['ui_offset'])
+            _exclude_eligible(record, previous, _codes(store, basis['catalog_import_id'],addition), basis['ui_offset'])
             result = dict(decision_id=row['id'], kind='exclude', source_revision=row['source_revision'])
         else:
             if not previous or target is None or target['kind'] not in ('apply', 'exclude') or target['message_id'] != mid or target['id'] != previous['decision_id']:
@@ -264,7 +276,7 @@ def undo(store,key,*,reason,operation_key,source_revision,expected_decision,acto
 
 def exclude(store,key,*,reason,operation_key,source_revision,expected_decision,ui_offset=None,actor='local-user'):
     with store._write():
-        if store._connection.execute('PRAGMA user_version').fetchone()[0] != 8:
+        if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (8,9):
             raise DecisionError('Для ручных исключений явно подготовьте отдельную копию v8.')
         record,before,req,retry = _begin(store,key,None,reason,operation_key,source_revision,expected_decision,ui_offset,actor,'exclude')
         if retry:

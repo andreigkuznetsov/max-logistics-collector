@@ -130,6 +130,8 @@ class SavedFlight:
     history: tuple = ()
     decision_note: str = ''
     exclusion: dict | None = None
+    organization_note: str = ''
+    organization_confirmed: bool = False
 
     @property
     def key(self):

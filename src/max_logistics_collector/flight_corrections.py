@@ -6,7 +6,7 @@ from .saved_flights import classify, SavedFlight, SavedFlights, identity, messag
 from .storage.flight_decisions import checked_number, DecisionError
 
 
-def project(messages, codes, decisions, *, ui_offset=None):
+def project(messages, codes, decisions, *, ui_offset=None, directory=None):
     base = classify(messages, codes, ui_offset=ui_offset)
     rows = {row.key: row for row in (*base.accepted, *base.clarification)}
     base_keys = set(rows)
@@ -42,6 +42,17 @@ def project(messages, codes, decisions, *, ui_offset=None):
                                     decision_note=str(error),**overlay)
             else:
                 rows[key] = replace(row,reasons=(),flight_date=checked.flight_date,**overlay)
+    if directory is not None:
+        from .storage.directory import membership
+        from .saved_flights import STRICT
+        lookup={entry['code']:entry for entry in directory['entries']}
+        for key,row in rows.items():
+            if not row.accepted:continue
+            match=STRICT.fullmatch(row.number_text)
+            confirmed=bool(match) and all(membership(lookup.get(match[name]),row.flight_date) for name in ('departure','arrival'))
+            rows[key]=replace(row,organization_confirmed=confirmed,organization_note=
+                'Историческая принадлежность подтверждена' if confirmed else
+                'Историческая принадлежность не подтверждена; распределение по регионам недоступно')
     excluded = tuple(row for row in rows.values() if row.exclusion and not row.reasons)
     accepted = tuple(row for row in rows.values() if row.accepted)
     clarification = tuple(row for row in rows.values() if row.reasons)
@@ -62,13 +73,13 @@ class CorrectionSession(DesktopSession):
         offset_value(ui_offset)
         super().__init__(workspace)
         self.ui_offset = ui_offset
-        if self.schema_version not in (7,8):
+        if self.schema_version not in (7,8,9):
             self.close()
-            raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7/v8.')
+            raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7/v8/v9.')
 
     @property
     def can_exclude(self):
-        return self.schema_version == 8
+        return self.schema_version in (8,9)
 
     @staticmethod
     def _expected(entry):
@@ -77,7 +88,18 @@ class CorrectionSession(DesktopSession):
 
     def projection(self):
         messages = self.messages()
-        return project(messages,[t.code for t in self.store.list_terminals()],self.store.flight_decision_snapshot(),ui_offset=self.ui_offset)
+        return project(messages,self.store.known_terminal_codes(),self.store.flight_decision_snapshot(),ui_offset=self.ui_offset,directory=self.directory())
+
+    @property
+    def can_add_terminal(self):
+        return self.schema_version==9
+
+    def directory(self):
+        return self.store.terminal_directory_snapshot()
+
+    def add_terminal(self, **values):
+        receipt=self.store.add_directory_terminal(**values)
+        return self.projection(),receipt
 
     def apply(self, entry, number, reason, operation_key):
         result = self.store.correct_flight(self._key(entry),number,reason=reason,operation_key=operation_key,
