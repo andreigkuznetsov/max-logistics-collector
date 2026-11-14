@@ -246,3 +246,16 @@ def test_native_real_restore_failures_are_red_and_atomic(terminal_window):
         assert a.findChild(QLineEdit,'directoryReason').text()=='Restore checked'
         input_text(a.findChild(QLineEdit,'directoryReason'),'Changed reason');assert not error.text();a.reject()
     assert s.directory()==before and s.store.flight_decision_snapshot()==decisions
+
+
+def test_readonly_legacy_rows_do_not_enable_membership_actions(terminal_window,monkeypatch):
+    from copy import deepcopy
+    from max_logistics_collector.terminal_desktop import make_directory_dialog
+    w,s=terminal_window;directory=deepcopy(s.directory());directory.pop('revision')
+    for row in directory['entries']:row.pop('periods')
+    errors=[];monkeypatch.setattr(sys,'excepthook',lambda kind,error,tb:errors.append((kind.__name__,str(error))))
+    d=make_directory_dialog(w,None,lambda *_:pytest.fail('Read-only'),directory=directory);d.show();d.activateWindow()
+    assert QTest.qWaitForWindowExposed(d,5000);select_first_with_mouse(d)
+    assert d.findChild(QPushButton,'terminalDetailsButton').isEnabled()
+    assert not d.findChild(QPushButton,'transferMembership').isVisible() and not errors
+    d.reject()

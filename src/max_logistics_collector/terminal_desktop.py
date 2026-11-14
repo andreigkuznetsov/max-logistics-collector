@@ -217,7 +217,7 @@ def make_directory_dialog(parent,controller,on_saved,*,directory=None):
         choice=selected();row=choice[1] if choice else None
         terminal=bool(choice and choice[0]=='terminal');active=bool(row and not row.get('archived',False))
         details.setEnabled(bool(choice));edit.setEnabled(active);correct.setEnabled(active and terminal)
-        transfer.setEnabled(bool(active and terminal and any(p['organization_state']!='unknown' for p in row['periods'])))
+        transfer.setEnabled(bool(writable and active and terminal and any(p['organization_state']!='unknown' for p in row['periods'])))
         transfer.setToolTip('Для неизвестной принадлежности сначала используйте «Исправить ошибку»: первая подтверждённая связь действует за всю историю.')
         archival.setEnabled(bool(choice));archival.setText('Восстановить' if row and row.get('archived',False) else 'Архивировать')
     def render():
