@@ -12,6 +12,8 @@ def pin_runtime(root):
     root=Path(root).resolve(strict=True);src=(root/'runtime/src').resolve(strict=True)
     manifest=json.loads((root/'runtime-manifest.json').read_text(encoding='utf-8'))
     package=src/'max_logistics_collector'
+    if any(p.name=='__pycache__' or p.suffix in ('.pyc','.pyo') for p in package.rglob('*')):
+        raise RuntimeError('В runtime найден кэш Python. Используйте проверенную копию демо.')
     actual={str(p.relative_to(src)):p for p in package.rglob('*')
         if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc'}
     expected={str(Path(name)):digest for name,digest in manifest['files'].items()}

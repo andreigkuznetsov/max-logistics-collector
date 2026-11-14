@@ -56,3 +56,20 @@ def test_wrong_runtime_stops_before_app_and_preserves_workspace(tmp_path,fault):
     result=run(root,shadow,os.environ.copy())
     assert result.returncode==1 and not (root/'observed.json').exists()
     assert source.read_bytes()==b'source' and not (root/'diagnostics/last-launch.json').exists()
+
+
+def test_timestamp_valid_stale_bytecode_cannot_execute_despite_correct_source_hash(tmp_path):
+    import py_compile
+    root,shadow=fixture(tmp_path)
+    module=root/'runtime/src/max_logistics_collector/offline_desktop.py'
+    source=module.read_bytes();stamp=module.stat()
+    assert b'return 0' in source
+    module.write_bytes(source.replace(b'return 0',b'return 9'))
+    os.utime(module,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+    py_compile.compile(str(module),doraise=True)
+    module.write_bytes(source);os.utime(module,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+    manifest=json.loads((root/'runtime-manifest.json').read_text('utf-8'))
+    assert sha256(module.read_bytes()).hexdigest()==manifest['files'][str(module.relative_to(root/'runtime/src'))]
+    result=run(root,shadow,os.environ.copy())
+    assert result.returncode==1 and not (root/'observed.json').exists()
+    assert result.stderr and not (root/'diagnostics/last-launch.json').exists()
