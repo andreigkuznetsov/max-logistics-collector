@@ -168,7 +168,8 @@ def format_sheet(ws,summary):
         bottom=sum(ws.row_dimensions[j].height or 25 for j in range(1,anchor_row))+chart.height/2.54*72
         height=sum(ws.row_dimensions[j].height or 25 for j in range(1,printrow+1))
         while height<bottom:printrow+=1;ws.row_dimensions[printrow].height=25;height+=25
-    ws.freeze_panes=col(monthcol)+'5'
+    # Four tall heading rows can consume a compact window at enlarged zoom.
+    ws.freeze_panes='A2'
     ws.auto_filter.ref='A4:'+col(endcol)+str(totalrow-1 if totalrow>5 else 4)
     ws.print_title_rows='1:4';ws.print_area='A1:'+col(printcol)+str(printrow)
 

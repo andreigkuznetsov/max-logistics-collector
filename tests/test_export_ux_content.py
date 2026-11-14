@@ -24,7 +24,7 @@ def test_short_generated_dashes_preserve_original_text_author_reason_and_history
         assert wb['Принятые'].cell(2,15).value==author and wb['Принятые'].cell(2,16).value==original
         assert wb['Требуют уточнения'].cell(2,4).value==sources[1].current_version.text
         assert wb['Исключённые вручную'].cell(2,6).value==reason
-        ws=wb['Сводка отправления'];n=b.summary.detail_header+1
+        ws=wb['Сводка по отправлениям'];n=b.summary.detail_header+1
         assert ws.cell(n,6).value==author and ws.cell(n,7).value==original
     finally:wb.close()
     assert s.decisions==history and s.messages==tuple(sources)

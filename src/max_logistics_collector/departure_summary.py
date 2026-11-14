@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 import math
 
-NAME='Сводка отправления'
+NAME='Сводка по отправлениям'
 DETAIL=('Дата рейса','Отправление','Регион отправления','Получение','Номер рейса','Автор','Сообщение','Ссылка на сообщение')
 UNKNOWN='Принадлежность не определена'
 
@@ -99,7 +99,8 @@ def format_sheet(ws,summary):
         # Let native Excel reserve space for all multi-level labels.
         chart.layout=None
         ws.add_chart(chart,get_column_letter(summary.chart_column)+'4')
-    ws.freeze_panes='C'+str(summary.detail_header+1)
+    # Keep only the title fixed: freezing the group/detail block can fill the viewport.
+    ws.freeze_panes='A2'
     ws.auto_filter.ref='A'+str(summary.detail_header)+':'+get_column_letter(summary.detail_columns)+str(len(summary.rows))
     ws.print_title_rows=str(summary.detail_header)+':'+str(summary.detail_header)
     # Include the whole chart, with no arbitrary group limit or blank print tail.
