@@ -21,18 +21,46 @@ def _open_saved_folder(path):
     if worker.error is not None:raise worker.error
 
 
-def _saved_notice(window,path,note=None,*,scope=None):
+def saved_notice_text(path,period=None,note=None):
+    lines=['Книга сохранена:',str(path),'','Данные по выгрузке:']
+    if period:
+        lines.extend(['Даты рейса: с '+period[0].strftime('%d.%m.%Y')+' по '+period[1].strftime('%d.%m.%Y')+' включительно',
+            'Принятые нарушения и общая сводка - по датам рейса',
+            'Нарушения на уточнении и исключенные нарушения - в полном объеме без привязки к датам рейса'])
+    else:lines.extend(['Даты рейса: без ограничения','Все нарушения и общая сводка - в полном объеме'])
+    if note:lines.extend(['',note])
+    return '\n'.join(lines)
+
+
+def make_saved_notice(window,path,note=None,*,period=None):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextOption,QShortcut,QKeySequence
+    from PySide6.QtWidgets import QDialog,QVBoxLayout,QPlainTextEdit,QDialogButtonBox
+    dialog=QDialog(window);dialog.setObjectName('excelSavedNotice');dialog.setWindowTitle('Excel сохранён')
+    dialog.resize(700,380);dialog.setMinimumSize(440,320);dialog.reveal_requested=False
+    layout=QVBoxLayout(dialog);layout.setContentsMargins(18,18,18,16)
+    message=QPlainTextEdit();message.setObjectName('savedExcelText');message.setReadOnly(True);message.setTabChangesFocus(True)
+    message.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    message.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    message.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    message.setPlainText(saved_notice_text(path,period,note));layout.addWidget(message,1)
+    buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+    ok=buttons.button(QDialogButtonBox.StandardButton.Ok);ok.setText('ОК');ok.setObjectName('savedExcelOk');ok.setDefault(True)
+    reveal=buttons.addButton('Показать в папке',QDialogButtonBox.ButtonRole.ActionRole);reveal.setObjectName('revealSavedExcel')
+    buttons.accepted.connect(dialog.accept)
+    def select_file():dialog.reveal_requested=True;dialog.accept()
+    reveal.clicked.connect(select_file);layout.addWidget(buttons)
+    for key in ('Return','Enter'):
+        shortcut=QShortcut(QKeySequence(key),dialog);shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut);shortcut.activated.connect(dialog.accept)
+    return dialog
+
+
+def _saved_notice(window,path,note=None,*,period=None):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
-    text='Книга сохранена: '+str(path)+'\n'+(scope or 'Выгружен весь сохранённый набор, независимо от поиска и выбранной вкладки.')
-    if note:text+='\n'+note
-    box=QMessageBox(window);box.setObjectName('excelSavedNotice');box.setWindowTitle('Excel сохранён')
-    box.setIcon(QMessageBox.Icon.Warning if note else QMessageBox.Icon.Information)
-    box.setTextFormat(Qt.TextFormat.PlainText);box.setText(text);box.setStandardButtons(QMessageBox.StandardButton.Ok)
-    ok=box.button(QMessageBox.StandardButton.Ok);ok.setText('ОК');box.setDefaultButton(ok);box.setEscapeButton(ok)
-    reveal=box.addButton('Показать в папке',QMessageBox.ButtonRole.ActionRole);reveal.setObjectName('revealSavedExcel')
-    box.exec()
-    if box.clickedButton() is reveal:
+    box=make_saved_notice(window,path,note,period=period);box.exec()
+    reveal_requested=box.reveal_requested;box.deleteLater()
+    if reveal_requested:
         try:_open_saved_folder(path)
         except Exception:
             warning=QMessageBox(window);warning.setObjectName('excelRevealError');warning.setWindowTitle('Не удалось открыть Проводник')
@@ -46,10 +74,12 @@ def export_current(window,loader,*,ui_offset=None,directory=None):
     from .offline_excel import prepare_export,write_export,target_state,ExportError
     window.export_button.setEnabled(False)
     try:
-        try:period=getattr(window,'report_period',lambda:None)()
-        except ExportError as exc:
-            QMessageBox.warning(window,'Некорректный период рейсов',str(exc));return
-        scope=('Дата рейса: с '+period[0].strftime('%d.%m.%Y')+' по '+period[1].strftime('%d.%m.%Y')+' включительно. Принятые и сводка — за период; уточнения и исключения — весь набор.') if period else 'Весь сохранённый набор. Поиск и вкладка не ограничивают выгрузку.'
+        from .export_parameters import make_parameters_dialog
+        parameters=make_parameters_dialog(window)
+        accepted=parameters.exec()==QDialog.DialogCode.Accepted
+        # Immutable tuple from the accepted dialog, kept through save and notice.
+        period=parameters.result_period;parameters.deleteLater()
+        if not accepted:return
         dialog=QFileDialog(window,'Excel · '+('Период по дате рейса' if period else 'Весь сохранённый набор'),str(Path(directory or Path.cwd())/suggested_name()),'Книги Excel (*.xlsx)')
         dialog.setObjectName('saveExcelDialog');dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         dialog.setFileMode(QFileDialog.FileMode.AnyFile);dialog.setDefaultSuffix('xlsx')
@@ -64,7 +94,7 @@ def export_current(window,loader,*,ui_offset=None,directory=None):
                     'Файл «'+path.name+'» уже существует. Перезаписать его?',
                     QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
             snapshot=loader();book=prepare_export(snapshot,ui_offset=ui_offset,period=period)
-            write_export(book,path,expected=expected)
+            path=write_export(book,path,expected=expected)
         except ImportError:
             QMessageBox.warning(window,'Excel не сохранён','Не установлен компонент Excel. Установите приложение с поддержкой Excel и повторите выгрузку.');return
         except ExportError as exc:
@@ -74,5 +104,5 @@ def export_current(window,loader,*,ui_offset=None,directory=None):
         note=None
         try:window.load_projection(book.projection,directory=snapshot.directory)
         except Exception:note='Список не удалось обновить. Перезапустите приложение.'
-        _saved_notice(window,path,note,scope=scope)
+        _saved_notice(window,path,note,period=period)
     finally:window.export_button.setEnabled(True)

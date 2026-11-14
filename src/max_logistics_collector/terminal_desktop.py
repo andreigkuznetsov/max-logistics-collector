@@ -74,14 +74,14 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
     name=QLineEdit();name.setObjectName('terminalName')
     country=QComboBox();country.setObjectName('terminalCountry')
     mode=QComboBox();mode.setObjectName('terminalOrganization')
-    for title,value in [('Принадлежность пока неизвестна','unknown'),('Регион напрямую — отсутствие дивизиона подтверждено','region_direct'),('Через дивизион выбранного региона','division')]:mode.addItem(title,value)
+    for title,value in [('Принадлежность пока неизвестна','unknown'),('Регион напрямую - отсутствие дивизиона подтверждено','region_direct'),('Через дивизион выбранного региона','division')]:mode.addItem(title,value)
     region=QComboBox();region.setObjectName('terminalRegion');division=QComboBox();division.setObjectName('terminalDivision')
     adds={}
     def entity_row(widget,kind):
         row=QHBoxLayout();row.addWidget(widget,1);button=QPushButton('Добавить…');button.setObjectName('add'+kind.title());row.addWidget(button);adds[kind]=button;return row
     form.addRow('Код *',code);form.addRow('Название *',name);form.addRow('Страна *',entity_row(country,'country'))
     form.addRow('Организационная принадлежность',mode);form.addRow('Регион',entity_row(region,'region'));form.addRow('Дивизион',entity_row(division,'division'))
-    note=QLabel('Первая установленная принадлежность применяется ко всей истории. Неизвестная принадлежность не означает подчинение стране. Новые страна, регион и дивизион — черновики до сохранения терминала.');note.setWordWrap(True);layout.addWidget(note)
+    note=QLabel('Первая установленная принадлежность применяется ко всей истории. Неизвестная принадлежность не означает подчинение стране. Новые страна, регион и дивизион - черновики до сохранения терминала.');note.setWordWrap(True);layout.addWidget(note)
     error=QLabel();error.setObjectName('terminalError');error.setWordWrap(True);error.setTextFormat(Qt.TextFormat.PlainText);error.setStyleSheet('color:#b42318');layout.addWidget(error)
     buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
     save=buttons.button(QDialogButtonBox.StandardButton.Save);save.setText('Добавить терминал');save.setObjectName('saveTerminal')
@@ -139,7 +139,7 @@ def make_terminal_details(parent,row):
     import json
     d=QDialog(parent);d.setObjectName('terminalDetails');d.setWindowTitle('Терминал '+row['code']);d.resize(820,560)
     layout=QVBoxLayout(d);text=QTextEdit();text.setObjectName('terminalDetailsText');text.setReadOnly(True);layout.addWidget(text)
-    parts=[row['code']+' — '+row['name'],'Страна: '+country_title(dict(name=row['country'] or 'не указана',code=row.get('country_code'))),'Источник: '+row['source'],'Регион: '+str(row['region'] or '—'),'Дивизион: '+str(row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '—')),'Применимость принадлежности:']
+    parts=[row['code']+' - '+row['name'],'Страна: '+country_title(dict(name=row['country'] or 'не указана',code=row.get('country_code'))),'Источник: '+row['source'],'Регион: '+str(row['region'] or '—'),'Дивизион: '+str(row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '—')),'Применимость принадлежности:']
     for p in row.get('periods',[]):
         bounds=('Вся история' if p['start'] is None else 'С '+p['start'])+(' до '+p['end']+' (не включая)' if p['end'] else '')
         parts.append(bounds+': '+{'unknown':'Принадлежность не определена','region_direct':'Регион напрямую, без дивизиона','division':'Через дивизион'}[p['organization_state']]+'; регион '+str(p['region_code'] or '—')+'; дивизион '+str(p['division_code'] or '—'))

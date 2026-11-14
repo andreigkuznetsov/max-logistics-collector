@@ -77,23 +77,6 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             heading.addWidget(self.export_button);layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
-            from PySide6.QtCore import QDate
-            from PySide6.QtWidgets import QCheckBox,QDateEdit
-            period_line=QHBoxLayout()
-            self.period_enabled=QCheckBox('Период по дате рейса');self.period_enabled.setObjectName('reportPeriodEnabled')
-            self.period_from=QDateEdit(QDate.currentDate().addDays(-3));self.period_from.setObjectName('reportFrom')
-            self.period_to=QDateEdit(QDate.currentDate());self.period_to.setObjectName('reportTo')
-            period_line.addWidget(self.period_enabled);period_line.addWidget(QLabel('с'))
-            period_line.addWidget(self.period_from);period_line.addWidget(QLabel('по'));period_line.addWidget(self.period_to);period_line.addStretch()
-            for editor in (self.period_from,self.period_to):
-                editor.setCalendarPopup(True);editor.setDisplayFormat('dd.MM.yyyy');editor.setEnabled(False)
-            layout.addLayout(period_line)
-            self.period_scope=QLabel();self.period_scope.setObjectName('reportPeriodScope');self.period_scope.setWordWrap(True)
-            layout.addWidget(self.period_scope)
-            self.period_enabled.toggled.connect(self.update_report_scope)
-            self.period_from.dateChanged.connect(self.update_report_scope);self.period_to.dateChanged.connect(self.update_report_scope)
-            self.period_enabled.setChecked(True)
-            self.update_report_scope()
             self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + len(projection.excluded) + projection.not_included} · '
                 f'Принятые: {len(projection.accepted)} · Требуют уточнения: {len(projection.clarification)} · Исключённые вручную: {len(projection.excluded)} · Не включены автоматически: {projection.not_included} · '
                 f'Историческая структура подтверждена: {sum(r.organization_confirmed for r in projection.accepted)} из {len(projection.accepted)} принятых')
@@ -163,7 +146,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.visible_count = QLabel()
             layout.addWidget(self.visible_count)
             footer = QLabel(('Ручные решения сохраняются в копии. ' if controller else 'Только чтение копии. ') +
-                'Счётчики не доказывают полноту чата. Enter или двойной щелчок — подробности.')
+                'Счётчики не доказывают полноту чата. Enter или двойной щелчок - подробности.')
             footer.setWordWrap(True)
             footer.setObjectName('footer')
             layout.addWidget(footer)
@@ -178,16 +161,6 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             for index in range(3):
                 self.render(index)
             self.update_visible()
-
-        def update_report_scope(self,*args):
-            enabled=self.period_enabled.isChecked()
-            self.period_from.setEnabled(enabled);self.period_to.setEnabled(enabled)
-            span=('с '+self.period_from.date().toString('dd.MM.yyyy')+' по '+self.period_to.date().toString('dd.MM.yyyy')+' включительно') if enabled else 'весь сохранённый набор'
-            self.period_scope.setText('Excel · Дата рейса: '+span+'. Принятые и сводка — по этому периоду; уточнения и ручные исключения — весь набор. Поиск и вкладка не влияют.')
-
-        def report_period(self):
-            from .offline_excel import checked_period
-            return checked_period((self.period_from.date().toPython(),self.period_to.date().toPython())) if self.period_enabled.isChecked() else None
 
         def search_changed(self, text):
             self.queries[self.active_tab] = text

@@ -32,7 +32,7 @@ def prepare(rows,period,expand):
     if period:span=period
     elif rows:span=(min(r.flight_date for r in rows),max(r.flight_date for r in rows))
     else:span=None
-    title='Нарушения по терминалам отправления: '+(span[0].strftime('%d.%m.%Y')+' – '+span[1].strftime('%d.%m.%Y') if span else 'весь сохранённый набор (нет принятых рейсов)')
+    title='Нарушения по терминалам отправления: '+(span[0].strftime('%d.%m.%Y')+' - '+span[1].strftime('%d.%m.%Y') if span else 'весь сохранённый набор (нет принятых рейсов)')
     scope='Дата рейса, обе границы включительно.' if period else 'Весь сохранённый набор; показаны крайние даты принятых рейсов.'
     if not rows:scope+=' За выбранный период принятых записей нет. Итого: 0.'
     # Native Excel chart is 13 cm high. Rows 4 onward have 24 pt height.
