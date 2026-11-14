@@ -16,6 +16,9 @@ def check(s,name):
     write_export(b,s.workspace/name)
     assert db.read_bytes()==before
     assert b.summary.total==len(b.sheets['Принятые'])-1==sum(r[2] for r in b.summary.groups)
+    assert b.monthly.total==b.summary.total
+    assert sum(sum(r[2]) for r in b.monthly.terminal_groups)==b.summary.total
+    assert sum(sum(r[1]) for r in b.monthly.region_groups)==b.summary.total
     return b
 
 

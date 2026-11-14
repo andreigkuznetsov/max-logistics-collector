@@ -150,15 +150,21 @@ def terminal_at(directory,code,flight_date):
     from ..saved_flights import TerminalAtDate
     entry=next((r for r in directory['entries'] if r['code']==code),None)
     if entry is None:return TerminalAtDate(code,None,None,None,None,None,False)
-    confirmed=membership(entry,flight_date);region=division=None
+    confirmed=membership(entry,flight_date);region=division=region_code=country_ref=basis=country_name=None
     if confirmed:
         if 'periods' in entry:
             from .structure import _period_at,_period_context
             period=_period_at(entry,flight_date);context=_period_context(directory,entry,period)
-            region=context['regions'][period['region_code']]['name']
+            region_code=period['region_code'];area=context['regions'][region_code]
+            region=area['name'];country_ref=area.get('country_ref')
+            if period.get('legacy_basis'):basis='legacy:'+str(entry['legacy_basis'].get('source_import_id','unknown'))
             if period['division_code'] is not None:division=context['divisions'][period['division_code']]['name']
-        else:region=entry['region'];division=entry['division']
-    return TerminalAtDate(code,entry['name'],entry['country'],entry.get('country_code'),region,division,confirmed)
+        else:
+            region=entry['region'];division=entry['division'];region_code=entry.get('region_code')
+        if country_ref is not None:
+            country_name=next((c['name'] for c in directory.get('countries',()) if c.get('ref')==country_ref),None)
+            if country_name is None and country_ref in (entry.get('country_ref'),entry.get('country_code')):country_name=entry['country']
+    return TerminalAtDate(code,entry['name'],entry['country'],entry.get('country_code'),region,division,confirmed,region_code,country_ref,basis,country_name)
 
 
 def add(store,*,operation_key,actor='local-user',**values):

@@ -27,6 +27,7 @@ class ExportBook:
     sheets: dict
     generated_at: datetime
     summary: object = None
+    monthly: object = None
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,11 @@ def prepare_export(snapshot,*,ui_offset=None,generated_at=None,period=None):
         'О выгрузке':metadata}
     from .departure_summary import NAME,prepare
     summary=prepare(selected,period,_expand);sheets[NAME]=summary.rows
-    return ExportBook(projection,sheets,generated_at,summary)
+    from .monthly_summary import prepare as prepare_monthly,TERMINALS,REGIONS
+    monthly=prepare_monthly(selected,period,generated_at.astimezone(offset),_expand)
+    sheets.update(monthly.sheets)
+    metadata.extend([('Лист «'+name+'»','Только принятые по дате рейса: '+scope) for name in (TERMINALS,REGIONS)])
+    return ExportBook(projection,sheets,generated_at,summary,monthly)
 
 
 def _workbook(book):
@@ -153,6 +158,15 @@ def _workbook(book):
     wb.properties.created=wb.properties.modified=book.generated_at.astimezone(UTC).replace(tzinfo=None)
     for name,rows in book.sheets.items():
         from .departure_summary import NAME,format_sheet
+        from .monthly_summary import TERMINALS,REGIONS,format_sheet as format_monthly
+        if name in (TERMINALS,REGIONS) and book.monthly is not None:
+            ws=wb.create_sheet(name);ws.sheet_view.showGridLines=False
+            for i,row in enumerate(rows,1):
+                for j,value in enumerate(row,1):_text_cell(ws.cell(i,j),value)
+            format_monthly(ws,book.monthly)
+            ws.page_setup.orientation='landscape';ws.page_setup.paperSize=ws.PAPERSIZE_A3
+            ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=1;ws.sheet_properties.pageSetUpPr.fitToPage=True
+            continue
         if name==NAME and book.summary is not None:
             ws=wb.create_sheet(name);ws.sheet_view.showGridLines=False
             for i,row in enumerate(rows,1):
@@ -215,6 +229,9 @@ def _save(book,path):
     if book.summary is not None:
         from .departure_summary import verify_chart
         verify_chart(path,book.summary)
+    if book.monthly is not None:
+        from .monthly_summary import verify_charts
+        verify_charts(path,book.monthly)
 
 
 def write_export(book,path,*,expected=None):
