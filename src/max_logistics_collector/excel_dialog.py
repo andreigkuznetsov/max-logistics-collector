@@ -21,10 +21,10 @@ def _open_saved_folder(path):
     if worker.error is not None:raise worker.error
 
 
-def _saved_notice(window,path,note=None):
+def _saved_notice(window,path,note=None,*,scope=None):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
-    text='Книга сохранена: '+str(path)+'\nВыгружен весь сохранённый набор, независимо от поиска и выбранной вкладки.'
+    text='Книга сохранена: '+str(path)+'\n'+(scope or 'Выгружен весь сохранённый набор, независимо от поиска и выбранной вкладки.')
     if note:text+='\n'+note
     box=QMessageBox(window);box.setObjectName('excelSavedNotice');box.setWindowTitle('Excel сохранён')
     box.setIcon(QMessageBox.Icon.Warning if note else QMessageBox.Icon.Information)
@@ -46,7 +46,11 @@ def export_current(window,loader,*,ui_offset=None,directory=None):
     from .offline_excel import prepare_export,write_export,target_state,ExportError
     window.export_button.setEnabled(False)
     try:
-        dialog=QFileDialog(window,'Выгрузить весь сохранённый набор',str(Path(directory or Path.cwd())/suggested_name()),'Книги Excel (*.xlsx)')
+        try:period=getattr(window,'report_period',lambda:None)()
+        except ExportError as exc:
+            QMessageBox.warning(window,'Некорректный период рейсов',str(exc));return
+        scope=('Дата рейса: с '+period[0].strftime('%d.%m.%Y')+' по '+period[1].strftime('%d.%m.%Y')+' включительно. Принятые и сводка — за период; уточнения и исключения — весь набор.') if period else 'Весь сохранённый набор. Поиск и вкладка не ограничивают выгрузку.'
+        dialog=QFileDialog(window,'Excel · '+('Период по дате рейса' if period else 'Весь сохранённый набор'),str(Path(directory or Path.cwd())/suggested_name()),'Книги Excel (*.xlsx)')
         dialog.setObjectName('saveExcelDialog');dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         dialog.setFileMode(QFileDialog.FileMode.AnyFile);dialog.setDefaultSuffix('xlsx')
         for label,text in ((QFileDialog.DialogLabel.FileName,'Имя файла:'),(QFileDialog.DialogLabel.FileType,'Тип файла:'),(QFileDialog.DialogLabel.LookIn,'Папка:'),(QFileDialog.DialogLabel.Accept,'Сохранить'),(QFileDialog.DialogLabel.Reject,'Отмена')):dialog.setLabelText(label,text)
@@ -59,7 +63,7 @@ def export_current(window,loader,*,ui_offset=None,directory=None):
             if expected is not None and QMessageBox.question(window,'Перезаписать файл?',
                     'Файл «'+path.name+'» уже существует. Перезаписать его?',
                     QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:return
-            snapshot=loader();book=prepare_export(snapshot,ui_offset=ui_offset)
+            snapshot=loader();book=prepare_export(snapshot,ui_offset=ui_offset,period=period)
             write_export(book,path,expected=expected)
         except ImportError:
             QMessageBox.warning(window,'Excel не сохранён','Не установлен компонент Excel. Установите приложение с поддержкой Excel и повторите выгрузку.');return
@@ -70,5 +74,5 @@ def export_current(window,loader,*,ui_offset=None,directory=None):
         note=None
         try:window.load_projection(book.projection,directory=snapshot.directory)
         except Exception:note='Список не удалось обновить. Перезапустите приложение.'
-        _saved_notice(window,path,note)
+        _saved_notice(window,path,note,scope=scope)
     finally:window.export_button.setEnabled(True)

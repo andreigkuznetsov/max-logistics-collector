@@ -26,6 +26,7 @@ class ExportBook:
     projection: object
     sheets: dict
     generated_at: datetime
+    summary: object = None
 
 
 @dataclass(frozen=True)
@@ -92,13 +93,23 @@ def _accepted_order(row):
     return (-row.flight_date.toordinal(),row.message_date,row.message_time,row.key)
 
 
-def prepare_export(snapshot,*,ui_offset=None,generated_at=None):
+def checked_period(period):
+    if period is None:return None
+    if not isinstance(period,(tuple,list)) or len(period)!=2 or any(type(d) is not date for d in period):
+        raise ExportError('Укажите обе даты периода рейсов.')
+    if period[0]>period[1]:raise ExportError('Дата «с» не может быть позже даты «по». Исправьте период рейсов.')
+    return tuple(period)
+
+
+def prepare_export(snapshot,*,ui_offset=None,generated_at=None,period=None):
+    period=checked_period(period)
     projection=project_snapshot(snapshot,ui_offset=ui_offset)
     generated_at=generated_at or datetime.now(UTC)
     if generated_at.tzinfo is None or generated_at.utcoffset() is None:raise ExportError('Не определён часовой пояс формирования.')
     generated_at=generated_at.replace(microsecond=0);offset=offset_value(ui_offset) or UTC
+    selected=tuple(row for row in sorted(projection.accepted,key=_accepted_order) if period is None or period[0]<=row.flight_date<=period[1])
     rows=[]
-    for row in sorted(projection.accepted,key=_accepted_order):
+    for row in selected:
         rows.append((row.flight_date,row.number_text,*_terminal(row.route[0]),*_terminal(row.route[1]),*_message(row),row.link))
     total=len(snapshot.messages)
     if total!=len(projection.accepted)+len(projection.clarification)+len(projection.excluded)+projection.not_included:raise ExportError('Нарушена согласованность количества сообщений.')
@@ -111,16 +122,26 @@ def prepare_export(snapshot,*,ui_offset=None,generated_at=None):
         ('Исключены вручную',len(projection.excluded)),('Не включены автоматически',projection.not_included),
         ('Собственный текст не подтверждён',unknown),
         ('Ограничение исходных данных','Записи без подтверждённого состояния собственного текста нельзя считать доказанно пустыми или доказанно не содержащими рейса. Повторное извлечение не выполнялось.'),
-        ('Полнота','Автоматическая полнота периода не подтверждена. Выгрузка сохранённых данных не доказывает полноту чата.'),
+        ('Полнота','Отчёт построен по сохранённым данным; полнота истории чата не подтверждена'),
         ('Правила','Каждое принятое сообщение — отдельная строка. Уточнения, ручные исключения и автоматически не включённые сообщения не входят в число принятых нарушений.'),
         ('Принадлежность','Структура разрешена на дату рейса по сохранённой истории. «Без дивизиона» означает подтверждённое отсутствие дивизиона; «Принадлежность не определена» не является распределением по региону.'),
         ('Ручные решения','Учтены действующие исправления, исключения и отмена. Устаревшие и конфликтные решения показаны в уточнении по действующим правилам приложения.'),
         ('Длинные тексты','Полные значения сохранены в колонках продолжения, если не помещаются в одну ячейку. Высоту строки можно увеличить; содержимое доступно в строке формул.')]
+    scope=('с '+period[0].strftime('%d.%m.%Y')+' по '+period[1].strftime('%d.%m.%Y')+' включительно') if period else 'весь сохранённый набор'
+    metadata.extend([('Период по дате рейса',scope),('Принятые за период',len(selected)),
+        ('Область счётчиков','Общие счётчики выше относятся ко всему сохранённому набору; число принятых за период указано отдельно.'),
+        ('Лист «Принятые»','Принятые по дате рейса: '+scope),
+        ('Лист «Сводка отправления»','Сводка и детализация по дате рейса: '+scope),
+        ('Лист «Требуют уточнения»','Весь сохранённый набор, без ограничения периодом; дата рейса не подтверждена.'),
+        ('Лист «Исключённые вручную»','Весь сохранённый набор активных ручных исключений, без ограничения периодом; дата рейса не назначается.'),
+        ('Лист «О выгрузке»','Метаданные всего сохранённого набора и явно выбранного периода.')])
     sheets={'Принятые':_expand(ACCEPTED,rows),
         'Требуют уточнения':_expand(REVIEW,[(*_message(r),r.number_text,r.reason_text,r.link) for r in projection.clarification]),
         'Исключённые вручную':_expand(EXCLUDED,[(*_message(r),r.number_text,r.exclusion_reason,r.link) for r in projection.excluded]),
         'О выгрузке':metadata}
-    return ExportBook(projection,sheets,generated_at)
+    from .departure_summary import NAME,prepare
+    summary=prepare(selected,period,_expand);sheets[NAME]=summary.rows
+    return ExportBook(projection,sheets,generated_at,summary)
 
 
 def _workbook(book):
@@ -131,6 +152,17 @@ def _workbook(book):
     wb=Workbook();wb.remove(wb.active);wb.properties.creator='max-logistics-collector'
     wb.properties.created=wb.properties.modified=book.generated_at.astimezone(UTC).replace(tzinfo=None)
     for name,rows in book.sheets.items():
+        from .departure_summary import NAME,format_sheet
+        if name==NAME and book.summary is not None:
+            ws=wb.create_sheet(name);ws.sheet_view.showGridLines=False
+            for i,row in enumerate(rows,1):
+                for j,value in enumerate(row,1):
+                    if isinstance(value,date) and value.year<1900:raise ExportError('Дата до 1900 года не представима выбранным форматом Excel.')
+                    _text_cell(ws.cell(i,j),value)
+            format_sheet(ws,book.summary)
+            ws.page_setup.orientation='landscape';ws.page_setup.paperSize=ws.PAPERSIZE_A3
+            ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=0;ws.sheet_properties.pageSetUpPr.fitToPage=True
+            continue
         ws=wb.create_sheet(name);ws.freeze_panes='A2' if name=='О выгрузке' else 'C2';ws.sheet_view.showGridLines=False
         sizes=[]
         for label in rows[0]:
@@ -180,6 +212,9 @@ def _save(book,path):
                 target.writestr(item,content)
         stream.flush();os.fsync(stream.fileno())
     verify_workbook(path,book.sheets,text_decoder=unescape)
+    if book.summary is not None:
+        from .departure_summary import verify_chart
+        verify_chart(path,book.summary)
 
 
 def write_export(book,path,*,expected=None):

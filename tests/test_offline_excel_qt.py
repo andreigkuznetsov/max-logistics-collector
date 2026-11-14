@@ -52,6 +52,7 @@ def save_via_ui(w,path,*,cancel=False,overwrite=True):
 def excel_window(app,structure_copy,monkeypatch):
     opened=[];monkeypatch.setattr(QDesktopServices,'openUrl',lambda url:opened.append(url.toString()) or False)
     session=CorrectionSession(structure_copy);w=make_window(session.projection(),session);w.show();w.activateWindow();assert QTest.qWaitForWindowExposed(w,5000)
+    w.period_enabled.setChecked(False)  # These scenarios explicitly export the entire saved set.
     yield w,session
     w.close();session.close();app.processEvents();assert not opened
 
@@ -91,6 +92,7 @@ def test_native_readonly_window_export_uses_detached_common_projection(app,tmp_p
     snapshot=state();w=make_window(project_snapshot(snapshot),directory=snapshot.directory,snapshot_loader=lambda:snapshot,ui_offset='+03:00',export_directory=tmp_path)
     w.show();w.activateWindow();assert QTest.qWaitForWindowExposed(w,5000)
     try:
+        w.period_enabled.setChecked(False)
         path=tmp_path/'read-only.xlsx';assert save_via_ui(w,path)==['Excel сохранён']
         wb=load_workbook(path)
         try:assert wb['Принятые'].max_row-1==len(w.rows[0])
