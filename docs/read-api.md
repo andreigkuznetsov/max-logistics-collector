@@ -127,3 +127,7 @@ Store.saved_flight_snapshot() возвращает FlightSnapshot: messages (tup
 набора, не фильтр по периоду. Порядок сообщений — messages.id ASC, версия — максимальная
 revision. Ошибки чтения и отсутствующая версия не скрываются. Подробнее —
 [контракт офлайн-выгрузки](offline-excel.md).
+
+## Редактор существующего справочника
+
+Новые команды manage_directory и расширенный change_terminal_membership, снимки archived/base_country_ref и совместимость формата событий описаны в [контракте редактора](directory-editor.md). Архив не исключает код из known_terminal_codes и исторических отчётов.

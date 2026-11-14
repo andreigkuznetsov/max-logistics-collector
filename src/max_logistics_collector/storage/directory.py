@@ -164,7 +164,16 @@ def terminal_at(directory,code,flight_date):
         if country_ref is not None:
             country_name=next((c['name'] for c in directory.get('countries',()) if c.get('ref')==country_ref),None)
             if country_name is None and country_ref in (entry.get('country_ref'),entry.get('country_code')):country_name=entry['country']
-    return TerminalAtDate(code,entry['name'],entry['country'],entry.get('country_code'),region,division,confirmed,region_code,country_ref,basis,country_name)
+    country=entry['country'];country_code=entry.get('country_code')
+    if 'periods' in entry and flight_date is not None:
+        from .structure import _period_at,_period_country
+        period=_period_at(entry,flight_date)
+        if period is not None:
+            geographic_ref=_period_country(entry,period)
+            geographic=next((c for c in directory.get('countries',()) if c.get('ref')==geographic_ref),None)
+            country=geographic['name'] if geographic else None
+            country_code=geographic.get('code') if geographic else None
+    return TerminalAtDate(code,entry['name'],country,country_code,region,division,confirmed,region_code,country_ref,basis,country_name)
 
 
 def add(store,*,operation_key,actor='local-user',**values):

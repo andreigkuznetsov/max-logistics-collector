@@ -116,3 +116,7 @@ $testTemp = Join-Path (Get-Location) ('.venv\schema-tests-' + [guid]::NewGuid())
 Актуальный контракт непосредственных связей ответов, явной проверенной миграции
 v3→v4 и независимой истории: [Store v4](reply-storage-v4.md).
 Исходная модель сообщений ниже сохраняется; обычное открытие не мигрирует БД.
+
+## Расширение событий редактора v10
+
+DDL и user_version не меняются. directory_edit, boolean archived/name_edited и country_ref периода хранятся в прежнем catalog_structure_events с полными before/after; [контракт и совместимость](directory-editor.md). Старые строки не переписываются, неподдерживаемый тип события старое приложение отклоняет.
