@@ -59,15 +59,21 @@ def _country(s,entity):
     code=_code(entity['code']);name=_text(entity['name'],'Укажите название страны.',200)
     if not re.fullmatch('[A-Z]{2}',code):raise CatalogError('Код страны: две латинские буквы, например BY.')
     by_name=next((k for k,v in s['countries'].items() if country_key(v['name'])==country_key(name)),None)
+    if any(s['countries'][key].get('archived',False) for key in {code,by_name} if key in s['countries']):
+        raise CatalogError('Страна в архиве. Сначала выполните явное восстановление.')
     if code in s['countries']:
-        if s['countries'][code]!=dict(code=code,name=name):raise CatalogError('Конфликт кода страны '+code)
+        if any(s['countries'][code][key]!=value for key,value in dict(code=code,name=name).items()):raise CatalogError('Конфликт кода страны '+code)
         return code
+    previous={}
     if by_name:
         if s['countries'][by_name]['code'] is not None:raise CatalogError('Название страны уже связано с другим кодом.')
-        del s['countries'][by_name]
+        previous=s['countries'].pop(by_name)
         for row in (*s['regions'].values(),*s['terminals'].values()):
             if row['country_ref']==by_name:row['country_ref']=code
-    s['countries'][code]=dict(code=code,name=name);return code
+        for terminal in s['terminals'].values():
+            for period in terminal['periods']:
+                if period.get('country_ref')==by_name:period['country_ref']=code
+    s['countries'][code]=dict(previous,code=code,name=name);return code
 
 
 def _entity(s,kind,entity):
@@ -76,17 +82,20 @@ def _entity(s,kind,entity):
     if kind=='region':
         parent=entity['country_ref']
         if parent not in s['countries']:raise CatalogError('Выберите страну региона.')
+        if s['countries'][parent].get('archived',False):raise CatalogError('Страна региона в архиве. Сначала восстановите её.')
         value=dict(code=code,name=name,country_ref=parent);target=s['regions']
     elif kind=='division':
         parent=entity['region_code']
         if parent not in s['regions']:raise CatalogError('Выберите регион дивизиона.')
+        if s['regions'][parent].get('archived',False):raise CatalogError('Регион дивизиона в архиве. Сначала восстановите его.')
         value=dict(code=code,name=name,region_code=parent);target=s['divisions']
     else:raise CatalogError('Неизвестная сущность.')
     if code in target:
         prior=target[code]
+        if prior.get('archived',False):raise CatalogError('Запись '+code+' в архиве. Сначала выполните явное восстановление.')
         # Initial confirmation can fill an absent country, never change a known parent/name.
-        if kind=='region' and prior['name']==name and prior['country_ref'] is None:target[code]=value
-        elif prior!=value:raise CatalogError('Конфликт '+kind+' '+code)
+        if kind=='region' and prior['name']==name and prior['country_ref'] is None:target[code]=dict(prior,**value)
+        elif any(prior[key]!=v for key,v in value.items()):raise CatalogError('Конфликт '+kind+' '+code)
     else:target[code]=value
     return code
 

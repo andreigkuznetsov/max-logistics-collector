@@ -123,13 +123,15 @@ def manage(store, *, operation_key, entity_kind, mode, code, values=None, reason
         raise CatalogError('Неизвестный тип справочника.')
     code = (_terminal_code(code) if entity_kind == 'terminal' else
             _text(code, 'Укажите код.') if entity_kind == 'country' and mode != 'add' and str(code).startswith('legacy:') else _code(code))
-    req = dict(kind='directory_edit', entity_kind=entity_kind, mode=mode, code=code,
-               values=deepcopy(values or {}), reason=_text(reason, 'Укажите причину изменения.', 255),
-               as_of=store._service_time().date().isoformat())
-    # Timestamp-independent retries: a repeated key must retain the original request day.
-    import json
-    prior = store._connection.execute('SELECT request_json FROM catalog_structure_events WHERE operation_key=?', (operation_key,)).fetchone()
-    if prior:
-        req['as_of'] = json.loads(prior[0]).get('as_of', req['as_of'])
     with store._write():
+        if store._connection.execute('PRAGMA user_version').fetchone()[0]!=10:
+            raise CatalogError('Редактор требует явно подготовленную отдельную копию v10.')
+        req = dict(kind='directory_edit', entity_kind=entity_kind, mode=mode, code=code,
+                   values=deepcopy(values or {}), reason=_text(reason, 'Укажите причину изменения.', 255),
+                   as_of=store._service_time().date().isoformat())
+        # Timestamp-independent retries retain the original request day, inside the lifetime guard.
+        import json
+        prior = store._connection.execute('SELECT request_json FROM catalog_structure_events WHERE operation_key=?', (operation_key,)).fetchone()
+        if prior:
+            req['as_of'] = json.loads(prior[0]).get('as_of', req['as_of'])
         return _append(store, req, operation_key, actor, expected_revision=expected_revision)

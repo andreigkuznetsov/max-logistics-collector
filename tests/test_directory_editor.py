@@ -145,3 +145,55 @@ def test_import_cannot_erase_manual_terminal_name(structure_copy):
         unrelated=s.store.preview_terminal_import(CatalogSource('synthetic-unrelated.xlsx','a'*64),((2,Terminal('Z98','New source terminal',None,None,'SOURCE-NEW','Source region')),))
         s.store.apply_terminal_import(unrelated,confirmation=unrelated.digest)
         assert row(s,'GOJ')['name']=='Manual corrected' and row(s,'Z98')['source']=='import'
+
+
+def test_archived_imported_region_cannot_be_restored_by_draft(structure_copy):
+    with CorrectionSession(structure_copy) as s:
+        plan=s.store.preview_terminal_import(CatalogSource('orphan.xlsx','1'*64),((2,Terminal('Z96','Orphan terminal',None,None,'ORPHAN','Orphan region')),))
+        s.store.apply_terminal_import(plan,confirmation=plan.digest)
+        manage(s,'terminal','archive','Z96');manage(s,'region','archive','ORPHAN');before=s.directory()
+        with pytest.raises(CatalogError,match='архив'):
+            s.add_terminal(operation_key=op(),code='Z97',name='Draft',country_ref='BY',organization_state='region_direct',region_code='ORPHAN',drafts=dict(region=[dict(code='ORPHAN',name='Orphan region',country_ref='BY')]))
+        assert s.directory()==before
+        manage(s,'region','restore','ORPHAN')
+        s.add_terminal(operation_key=op(),code='Z97',name='Explicitly restored',country_ref='BY',organization_state='region_direct',region_code='ORPHAN',drafts=dict(region=[dict(code='ORPHAN',name='Orphan region',country_ref='BY')]))
+        assert s.directory()['regions']['ORPHAN']['archived'] is False
+
+
+def test_archived_legacy_country_cannot_be_replaced_by_draft(directory_copy):
+    with CorrectionSession(directory_copy) as s:
+        s.add_terminal(operation_key=op(),code='Z95',name='Legacy test',country='Legacy country')
+        s.store.enable_catalog_structure(directory_copy/'before-alias.sqlite3');ref=row(s,'Z95')['country_ref']
+        manage(s,'terminal','archive','Z95');manage(s,'country','archive',ref);before=s.directory()
+        values=dict(operation_key=op(),code='Z97',name='Draft',country_ref='ZZ',drafts=dict(country=[dict(code='ZZ',name='Legacy country')]))
+        with pytest.raises(CatalogError,match='архив'):s.add_terminal(**values)
+        assert s.directory()==before
+        manage(s,'country','restore',ref)
+        s.add_terminal(**values)
+        country=next(c for c in s.directory()['countries'] if c['ref']=='ZZ')
+        assert country['archived'] is False and row(s,'Z95')['country_ref']=='ZZ'
+
+
+@pytest.mark.parametrize('kind',['region','division'])
+def test_unused_draft_cannot_create_child_of_archived_parent(structure_copy,kind):
+    with CorrectionSession(structure_copy) as s:
+        if kind=='region':
+            manage(s,'country','add','ZZ',dict(name='Archived parent'));manage(s,'country','archive','ZZ')
+            draft=dict(code='NEW-REG',name='Unused region',country_ref='ZZ')
+        else:
+            manage(s,'region','add','NEW-REG',dict(name='Archived region',country_ref='BY'));manage(s,'region','archive','NEW-REG')
+            draft=dict(code='NEW-DIV',name='Unused division',region_code='NEW-REG')
+        before=s.directory()
+        with pytest.raises(CatalogError,match='архив'):
+            s.add_terminal(operation_key=op(),code='Z97',name='Unrelated terminal',country_ref='BY',drafts={kind:[draft]})
+        assert s.directory()==before
+
+
+def test_manage_directory_respects_revoked_store_lifetime(structure_copy):
+    from max_logistics_collector.storage.errors import StorageError
+    with CorrectionSession(structure_copy) as s:
+        store=s.store;revision=s.directory()['revision']
+    before=(structure_copy/'messages.sqlite3').read_bytes()
+    with pytest.raises(StorageError,match='lifetime'):
+        store.manage_directory(operation_key=op(),entity_kind='country',mode='add',code='ZZ',values=dict(name='Revoked'),reason='Test',expected_revision=revision)
+    assert (structure_copy/'messages.sqlite3').read_bytes()==before
