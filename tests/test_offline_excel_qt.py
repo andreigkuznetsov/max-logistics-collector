@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 pytest.importorskip('PySide6')
 from PySide6.QtCore import Qt,QTimer
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication,QFileDialog,QDialogButtonBox,QLineEdit,QMessageBox
+from PySide6.QtWidgets import QApplication,QFileDialog,QDialogButtonBox,QLineEdit,QMessageBox,QPushButton
 from PySide6.QtTest import QTest
 from max_logistics_collector.flight_corrections import CorrectionSession,project_snapshot
 from max_logistics_collector.offline_desktop import make_window
@@ -24,7 +24,11 @@ def save_via_ui(w,path,*,cancel=False,overwrite=True):
         dialog=QApplication.activeModalWidget()
         try:
             if time.monotonic()-start>15:raise AssertionError('Timed out: '+repr(seen))
-            if isinstance(dialog,QFileDialog):
+            if dialog and dialog.objectName()=='exportParameters':
+                QTest.mouseClick(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok),Qt.MouseButton.LeftButton)
+            elif dialog and dialog.objectName()=='excelSavedNotice':
+                seen.append(dialog.windowTitle());QTest.mouseClick(dialog.findChild(QPushButton,'savedExcelOk'),Qt.MouseButton.LeftButton)
+            elif isinstance(dialog,QFileDialog):
                 if chosen:return
                 chosen.append(True)
                 if cancel:QTest.keyClick(dialog,Qt.Key.Key_Escape);return
@@ -52,6 +56,9 @@ def save_via_ui(w,path,*,cancel=False,overwrite=True):
 def excel_window(app,structure_copy,monkeypatch):
     opened=[];monkeypatch.setattr(QDesktopServices,'openUrl',lambda url:opened.append(url.toString()) or False)
     session=CorrectionSession(structure_copy);w=make_window(session.projection(),session);w.show();w.activateWindow();assert QTest.qWaitForWindowExposed(w,5000)
+    from dataclasses import replace
+    from max_logistics_collector.export_parameters import last_parameters
+    w._export_parameters=replace(last_parameters(w),enabled=False)  # Explicit whole-set export.
     yield w,session
     w.close();session.close();app.processEvents();assert not opened
 
@@ -91,6 +98,9 @@ def test_native_readonly_window_export_uses_detached_common_projection(app,tmp_p
     snapshot=state();w=make_window(project_snapshot(snapshot),directory=snapshot.directory,snapshot_loader=lambda:snapshot,ui_offset='+03:00',export_directory=tmp_path)
     w.show();w.activateWindow();assert QTest.qWaitForWindowExposed(w,5000)
     try:
+        from dataclasses import replace
+        from max_logistics_collector.export_parameters import last_parameters
+        w._export_parameters=replace(last_parameters(w),enabled=False)
         path=tmp_path/'read-only.xlsx';assert save_via_ui(w,path)==['Excel сохранён']
         wb=load_workbook(path)
         try:assert wb['Принятые'].max_row-1==len(w.rows[0])

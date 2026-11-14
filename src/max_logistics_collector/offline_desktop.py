@@ -69,7 +69,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.catalog_button.setObjectName('openTerminalDirectory')
             heading.addWidget(self.catalog_button)
             self.export_button=QPushButton('Выгрузить Excel');self.export_button.setObjectName('exportExcel')
-            self.export_button.setToolTip('Весь сохранённый набор: поиск и выбранная вкладка не ограничивают выгрузку')
+            self.export_button.setToolTip('Период по дате рейса или весь сохранённый набор; поиск и вкладка не ограничивают выгрузку')
             loader=controller.saved_snapshot if controller else snapshot_loader
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
@@ -146,7 +146,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.visible_count = QLabel()
             layout.addWidget(self.visible_count)
             footer = QLabel(('Ручные решения сохраняются в копии. ' if controller else 'Только чтение копии. ') +
-                'Счётчики не доказывают полноту чата. Enter или двойной щелчок — подробности.')
+                'Счётчики не доказывают полноту чата. Enter или двойной щелчок - подробности.')
             footer.setWordWrap(True)
             footer.setObjectName('footer')
             layout.addWidget(footer)

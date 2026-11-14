@@ -33,7 +33,7 @@ def test_rows_counts_dates_links_duplicate_messages_and_unknown(tmp_path):
     snapshot=state(unknown=True);b=book(snapshot);p=write_export(b,tmp_path/'report.xlsx')
     wb=load(p)
     try:
-        assert wb.sheetnames==['Принятые','Требуют уточнения','Исключённые вручную','О выгрузке']
+        assert wb.sheetnames==['Принятые','Требуют уточнения','Исключённые вручную','О выгрузке','Сводка отправления']
         assert [wb[s].max_row-1 for s in wb.sheetnames[:3]]==[2,1,0]
         rows=list(wb['Принятые'].values);assert rows[1][1]==rows[2][1]=='0711GOJMOI1'
         assert rows[1][0].date().isoformat()=='2026-11-07'

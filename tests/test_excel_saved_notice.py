@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 pytest.importorskip('PySide6')
 from PySide6.QtCore import Qt,QTimer
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication,QFileDialog,QDialogButtonBox,QLineEdit,QMessageBox
+from PySide6.QtWidgets import QApplication,QFileDialog,QDialogButtonBox,QLineEdit,QMessageBox,QPushButton,QPlainTextEdit
 from PySide6.QtTest import QTest
 from max_logistics_collector.offline_desktop import make_window
 from max_logistics_collector.flight_corrections import project_snapshot
@@ -23,7 +23,9 @@ def run_export(window,*,path=None,action='ok',overwrite=False,cancel=False):
         dialog=QApplication.activeModalWidget()
         try:
             if time.monotonic()-start>15:raise AssertionError('Qt timeout: '+repr(result['titles']))
-            if isinstance(dialog,QFileDialog):
+            if dialog and dialog.objectName()=='exportParameters':
+                QTest.mouseClick(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok),Qt.MouseButton.LeftButton)
+            elif isinstance(dialog,QFileDialog):
                 if selected:return
                 selected=True
                 fields=dialog.findChildren(QLineEdit,'fileNameEdit');assert len(fields)==1
@@ -34,17 +36,17 @@ def run_export(window,*,path=None,action='ok',overwrite=False,cancel=False):
                     QApplication.clipboard().setText(str(path));QTest.keyClick(editor,Qt.Key.Key_V,Qt.KeyboardModifier.ControlModifier)
                 result['path']=Path(dialog.directory().absolutePath())/editor.text()
                 QTest.mouseClick(dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save),Qt.MouseButton.LeftButton)
+            elif dialog and dialog.objectName()=='excelSavedNotice':
+                result['titles'].append(dialog.windowTitle())
+                saved=result['path'];result['saved_before_action']=(saved.read_bytes(),saved.stat().st_mtime_ns)
+                dialog.finished.connect(lambda *_:result.update(finished=True))
+                ok=dialog.findChild(QPushButton,'savedExcelOk');reveal=dialog.findChild(QPushButton,'revealSavedExcel')
+                assert ok.text()=='ОК' and ok.isDefault() and reveal.text()=='Показать в папке'
+                result['success_text']=dialog.findChild(QPlainTextEdit,'savedExcelText').toPlainText()
+                QTest.mouseClick(reveal if action=='reveal' else ok,Qt.MouseButton.LeftButton)
             elif isinstance(dialog,QMessageBox):
                 result['titles'].append(dialog.windowTitle())
-                if dialog.objectName()=='excelSavedNotice':
-                    saved=result['path'];result['saved_before_action']=(saved.read_bytes(),saved.stat().st_mtime_ns)
-                    dialog.finished.connect(lambda *_:result.update(finished=True))
-                    assert dialog.button(QMessageBox.StandardButton.Ok).text()=='ОК'
-                    reveal=dialog.findChild(type(dialog.button(QMessageBox.StandardButton.Ok)),'revealSavedExcel');assert reveal and reveal.text()=='Показать в папке'
-                    assert dialog.defaultButton()==dialog.button(QMessageBox.StandardButton.Ok)
-                    result['success_text']=dialog.text()
-                    button=reveal if action=='reveal' else dialog.button(QMessageBox.StandardButton.Ok)
-                elif dialog.windowTitle()=='Перезаписать файл?':
+                if dialog.windowTitle()=='Перезаписать файл?':
                     button=dialog.button(QMessageBox.StandardButton.Yes if overwrite else QMessageBox.StandardButton.No)
                 else:
                     result['error_text']=dialog.text();button=dialog.button(QMessageBox.StandardButton.Ok)
@@ -65,6 +67,9 @@ def notice_window(app,tmp_path,monkeypatch):
     monkeypatch.setattr(QDesktopServices,'openUrl',lambda *_:pytest.fail('No MAX/browser/document'))
     s=state();w=make_window(project_snapshot(s),directory=s.directory,snapshot_loader=lambda:s,export_directory=tmp_path)
     w.show();w.activateWindow();assert QTest.qWaitForWindowExposed(w,5000)
+    from dataclasses import replace
+    from max_logistics_collector.export_parameters import last_parameters
+    w._export_parameters=replace(last_parameters(w),enabled=False)
     yield w
     w.close();app.processEvents()
 
@@ -105,7 +110,7 @@ def test_reveal_closes_notice_and_uses_exact_cyrillic_path(notice_window,tmp_pat
     finished=[]
     def tick():
         d=QApplication.activeModalWidget()
-        if isinstance(d,QMessageBox) and d.objectName()=='excelSavedNotice' and not d.property('observed'):
+        if d and d.objectName()=='excelSavedNotice' and not d.property('observed'):
             d.setProperty('observed',True);d.finished.connect(lambda *_:finished.append(True))
     observer=QTimer();observer.timeout.connect(tick);observer.start(5)
     def reveal(p):
