@@ -1,3 +1,37 @@
+# Завершённый общий аудит #109: месячные формы PR110
+
+Общий системный checked SHA **412ff13ed64c5dc2c5ec0ba0ad0edc40469268b1**.
+[Полный отчёт независимого аудитора](https://github.com/andreigkuznetsov/max-logistics-collector/issues/109#issuecomment-6875906101),
+real ID /root/monthly_system_audit, не участвовал в реализации, раунд completed.
+Охват:81 runtime-модуль и10 controls/data, полная blob-карта применимости104,
+8 собственных synthetic проверок/70.47s. Новых замечаний нет. Не только UI/PR-diff:
+snapshot/SQLite commit barrier, ledger/reopen/stale, historical directory/legacy,
+backup/catalog/READY/activation/health/gates/lifetime, writer/period/months/charts.
+Точные ограничения и reuse прежних проверок сохранены в полном отчёте.
+
+[Полный независимый PR-review](https://github.com/andreigkuznetsov/max-logistics-collector/pull/110#issuecomment-6875922452)
+того же412ff13: /root/monthly_pr_review,7 собственных синтетических книг,
+35 сравнений старых листов, отдельные Qt/SQLite2PASS; замечаний нет, completed.
+Отдельный /root/monthly_visual_review сопоставил встроенные образцы со всеми6
+native Excel превью, замечаний нет. Его наследование контекста указано отдельно;
+основные PR/system reviewers запущены без наследования авторской переписки.
+
+Новая редакция после checked412ff13 фиксирует только результаты в документации;
+код/тесты/зависимости не меняются. Для неё необходима отдельная независимая
+проверка exact diff и применимости обоих отчётов; новый runtime suite не нужен.
+Итоговый SHA/применимость этой регистрации сохраняются в PR110/Issue109.
+Публичные отчёты обезличены самими проверяющими: удалены персональные абсолютные
+локальные пути, выводы/checks/limits не изменены. Исходные полные версии сохранены.
+
+Merge не выполнялся. Свежая mainbad372dd2f6a63f5a6a5330ffb924a191b4cff71 по-прежнему
+содержит4рабочих PR105-108 от прежнего достижимого baseline104adcdb145513f1c2f1dcc2c9e94d09c93434c83d1.
+PR110 стал бы пятым. Checked412ff13 пока находится в неслитой ветке: аудит завершён,
+но достижимая main-точка отсчёта не переименовывается в документационный head/merge.
+При будущем разрешённом слиянии сохранять точный checked412ff13 и учитывать
+рабочий merge110 после него в следующем интервале (не обнулять его).
+Нужны свежая main/diff/parents/tree и снятие closing46 при сохранении Refs46.
+#46 остаётся OPEN. MAX/#83/другие задачи не запускались.
+
 # Текущий этап: помесячные формы #46 и общий аудит #109
 
 База main bad372dd2f6a63f5a6a5330ffb924a191b4cff71 после #108. Предсливная
