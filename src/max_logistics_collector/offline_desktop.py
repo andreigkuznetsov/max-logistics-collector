@@ -353,6 +353,7 @@ def main(argv=None):
     parser.add_argument('--workspace', required=True, help='Отдельная зарегистрированная демонстрационная копия')
     parser.add_argument('--ui-offset', help='Явно подтверждённое смещение UI, например +03:00; без него неизвестный пояс не подтверждается')
     parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8/v9/v10')
+    parser.add_argument('--demo-label', help='Метка отдельной демосборки в заголовке окна')
     args = parser.parse_args(argv)
     controller = None
     try:
@@ -367,6 +368,8 @@ def main(argv=None):
         app = QApplication.instance() or QApplication(sys.argv[:1])
         window = make_window(projection, controller, directory=saved.directory if controller is None else None,
             snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace)
+        if args.demo_label:
+            window.setWindowTitle(window.windowTitle()+' - '+args.demo_label)
         window.show()
         return app.exec()
     except ImportError:

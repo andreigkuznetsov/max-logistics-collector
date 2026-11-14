@@ -127,6 +127,10 @@ class TerminalAtDate:
     region: str | None
     division: str | None
     confirmed: bool
+    region_code: str | None = None
+    region_country_ref: str | None = None
+    region_basis: str | None = None
+    region_country_name: str | None = None
 
 
 @dataclass(frozen=True)
