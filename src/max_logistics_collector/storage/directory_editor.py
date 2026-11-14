@@ -15,14 +15,13 @@ def active_assignment(state, country, assignment):
 
 def dependencies(state, kind, code, as_of, *, historical=False):
     """Historical links may remain archived; current and future active links block archive."""
-    from .structure import _period_country
-    found = []
-    for child_kind, parent_field in (('region', 'country_ref'), ('division', 'region_code')):
-        if (kind, child_kind) not in (('country', 'region'), ('region', 'division')):
-            continue
-        for key, row in state[KINDS[child_kind]].items():
-            if row[parent_field] == code and (historical or not row.get('archived', False)):
-                found.append(child_kind + ' ' + key)
+    from .structure import _period_country,_period_context
+    found=set()
+    regions={key for key,row in state['regions'].items() if row['country_ref']==code} if kind=='country' else ({code} if kind=='region' else set())
+    if kind=='country':
+        found.update((0,key) for key in regions if historical or not state['regions'][key].get('archived',False))
+    if kind in ('country','region'):
+        found.update((1,key) for key,row in state['divisions'].items() if row['region_code'] in regions and (historical or not row.get('archived',False)))
     for key, terminal in state['terminals'].items():
         if not historical and terminal.get('archived', False):
             continue
@@ -31,10 +30,13 @@ def dependencies(state, kind, code, as_of, *, historical=False):
                 continue
             target = {'country': _period_country(terminal, period), 'region': period['region_code'],
                       'division': period['division_code']}.get(kind)
-            if target == code:
-                found.append('терминал ' + key)
+            context=_period_context(state,terminal,period)
+            area=context['regions'].get(period['region_code'])
+            indirect=kind=='country' and area is not None and area['country_ref']==code
+            if target == code or indirect:
+                found.add((2,key))
                 break
-    return sorted(set(found))
+    return [ ('регион','дивизион','терминал')[rank]+' '+key for rank,key in sorted(found)]
 
 
 def transition(state, req):
@@ -99,7 +101,7 @@ def transition(state, req):
             if archived:
                 used = dependencies(state, kind, code, req['as_of']) if kind != 'terminal' else []
                 if used:
-                    raise CatalogError('Нельзя архивировать: есть активные зависимости - ' + ', '.join(used[:12]) + (', ...' if len(used) > 12 else ''))
+                    raise CatalogError('Нельзя архивировать: есть активные зависимости - ' + ', '.join(used))
             elif kind == 'region':
                 active_assignment(state, row['country_ref'], dict(region_code=None, division_code=None))
             elif kind == 'division':

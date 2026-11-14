@@ -14,16 +14,21 @@ def _reason(layout):
 
 
 def _buttons(dialog, layout, action):
-    from PySide6.QtWidgets import QDialogButtonBox
+    from PySide6.QtWidgets import QDialogButtonBox,QLabel
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
     save = buttons.button(QDialogButtonBox.StandardButton.Save); save.setText(action); save.setObjectName('saveDirectory')
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
     for button in buttons.buttons(): button.setAutoDefault(False)
     buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+    from .directory_widgets import clear_on_input
+    clear_on_input(dialog,dialog.findChild(QLabel,'directoryError'))
     return buttons, save
 
 
 def _label(layout, text='', name=None):
+    if name=='directoryError':
+        from .directory_widgets import error_label
+        return error_label(layout,name)
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QLabel
     label = QLabel(text); label.setWordWrap(True); label.setTextFormat(Qt.TextFormat.PlainText)
@@ -34,6 +39,7 @@ def _label(layout, text='', name=None):
 def _commit(dialog, save, error, operation, on_saved):
     from .terminal_catalog import CatalogError
     save.setEnabled(False)
+    error.clear()
     try:
         view, receipt = operation()
     except Exception as exc:

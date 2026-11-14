@@ -36,11 +36,13 @@ def make_entity_dialog(parent,kind,state,on_added,*,parent_code=None):
         ancestor.setCurrentIndex(max(0,ancestor.findData(parent_code)))
         form.addRow('Страна *' if kind=='region' else 'Регион *',ancestor)
     hint=QLabel('Черновик: будет сохранён только вместе с терминалом. Отмена добавления терминала удаляет все черновики.');hint.setWordWrap(True);layout.addWidget(hint)
-    error=QLabel();error.setObjectName('entityError');error.setWordWrap(True);error.setTextFormat(Qt.TextFormat.PlainText);layout.addWidget(error)
+    from .directory_widgets import error_label,clear_on_input
+    error=error_label(layout,'entityError')
     buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
     buttons.button(QDialogButtonBox.StandardButton.Save).setText('Добавить в черновик');buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName('saveEntity')
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена');buttons.rejected.connect(d.reject);layout.addWidget(buttons)
     def confirm():
+        error.clear()
         entity=dict(code=code.text(),name=name.text())
         if kind!='country':entity['country_ref' if kind=='region' else 'region_code']=ancestor.currentData()
         try:
@@ -52,6 +54,7 @@ def make_entity_dialog(parent,kind,state,on_added,*,parent_code=None):
         else:
             on_added(key,trial[plural][key]);d.accept()
     buttons.accepted.connect(confirm)
+    clear_on_input(d,error)
     return d
 
 
@@ -85,7 +88,8 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
     form.addRow('Код *',code);form.addRow('Название *',name);form.addRow('Страна *',entity_row(country,'country'))
     form.addRow('Организационная принадлежность',mode);form.addRow('Регион',entity_row(region,'region'));form.addRow('Дивизион',entity_row(division,'division'))
     note=QLabel('Первая установленная принадлежность применяется ко всей истории. Неизвестная принадлежность не означает подчинение стране. Новые страна, регион и дивизион - черновики до сохранения терминала.');note.setWordWrap(True);layout.addWidget(note)
-    error=QLabel();error.setObjectName('terminalError');error.setWordWrap(True);error.setTextFormat(Qt.TextFormat.PlainText);error.setStyleSheet('color:#b42318');layout.addWidget(error)
+    from .directory_widgets import error_label,clear_on_input
+    error=error_label(layout,'terminalError')
     buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
     save=buttons.button(QDialogButtonBox.StandardButton.Save);save.setText('Добавить терминал');save.setObjectName('saveTerminal')
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена');buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
@@ -122,6 +126,7 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
     country.currentIndexChanged.connect(regions_changed);region.currentIndexChanged.connect(divisions_changed);mode.currentIndexChanged.connect(mode_changed)
     countries_changed();mode_changed()
     def confirm():
+        error.clear()
         save.setEnabled(False)
         try:
             state_value=mode.currentData()
@@ -134,6 +139,7 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
         else:dialog.accept()
         finally:save.setEnabled(True)
     buttons.accepted.connect(confirm)
+    clear_on_input(dialog,error)
     return dialog
 
 
@@ -159,83 +165,120 @@ def make_terminal_details(parent,row):
 
 
 def make_directory_dialog(parent,controller,on_saved,*,directory=None):
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import Qt,QSignalBlocker
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QPushButton,QTableWidget,
-        QTableWidgetItem,QHeaderView,QAbstractItemView,QComboBox,QCheckBox)
+        QTableWidgetItem,QHeaderView,QAbstractItemView,QComboBox,QCheckBox,QWidget)
     from .directory_editor_desktop import make_edit_dialog,make_archive_dialog,make_membership_dialog,make_entity_details
+    from .directory_widgets import ActionFlow,DirectoryKindCombo
     d=QDialog(parent);d.setObjectName('terminalDirectory');d.setWindowTitle('Справочники');d.resize(1150,740)
     layout=QVBoxLayout(d);filters=QHBoxLayout();layout.addLayout(filters)
-    kind=QComboBox();kind.setObjectName('directoryKind')
+    kind=DirectoryKindCombo();kind.setObjectName('directoryKind')
     for title,value in [('Терминалы','terminal'),('Страны','country'),('Регионы','region'),('Дивизионы','division')]:kind.addItem(title,value)
-    filters.addWidget(kind)
-    search=QLineEdit();search.setObjectName('terminalSearch');search.setPlaceholderText('Поиск по коду и названию');search.setClearButtonEnabled(True);filters.addWidget(search,1)
+    kind.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents);filters.addWidget(kind)
+    search=QLineEdit();search.setObjectName('terminalSearch');search.setPlaceholderText('Поиск по коду и названию');search.setClearButtonEnabled(True);search.setMinimumWidth(140);filters.addWidget(search,1)
     archive=QCheckBox('Показать архивные');archive.setObjectName('showArchived');filters.addWidget(archive)
     table=QTableWidget();table.setObjectName('terminalTable')
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows);table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     layout.addWidget(table,1);count=QLabel();count.setObjectName('terminalCount');layout.addWidget(count)
     info=QLabel('Архив сохраняет известный код и историю. Принадлежность на дату рейса меняется только явным исправлением или переводом. Подробности: двойной щелчок или Enter.');info.setWordWrap(True);layout.addWidget(info)
-    actions=QHBoxLayout();layout.addLayout(actions);add=QPushButton('Добавить терминал');add.setObjectName('addTerminal');actions.addWidget(add)
-    edit=QPushButton('Редактировать');edit.setObjectName('editDirectory');actions.addWidget(edit)
-    details=QPushButton('Подробности и история');details.setObjectName('terminalDetailsButton');actions.addWidget(details)
-    close=QPushButton('Закрыть');close.clicked.connect(d.accept);actions.addStretch();actions.addWidget(close)
-    mutations=QHBoxLayout();layout.addLayout(mutations)
-    correct=QPushButton('Исправить ошибку');correct.setObjectName('correctMembership');mutations.addWidget(correct)
-    transfer=QPushButton('Изменить принадлежность');transfer.setObjectName('transferMembership');mutations.addWidget(transfer)
-    archival=QPushButton('Архивировать');archival.setObjectName('archiveDirectory');mutations.addWidget(archival);mutations.addStretch()
+    action_box=QWidget();action_box.setObjectName('directoryActions');flow=ActionFlow(action_box);layout.addWidget(action_box)
+    add=QPushButton('Добавить терминал');add.setObjectName('addTerminal')
+    edit=QPushButton('Редактировать');edit.setObjectName('editDirectory')
+    details=QPushButton('Подробности и история');details.setObjectName('terminalDetailsButton')
+    correct=QPushButton('Исправить ошибку');correct.setObjectName('correctMembership')
+    transfer=QPushButton('Изменить принадлежность');transfer.setObjectName('transferMembership')
+    archival=QPushButton('Архивировать');archival.setObjectName('archiveDirectory')
+    close=QPushButton('Закрыть');close.setObjectName('closeDirectory');close.clicked.connect(d.accept)
+    buttons=(add,edit,details,correct,transfer,archival,close)
+    shared='border:1px solid #a7acb3;border-radius:3px;padding:3px 8px;background:#f4f4f4;'
+    action_box.setStyleSheet('QPushButton {'+shared+'} QPushButton:hover {background:#e6eef7;} QPushButton:pressed {background:#d6e4f3;} QPushButton:disabled {color:#888;background:#eee;border-color:#ccc;}')
+    kind.setStyleSheet('QComboBox {'+shared+'padding-right:24px;} QComboBox::drop-down {width:20px;border:0;} QComboBox::down-arrow {image:none;} QComboBox:hover {background:#e6eef7;}')
+    for button in buttons:
+        button.setAutoDefault(False);button.setDefault(False);flow.addWidget(button);button.ensurePolished()
+    kind.ensurePolished();search.ensurePolished()
+    height=max(search.sizeHint().height(),kind.sizeHint().height(),*(b.sizeHint().height() for b in buttons))
+    for control in (kind,search,*buttons):control.setFixedHeight(height)
+    kind.setMinimumWidth(max(kind.fontMetrics().horizontalAdvance(kind.itemText(i)) for i in range(kind.count()))+46)
+    for first,second in zip((search,archive,table,*buttons),(archive,table,*buttons)):QWidget.setTabOrder(first,second)
     writable=bool(controller is not None and controller.can_add_terminal)
     for button in (add,edit,correct,transfer,archival):button.setVisible(writable)
-    for button in (add,edit,details,close,correct,transfer,archival):button.setAutoDefault(False);button.setDefault(False)
     current=directory if directory is not None else controller.directory()
-    kind.setEnabled('revision' in current)
+    kind.setEnabled('revision' in current);displayed_kind=None;updating=False
+    selection_actions=(edit,details,correct,transfer,archival)
     def selected():
+        # A row belongs to the rendered model, never to the selector's next value.
+        if updating or displayed_kind!=kind.currentData():return None
         cell=table.item(table.currentRow(),0)
-        return cell.data(Qt.ItemDataRole.UserRole) if cell else None
+        if cell is None or not cell.isSelected():return None
+        if cell.data(Qt.ItemDataRole.UserRole+1)!=displayed_kind:return None
+        return displayed_kind,cell.data(Qt.ItemDataRole.UserRole)
     def enable():
-        row=selected();active=bool(row and not row.get('archived',False));terminal=kind.currentData()=='terminal'
-        details.setEnabled(bool(row));edit.setEnabled(active);correct.setEnabled(active and terminal)
+        choice=selected();row=choice[1] if choice else None
+        terminal=bool(choice and choice[0]=='terminal');active=bool(row and not row.get('archived',False))
+        details.setEnabled(bool(choice));edit.setEnabled(active);correct.setEnabled(active and terminal)
         transfer.setEnabled(bool(active and terminal and any(p['organization_state']!='unknown' for p in row['periods'])))
         transfer.setToolTip('Для неизвестной принадлежности сначала используйте «Исправить ошибку»: первая подтверждённая связь действует за всю историю.')
-        archival.setEnabled(bool(row));archival.setText('Восстановить' if row and row.get('archived',False) else 'Архивировать')
+        archival.setEnabled(bool(choice));archival.setText('Восстановить' if row and row.get('archived',False) else 'Архивировать')
     def render():
-        previous=selected();previous_code=previous['code'] if previous else None;entity=kind.currentData()
-        if entity=='terminal':rows=list(current['entries']);headers=['Код','Название','Страна','Принадлежность','Регион','Дивизион','Состояние']
-        elif entity=='country':rows=[dict(r,code=r['ref']) for r in current['countries']];headers=['Код','Название','Состояние']
-        else:rows=list(current['regions' if entity=='region' else 'divisions'].values());headers=['Код','Название','Страна' if entity=='region' else 'Регион','Состояние']
-        total=len(rows);rows=[r for r in rows if (archive.isChecked() or not r.get('archived',False)) and search.text().strip().casefold() in (r['code']+' '+r['name']).casefold()]
-        table.setSortingEnabled(False);table.clearContents();table.setColumnCount(len(headers));table.setHorizontalHeaderLabels(headers);table.setRowCount(len(rows))
-        for i,row in enumerate(rows):
-            status='В архиве' if row.get('archived',False) else 'Действует'
-            if entity=='terminal':
-                org={'unknown':'Принадлежность не определена','region_direct':'Напрямую в регион','division':'Через дивизион'}[row['organization_state']]
-                values=[row['code'],row['name'],country_title(dict(name=row['country'],code=row.get('country_code'))) if row['country'] else 'не указана',org,row['region'] or '-',row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '-'),status]
-            elif entity=='country':values=[row['code'],row['name'],status]
-            else:values=[row['code'],row['name'],str(row.get('country_ref' if entity=='region' else 'region_code') or 'не установлена'),status]
-            for j,value in enumerate(values):
-                cell=QTableWidgetItem(value);cell.setData(Qt.ItemDataRole.UserRole,row);cell.setToolTip(value);table.setItem(i,j,cell)
-        for col,width in enumerate((100,230,180,210,170,170,120)[:len(headers)]):table.setColumnWidth(col,width)
-        table.setSortingEnabled(True);count.setText('Показано: '+str(len(rows))+' из '+str(total))
-        add.setText({'terminal':'Добавить терминал','country':'Добавить страну','region':'Добавить регион','division':'Добавить дивизион'}[entity])
-        for i in range(table.rowCount()):
-            if table.item(i,0).data(Qt.ItemDataRole.UserRole)['code']==previous_code:table.setCurrentCell(i,0);break
-        enable()
+        nonlocal displayed_kind,updating
+        entity=kind.currentData();previous=selected()
+        previous_code=previous[1]['code'] if previous else None
+        sort_column=table.horizontalHeader().sortIndicatorSection() if displayed_kind==entity else 0
+        sort_order=table.horizontalHeader().sortIndicatorOrder() if displayed_kind==entity else Qt.SortOrder.AscendingOrder
+        updating=True
+        for button in selection_actions:button.setEnabled(False)
+        # All selection/current-index signals are suppressed until kind, rows and current
+        # index form one coherent model. Switching types never reuses another type's key.
+        blocker=QSignalBlocker(table)
+        try:
+            table.setSortingEnabled(False);table.clearSelection();table.setCurrentCell(-1,-1)
+            table.clearContents();table.setRowCount(0)
+            if entity=='terminal':rows=list(current['entries']);headers=['Код','Название','Страна','Принадлежность','Регион','Дивизион','Состояние']
+            elif entity=='country':rows=[dict(r,code=r['ref']) for r in current['countries']];headers=['Код','Название','Состояние']
+            else:rows=list(current['regions' if entity=='region' else 'divisions'].values());headers=['Код','Название','Страна' if entity=='region' else 'Регион','Состояние']
+            total=len(rows);rows=[r for r in rows if (archive.isChecked() or not r.get('archived',False)) and search.text().strip().casefold() in (r['code']+' '+r['name']).casefold()]
+            table.setColumnCount(len(headers));table.setHorizontalHeaderLabels(headers);table.setRowCount(len(rows))
+            for i,row in enumerate(rows):
+                status='В архиве' if row.get('archived',False) else 'Действует'
+                if entity=='terminal':
+                    org={'unknown':'Принадлежность не определена','region_direct':'Напрямую в регион','division':'Через дивизион'}[row['organization_state']]
+                    values=[row['code'],row['name'],country_title(dict(name=row['country'],code=row.get('country_code'))) if row['country'] else 'не указана',org,row['region'] or '-',row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '-'),status]
+                elif entity=='country':values=[row['code'],row['name'],status]
+                else:values=[row['code'],row['name'],str(row.get('country_ref' if entity=='region' else 'region_code') or 'не установлена'),status]
+                for j,value in enumerate(values):
+                    cell=QTableWidgetItem(value);cell.setData(Qt.ItemDataRole.UserRole,row);cell.setData(Qt.ItemDataRole.UserRole+1,entity);cell.setToolTip(value);table.setItem(i,j,cell)
+            for col,width in enumerate((100,230,180,210,170,170,120)[:len(headers)]):table.setColumnWidth(col,width)
+            table.sortItems(min(max(0,sort_column),len(headers)-1),sort_order);table.setSortingEnabled(True)
+            count.setText('Показано: '+str(len(rows))+' из '+str(total))
+            add.setText({'terminal':'Добавить терминал','country':'Добавить страну','region':'Добавить регион','division':'Добавить дивизион'}[entity])
+            displayed_kind=entity;table.setProperty('directoryKind',entity)
+            for i in range(table.rowCount()):
+                if table.item(i,0).data(Qt.ItemDataRole.UserRole)['code']==previous_code:table.setCurrentCell(i,0);table.selectRow(i);break
+        finally:
+            del blocker;updating=False
+        enable();flow.invalidate()
     def saved(view):
         nonlocal current
         on_saved(view);current=controller.directory();render()
     def open_details():
-        row=selected()
-        if row:(make_terminal_details(d,row) if kind.currentData()=='terminal' else make_entity_details(d,current,kind.currentData(),row)).exec()
+        choice=selected()
+        if choice:
+            entity,row=choice
+            (make_terminal_details(d,row) if entity=='terminal' else make_entity_details(d,current,entity,row)).exec()
     def add_new():
-        (make_add_dialog(d,controller,saved) if kind.currentData()=='terminal' else make_edit_dialog(d,controller,saved,kind.currentData())).exec()
+        if updating or displayed_kind!=kind.currentData():return
+        (make_add_dialog(d,controller,saved) if displayed_kind=='terminal' else make_edit_dialog(d,controller,saved,displayed_kind)).exec()
     def edit_selected():
-        row=selected()
-        if row:make_edit_dialog(d,controller,saved,kind.currentData(),row).exec()
+        choice=selected()
+        if choice:make_edit_dialog(d,controller,saved,*choice).exec()
     def membership(transfer_mode):
-        row=selected()
-        if row and kind.currentData()=='terminal':make_membership_dialog(d,controller,saved,row,transfer=transfer_mode).exec()
+        choice=selected()
+        if choice and choice[0]=='terminal':make_membership_dialog(d,controller,saved,choice[1],transfer=transfer_mode).exec()
     def archive_selected():
-        row=selected()
-        if row:make_archive_dialog(d,controller,saved,kind.currentData(),row).exec()
+        choice=selected()
+        if choice:make_archive_dialog(d,controller,saved,*choice).exec()
     table.itemActivated.connect(lambda *_:open_details());details.clicked.connect(open_details);add.clicked.connect(add_new);edit.clicked.connect(edit_selected)
     correct.clicked.connect(lambda:membership(False));transfer.clicked.connect(lambda:membership(True));archival.clicked.connect(archive_selected)
-    table.itemSelectionChanged.connect(enable);search.textChanged.connect(render);archive.toggled.connect(render);kind.currentIndexChanged.connect(render);render();return d
+    table.itemSelectionChanged.connect(enable);table.currentCellChanged.connect(enable)
+    search.textChanged.connect(render);archive.toggled.connect(render);kind.currentIndexChanged.connect(render);render();return d

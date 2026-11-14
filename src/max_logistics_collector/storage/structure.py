@@ -95,7 +95,7 @@ def _entity(s,kind,entity):
         if prior.get('archived',False):raise CatalogError('Запись '+code+' в архиве. Сначала выполните явное восстановление.')
         # Initial confirmation can fill an absent country, never change a known parent/name.
         if kind=='region' and prior['name']==name and prior['country_ref'] is None:target[code]=dict(prior,**value)
-        elif any(prior[key]!=v for key,v in value.items()):raise CatalogError('Конфликт '+kind+' '+code)
+        elif any(prior[key]!=v for key,v in value.items()):raise CatalogError('Конфликт '+{'region':'региона','division':'дивизиона'}[kind]+' '+code)
     else:target[code]=value
     return code
 
