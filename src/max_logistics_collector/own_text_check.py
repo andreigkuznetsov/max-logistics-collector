@@ -42,7 +42,7 @@ OWN_STRUCTURE_JS=r'''n=>{
  };
  const metaOK=e=>{
   if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
-  const div=e.children[0];return is(div,'DIV','meta')&&div.classList.contains('meta--text')&&blank(div)&&div.children.length===1&&is(div.children[0],'SPAN','text')&&!div.children[0].children.length;
+  const div=e.children[0];return is(div,'DIV','meta')&&(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))&&blank(div)&&div.children.length===1&&is(div.children[0],'SPAN','text')&&!div.children[0].children.length;
  };
  const quoteOK=e=>{
   if(!is(e,'DIV','link')||!blank(e)||e.children.length!==1)return false;
@@ -93,12 +93,14 @@ def read_target(adapter,row,deadline,save):
     from types import SimpleNamespace
     key=MessageKey(**row['key']);minute=saved_lookup_time(SimpleNamespace(**row['clock']),confirmed_ui_offset=row['ui_offset'])
     resolver=ReplyAuthorResolver(adapter,save=save);done=[]
-    adapter.deadline=deadline
+    adapter.deadline=deadline;adapter.own_expected_key=asdict(key)
     def action():
+        adapter.own_target_confirmed=None;adapter.own_chat_confirmed=None
         nav=ChatNavigator(adapter,deadline=deadline,save=lambda value:save('navigation.json',value))
         result=nav.open_message('https://max.ru/c/'+key.chat_id+'/'+key.source_message_id,None,expected_time=minute,match_saved_text=False)
         if not result.get('message_confirmed') or result.get('fresh_message_id')!=key.source_message_id:
             raise UITargetLost('own_target_key_unconfirmed',1)
+        adapter.own_target_confirmed=asdict(key)
         node=resolver.find(key,None,allow_scroll=False,expected_time=minute,match_saved_text=False)
         try:
             first,shape=own_reading(node)

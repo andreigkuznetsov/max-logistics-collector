@@ -7,7 +7,7 @@ Store observations. Apply durable automatic readings offline after browser close
 from pathlib import Path
 from hashlib import sha256
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime,UTC
 from types import SimpleNamespace
 from uuid import uuid4
 import argparse,json,os,shutil,sys,time
@@ -24,15 +24,65 @@ def key_id(key):
     return json.dumps(key,sort_keys=True,separators=(',',':'))
 def token(key):return sha256(key_id(key).encode()).hexdigest()
 def validate(plan):
-    rows=plan['records'];manual=plan['manual'];all_keys={key_id(k) for k in plan['all_keys']}
-    keys=[key_id(r['key']) for r in rows];mk=[key_id(r['key']) for r in manual]
-    if (len(plan['all_keys'])!=171 or len(all_keys)!=171 or len(keys)!=166 or len(set(keys))!=166
-        or len(mk)!=5 or len(set(mk))!=5 or set(keys)&set(mk) or set(keys)|set(mk)!=all_keys
-        or plan['budget_s']!=TOTAL_S):raise core.Stop('queue_partition_changed')
-    scope={tuple(r['key'][f] for f in FIELDS[:3]) for r in [*rows,*manual]}
+    rows=plan['records'];manual=plan['manual'];deferred=plan.get('deferred',[]);all_keys={key_id(k) for k in plan['all_keys']}
+    continuation=plan.get('format')==2
+    keys=[key_id(r['key']) for r in rows];mk=[key_id(r['key']) for r in manual];dk=[key_id(r['key']) for r in deferred]
+    if (len(plan['all_keys'])!=171 or len(all_keys)!=171 or len(keys)!=(165 if continuation else 166)
+        or len(set(keys))!=len(keys) or len(mk)!=5 or len(set(mk))!=5
+        or len(dk)!=(1 if continuation else 0) or len(set(dk))!=len(dk)
+        or set(keys)&set(mk) or set(keys)&set(dk) or set(mk)&set(dk)
+        or set(keys)|set(mk)|set(dk)!=all_keys or plan['budget_s']!=TOTAL_S):raise core.Stop('queue_partition_changed')
+    scope={tuple(r['key'][f] for f in FIELDS[:3]) for r in [*rows,*manual,*deferred]}
     if len(scope)!=1 or next(iter(scope))[:2]!=('max','max_link'):raise core.Stop('queue_scope_changed')
     if any(r['source']!='user_manual_statement' or r['verification_time'] is not None or r['outcome']!='no_own_text' for r in manual):raise core.Stop('manual_provenance_changed')
+    if continuation:validate_parent(plan)
     return rows
+
+
+def validate_parent(plan):
+    parent=plan['parent']
+    for name in ('queue','report','record'):
+        if core.digest(parent[name+'_path'])!=parent[name+'_sha256']:raise core.Stop('parent_evidence_changed')
+    old=load(parent['queue_path']);validate(old)
+    record_path=Path(parent['record_path'])
+    if sorted(record_path.parent.glob('*.json'))!=[record_path] or list(record_path.parent.glob('*.pending')):raise core.Stop('parent_has_other_or_partial_results')
+    report=load(parent['report_path']);record=load(parent['record_path'])
+    if (old.get('format')!=1 or parent['queue_sha256']!=record.get('queue_sha256')
+        or report.get('queue_sha256')!=parent['queue_sha256']
+        or report.get('status')!='pilot_unresolved' or report.get('processed')!=1 or report.get('read')!=0
+        or report.get('safe_to_resume') is not False or report.get('error') or report.get('finalization_error') or report.get('error_notes')
+        or any(report.get(f) is not True for f in ('browser_closed','sources_unchanged','source_profile_unchanged'))
+        or record.get('outcome')!='unresolved' or record.get('attempts')!=3 or record.get('safe_after_failure') is not True
+        or record['key']!=old['records'][0]['key'] or plan['deferred']!=[record]
+        or plan['records']!=old['records'][1:] or plan['manual']!=old['manual'] or plan['all_keys']!=old['all_keys']
+        or Path(plan['work']).resolve()==Path(old['work']).resolve()
+        or plan.get('authorization_scope')!='user_authorized_unopened_165'):
+        raise core.Stop('continuation_is_not_unopened_remainder')
+
+
+def local_failure_checkpoint(adapter,error,save):
+    from max_logistics_collector.ui_recovery import UIUnsafe,UITargetLost
+    from max_logistics_collector.reply_author import ReplyAuthorResolver
+    stack=[error];seen=set()
+    while stack:
+        item=stack.pop()
+        if id(item) in seen:continue
+        seen.add(id(item))
+        if isinstance(item,(UIUnsafe,UITargetLost)) or getattr(item,'__notes__',()):return False
+        if isinstance(item,BaseExceptionGroup):stack.extend(item.exceptions)
+        stack.extend(v for v in (getattr(item,'cause',None),item.__cause__,item.__context__) if isinstance(v,BaseException))
+    if not safe_local_failure(adapter,error,save):return False
+    expected=getattr(adapter,'own_expected_key',None);confirmed=getattr(adapter,'own_chat_confirmed',None)
+    if expected is None or confirmed is None or any(confirmed.get(f)!=expected.get(f) for f in FIELDS[:3]):
+        raise UIUnsafe('fresh_chat_identity_not_confirmed_after_local_failure')
+    state=ReplyAuthorResolver(adapter).safe() # auth + actual chat + empty composer/foreign-dialog guards
+    menus=adapter.page.locator('[role="menu"]')
+    if any(menus.nth(i).is_visible() for i in range(menus.count())):raise UIUnsafe('menu_state_unconfirmed_after_local_failure')
+    proof=dict(authenticated=True,chat_confirmed=True,composer_empty=True,no_foreign_dialog=True,no_visible_menu=True,
+        confirmed_key=confirmed,editor_count=state['editable_count'],checked_at=datetime.now(UTC).isoformat())
+    save('local-failure-checkpoint.json',proof)
+    return proof
+
 
 
 class Budget:
@@ -84,18 +134,6 @@ class Ledger:
 
 
 def run_queue(rows,ledger,budget,read,*,allow_local_failure,stop=lambda:False,emit=lambda v:None):
-    pilot_path=ledger.root/'first-success.json'
-    first_key=rows[0]['key'];first=ledger.results.get(token(first_key))
-    pilot=bool(first and first['outcome']=='read')
-    if pilot_path.exists():
-        proof=load(pilot_path)
-        if not pilot or proof!=dict(key=first_key,queue_sha256=ledger.queue_hash,record_sha256=core.digest(ledger.root/'records'/(token(first_key)+'.json'))):raise core.Stop('first_success_evidence_changed')
-    elif pilot:
-        # Crash after durable first reading but before gate: recover from that
-        # reading only, never reopen the completed control.
-        ledger.writer.write('first-success.json',dict(key=first_key,queue_sha256=ledger.queue_hash,record_sha256=core.digest(ledger.root/'records'/(token(first_key)+'.json'))))
-    elif ledger.results:
-        return 'pilot_unresolved'
     for row in rows:
         if token(row['key']) in ledger.results:continue
         if stop():return 'paused_operator'
@@ -106,16 +144,13 @@ def run_queue(rows,ledger,budget,read,*,allow_local_failure,stop=lambda:False,em
             if value['key']!=row['key']:raise core.Stop('read_returned_foreign_key')
             value.update(outcome='read',queue_sha256=ledger.queue_hash)
         except BaseException as error:
-            if not allow_local_failure(error):raise
+            checkpoint=allow_local_failure(error)
+            if not checkpoint:raise
             from max_logistics_collector.copy_evidence import error_chain
-            value=dict(error_chain=error_chain(error),attempts=error.attempts,key=row['key'],outcome='unresolved',queue_sha256=ledger.queue_hash,
+            value=dict(safety_checkpoint=checkpoint,error_chain=error_chain(error),attempts=error.attempts,key=row['key'],outcome='unresolved',queue_sha256=ledger.queue_hash,
                 identity_confirmed=False,safe_after_failure=True,reason=str(error),error_type=type(error).__name__)
         ledger.commit(value)
         ledger.writer.write('partial.json',dict(stage='durable',key=row['key']))
-        if not pilot:
-            if value['outcome']!='read':return 'pilot_unresolved'
-            ledger.writer.write('first-success.json',dict(key=row['key'],queue_sha256=ledger.queue_hash,record_sha256=core.digest(ledger.root/'records'/(token(row['key'])+'.json'))))
-            pilot=True
         emit(dict(event='record_saved',processed=len(ledger.results),read=sum(v['outcome']=='read' for v in ledger.results.values())))
     return 'queue_finished'
 
@@ -148,6 +183,10 @@ def make_adapter(page,contract,scope,period,offset,*,expected_title,deadline,dia
     if not isinstance(diagnostics,ReplyDiagnostics):raise core.Stop('copy_diagnostics_required')
     class OwnAdapter(HistoryAdapter):
         _fields=BrowserAdapter._fields
+        def _copy_key(self,node):
+            key=super()._copy_key(node)
+            self.own_chat_confirmed=asdict(key)
+            return key
     return OwnAdapter(page,contract,scope,period,offset,expected_title=expected_title,deadline=deadline,
         scroll_limit=0,diagnostics=diagnostics,ui_zone='Europe/Moscow',recovery_enabled=True)
 
@@ -215,6 +254,7 @@ def live(args,plan,rows,queue_hash):
     with session_gate(profile_dir=root,mode='maintenance',timeout=0):
         sources_unchanged(plan)
         ledger=Ledger(root,rows,queue_hash)
+        if Path(plan['work']).resolve()!=(args.queue.parent/'work').resolve():raise core.Stop('work_outside_authorized_copy')
         # Validate destination registration/current revisions before any browser input.
         with CorrectionSession(plan['work'],ui_offset='+03:00') as session:
             snapshot=session.saved_snapshot()
@@ -236,7 +276,7 @@ def live(args,plan,rows,queue_hash):
         writer=core.Writer(out);core.Writer(root).write('active.json',dict(session_id=sid))
         report=dict(runtime_sha=args.reviewed_sha,queue_sha256=queue_hash,headless=True,status='admission',safe_to_resume=False,browser_closed=False)
         if reconciled is not None:report['preinput_reconciliation']=reconciled
-        page=None;failure=None;profile_before=None;profile=None
+        page=None;adapter=None;failure=None;profile_before=None;profile=None
         try:
             browser=Path(plan['profile_workspace']);config,contract,scope,offset=load_probe_config(browser)
             for row in rows:
@@ -263,15 +303,18 @@ def live(args,plan,rows,queue_hash):
                 adapter.card_limit=1000;adapter.navigation_budget_s=90
                 full.require_authenticated(page)
                 report['status']=run_queue(rows,ledger,budget,lambda row,end:read_target(adapter,row,end,writer.save),
-                    allow_local_failure=lambda e:safe_local_failure(adapter,e,writer.save),stop=lambda:(root/'operator-stop.json').exists(),
+                    allow_local_failure=lambda e:local_failure_checkpoint(adapter,e,writer.save),stop=lambda:(root/'operator-stop.json').exists(),
                     emit=lambda v:print(json.dumps(v),flush=True))
                 ReplyAuthorResolver(adapter).safe()
                 report['ui_operations']=getattr(adapter,'ui_operations',{})
         except BaseException as error:
-            failure=error;report.update(status='stopped',error=str(error),error_type=type(error).__name__,error_notes=list(getattr(error,'__notes__',[])))
+            from max_logistics_collector.copy_evidence import error_chain
+            failure=error;report['error_chain']=error_chain(error);report.update(status='stopped',error=str(error),error_type=type(error).__name__,error_notes=list(getattr(error,'__notes__',[])))
         finally:
+            report['ui_operations']=getattr(adapter,'ui_operations',{})
             report['browser_closed']=page is None or page.is_closed()
             try:
+                report['partial']=load(root/'partial.json') if (root/'partial.json').exists() else None
                 sources_unchanged(plan);report['sources_unchanged']=True
                 report['source_profile_unchanged']=profile_before==[core.file_state(p) for p in sorted(profile.rglob('*')) if p.is_file()] if profile_before is not None else None
                 if report['source_profile_unchanged'] is False:raise core.Stop('source_profile_changed')

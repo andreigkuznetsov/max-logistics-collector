@@ -58,9 +58,11 @@ def report(plan,ledger,root,*,stop_reason='not_attempted'):
     if len(first.messages)!=len(old.messages):raise core.Stop('message_set_changed')
     current={task.key_id({f:getattr(m,f) for f in task.FIELDS}):m for m in first.messages}
     accepted={r.key for r in book.projection.accepted};review={r.key:r for r in book.projection.clarification};excluded={r.key for r in book.projection.excluded}
-    manual={task.key_id(v['key']):v for v in plan['manual']};results=[]
+    partial=task.load(root/'progress'/'partial.json') if (root/'progress'/'partial.json').exists() else {}
+    interrupted=partial.get('key') if partial.get('stage')=='before_read' and task.token(partial['key']) not in ledger.results else None
+    manual={task.key_id(v['key']):v for v in plan['manual']};deferred={task.token(v['key']):v for v in plan.get('deferred',[])};results=[]
     for key in plan['all_keys']:
-        ident=task.key_id(key);m=current[ident];tuplekey=tuple(key[f] for f in task.FIELDS);v=ledger.results.get(task.token(key))
+        ident=task.key_id(key);m=current[ident];tuplekey=tuple(key[f] for f in task.FIELDS);v=ledger.results.get(task.token(key)) or deferred.get(task.token(key))
         if ident in manual:
             proof=manual[ident]
             if m.current_version.revision!=proof['expected_revision'] or m.current_version.text is not None:raise core.Stop('manual_basis_changed')
@@ -72,7 +74,7 @@ def report(plan,ledger,root,*,stop_reason='not_attempted'):
             item=dict(key=key,category=category,source=v['source'],verification_time=v['observed_at'],text=v['text'],structure=v['structure'],reason=review[tuplekey].reason_text if tuplekey in review else '')
         else:
             reason=json.dumps(v.get('error_chain'),ensure_ascii=False) if v and v.get('error_chain') else v['reason'] if v else stop_reason
-            item=dict(key=key,category='unresolved',source='automatic_attempt' if v else 'not_attempted',verification_time=None,reason=reason)
+            item=dict(key=key,category='unresolved',source='previous_unresolved' if task.token(key) in deferred else 'automatic_attempt' if v else 'interrupted_attempt' if interrupted==key else 'not_attempted',verification_time=None,reason=reason)
         results.append(item)
     counts=Counter(v['category'] for v in results)
     if sum(counts.values())!=171 or len({task.key_id(v['key']) for v in results})!=171:raise core.Stop('reconciliation_not_disjoint')
@@ -83,14 +85,14 @@ def report(plan,ledger,root,*,stop_reason='not_attempted'):
         elif label=='Собственный текст не подтверждён':value=raw_unknown-len(manual)
         elif label=='Ограничение исходных данных':value='Неопределённые записи нельзя считать пустыми или без рейса. Пять ручных результатов с неизвестным временем хранятся отдельно; их прежнее NULL не переписано как автоматическое чтение.'
         metadata.append((label,value))
-    metadata.extend([('Адресная очередь',171),('Ручных подтверждений без текста',len(manual)),('Время ручной проверки','Неизвестно; время фиксации не выдано за время проверки'),('Автоматических подтверждённых чтений',sum(v['outcome']=='read' for v in ledger.results.values())),('Автоматических целей с попыткой чтения',len(ledger.results)),('Автоматических целей без попытки',len(plan['records'])-len(ledger.results)),('Неопределённых в очереди',counts['unresolved']),('Прежних NULL в рабочей БД',raw_unknown)])
+    metadata.extend([('Ранее оставлено отдельно',len(deferred)),('Адресная очередь',171),('Ручных подтверждений без текста',len(manual)),('Время ручной проверки','Неизвестно; время фиксации не выдано за время проверки'),('Автоматических подтверждённых чтений',sum(v['outcome']=='read' for v in ledger.results.values())),('Автоматических целей с попыткой чтения',len(ledger.results)+len(deferred)+int(interrupted is not None)),('Автоматических целей без попытки',len(plan['records'])-len(ledger.results)-int(interrupted is not None)),('Неопределённых в очереди',counts['unresolved']),('Прежних NULL в рабочей БД',raw_unknown)])
     labels=dict(confirmed_no_text='Подтверждено отсутствие собственного текста',text_without_candidate='Собственный текст без номера',accepted='Принято',clarification='Требует уточнения',unresolved='Неопределённо')
     detail=[('Полный ключ','Результат','Источник проверки','Время проверки (UTC)','Причина','Собственный текст','Ссылка на сообщение')]
     detail.extend((task.key_id(v['key']),labels[v['category']],v['source'],v['verification_time'] or 'неизвестно',v['reason'],v.get('text'),'https://max.ru/c/'+v['key']['chat_id']+'/'+v['key']['source_message_id']) for v in results)
     sheets={**book.sheets,'О выгрузке':metadata,'Проверка 171':detail};book=replace(book,sheets=sheets)
     target=write_export(book,root/'Результат_адресной_проверки_итог.xlsx')
     def totals(p):return dict(accepted=len(p.accepted),clarification=len(p.clarification),manual_excluded=len(p.excluded),automatically_not_included=p.not_included)
-    summary=dict(queue=171,manual=5,automatic_read=sum(v['outcome']=='read' for v in ledger.results.values()),categories={k:counts[k] for k in labels},before=totals(oldbook.projection),after=totals(book.projection),public_reopen=True,preservation=preserved,source_fingerprints_unchanged=True,coverage='unknown',work=str(plan['work']),excel=str(target),manual_time='unknown',raw_unknown=raw_unknown)
+    summary=dict(queue=171,manual=5,automatic_read=sum(v['outcome']=='read' for v in ledger.results.values()),categories={k:counts[k] for k in labels},before=totals(oldbook.projection),after=totals(book.projection),public_reopen=True,preservation=preserved,source_fingerprints_unchanged=True,coverage='unknown',work=str(plan['work']),excel=str(target),manual_time='unknown',raw_unknown=raw_unknown,completed_current=len(ledger.results),interrupted_current=int(interrupted is not None),not_attempted_current=len(plan['records'])-len(ledger.results)-int(interrupted is not None),deferred=len(deferred))
     writer=core.Writer(root);writer.write('reconciliation.json',results);writer.write('remaining.json',[v for v in results if v['category']=='unresolved']);writer.write('summary.json',summary)
     task.sources_unchanged(plan)
     return summary

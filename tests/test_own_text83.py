@@ -193,17 +193,17 @@ def test_unknown_caption_anywhere_in_ignored_branch_is_not_empty(page,name,selec
     finally:node.dispose()
 
 
-def test_first_unresolved_stops_before_next_and_does_not_repeat(tmp_path):
+def test_first_local_unresolved_continues_and_completed_never_repeats(tmp_path):
     (tmp_path/'records').mkdir();ledger=task.Ledger(tmp_path,rows(),'hash');calls=[]
     def read(r,end):calls.append(r);raise UIExhausted('own_text_read',3,UIFieldUnavailable('unknown_first_body'))
     status=task.run_queue(rows(),ledger,fake_budget(),read,allow_local_failure=lambda e:True)
-    assert status=='pilot_unresolved' and len(calls)==1 and len(ledger.results)==1
+    assert status=='queue_finished' and len(calls)==3 and len(ledger.results)==3
     assert not (tmp_path/'first-success.json').exists()
-    assert task.run_queue(rows(),ledger,fake_budget(),read,allow_local_failure=lambda e:True)=='pilot_unresolved' and len(calls)==1
+    assert task.run_queue(rows(),ledger,fake_budget(),read,allow_local_failure=lambda e:True)=='queue_finished' and len(calls)==3
 
 
-def test_resume_restores_gate_from_durable_first_read_without_ui_replay(tmp_path):
+def test_resume_skips_durable_first_read_without_ui_replay(tmp_path):
     (tmp_path/'records').mkdir();ledger=task.Ledger(tmp_path,rows(),'hash');ledger.commit(value(0));calls=[]
     task.run_queue(rows(),ledger,fake_budget(),lambda r,d:(calls.append(r['key']['source_message_id']) or value(int(r['key']['source_message_id']))),allow_local_failure=lambda e:False)
-    assert calls==['1','2'] and (tmp_path/'first-success.json').exists()
+    assert calls==['1','2'] and not (tmp_path/'first-success.json').exists()
     assert task.run_queue(rows(),ledger,fake_budget(),lambda *args:pytest.fail('completed UI must not repeat'),allow_local_failure=lambda e:False)=='queue_finished'
