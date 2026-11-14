@@ -3,6 +3,7 @@ import argparse
 from html import escape
 import sys
 from .offline_snapshot import read_saved
+from .desktop_style import BUTTON_STYLE
 
 
 def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None):
@@ -157,7 +158,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 'QTableWidget,QTextEdit{background:white;border:1px solid #d6e0e5;selection-background-color:#d2e9e5;selection-color:#183a37} '
                 'QHeaderView::section{background:#e6eef1;border:0;padding:8px} '
                 'QTabBar::tab{padding:10px 20px} QTabBar::tab:selected{background:#d2e9e5} '
-                'QLabel#footer{color:#526a76} QPushButton{padding:8px 12px}')
+                'QLabel#footer{color:#526a76} '+BUTTON_STYLE)
             for index in range(3):
                 self.render(index)
             self.update_visible()

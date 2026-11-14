@@ -170,6 +170,7 @@ def make_directory_dialog(parent,controller,on_saved,*,directory=None):
         QTableWidgetItem,QHeaderView,QAbstractItemView,QComboBox,QCheckBox,QWidget)
     from .directory_editor_desktop import make_edit_dialog,make_archive_dialog,make_membership_dialog,make_entity_details
     from .directory_widgets import ActionFlow,DirectoryKindCombo
+    from .desktop_style import BUTTON_FRAME
     d=QDialog(parent);d.setObjectName('terminalDirectory');d.setWindowTitle('Справочники');d.resize(1150,740)
     layout=QVBoxLayout(d);filters=QHBoxLayout();layout.addLayout(filters)
     kind=DirectoryKindCombo();kind.setObjectName('directoryKind')
@@ -182,7 +183,8 @@ def make_directory_dialog(parent,controller,on_saved,*,directory=None):
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive);table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     layout.addWidget(table,1);count=QLabel();count.setObjectName('terminalCount');layout.addWidget(count)
     info=QLabel('Архив сохраняет известный код и историю. Принадлежность на дату рейса меняется только явным исправлением или переводом. Подробности: двойной щелчок или Enter.');info.setWordWrap(True);layout.addWidget(info)
-    action_box=QWidget();action_box.setObjectName('directoryActions');flow=ActionFlow(action_box);layout.addWidget(action_box)
+    footer=QHBoxLayout();layout.addLayout(footer)
+    action_box=QWidget();action_box.setObjectName('directoryActions');flow=ActionFlow(action_box);footer.addWidget(action_box,1)
     add=QPushButton('Добавить терминал');add.setObjectName('addTerminal')
     edit=QPushButton('Редактировать');edit.setObjectName('editDirectory')
     details=QPushButton('Подробности и история');details.setObjectName('terminalDetailsButton')
@@ -191,11 +193,12 @@ def make_directory_dialog(parent,controller,on_saved,*,directory=None):
     archival=QPushButton('Архивировать');archival.setObjectName('archiveDirectory')
     close=QPushButton('Закрыть');close.setObjectName('closeDirectory');close.clicked.connect(d.accept)
     buttons=(add,edit,details,correct,transfer,archival,close)
-    shared='border:1px solid #a7acb3;border-radius:3px;padding:3px 8px;background:#f4f4f4;'
-    action_box.setStyleSheet('QPushButton {'+shared+'} QPushButton:hover {background:#e6eef7;} QPushButton:pressed {background:#d6e4f3;} QPushButton:disabled {color:#888;background:#eee;border-color:#ccc;}')
+    footer.addWidget(close,0,Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignBottom)
+    shared=BUTTON_FRAME
     kind.setStyleSheet('QComboBox {'+shared+'padding-right:24px;} QComboBox::drop-down {width:20px;border:0;} QComboBox::down-arrow {image:none;} QComboBox:hover {background:#e6eef7;}')
     for button in buttons:
-        button.setAutoDefault(False);button.setDefault(False);flow.addWidget(button);button.ensurePolished()
+        button.setAutoDefault(False);button.setDefault(False);button.ensurePolished()
+        if button is not close:flow.addWidget(button)
     kind.ensurePolished();search.ensurePolished()
     height=max(search.sizeHint().height(),kind.sizeHint().height(),*(b.sizeHint().height() for b in buttons))
     for control in (kind,search,*buttons):control.setFixedHeight(height)

@@ -100,19 +100,26 @@ def test_native_flow_heights_arrow_and_return_to_one_row(terminal_window,tmp_pat
     w,s=terminal_window
     def catalog(d):
         box=d.findChild(__import__('PySide6.QtWidgets',fromlist=['QWidget']).QWidget,'directoryActions')
-        names=('addTerminal','editDirectory','terminalDetailsButton','correctMembership','transferMembership','archiveDirectory','closeDirectory')
+        names=('addTerminal','editDirectory','terminalDetailsButton','correctMembership','transferMembership','archiveDirectory')
         buttons=[d.findChild(QPushButton,name) for name in names]
+        close=d.findChild(QPushButton,'closeDirectory')
         kind=d.findChild(QComboBox,'directoryKind');search=d.findChild(QLineEdit,'terminalSearch')
-        for width in (1650,560,1650):
+        for width in (1150,560,1650,1150):
             d.resize(width,740);QTest.qWait(60)
             geometry=[b.geometry() for b in buttons];ys=[g.y() for g in geometry]
             assert all(b.height()==search.height()==kind.height() for b in buttons)
             assert kind.width()>=max(kind.fontMetrics().horizontalAdvance(kind.itemText(i)) for i in range(kind.count()))+30
             assert all(b.width()>=b.sizeHint().width() for b in buttons)
-            if width==1650:assert len(set(ys))==1
+            if width>=1150:assert len(set(ys))==1
             else:assert len(set(ys))>1
             assert [(g.y(),g.x()) for g in geometry]==sorted((g.y(),g.x()) for g in geometry)
             assert all(g.right()<box.width() and g.bottom()<box.height() for g in geometry)
+            assert close.parentWidget() is d and close.height()==search.height()
+            assert close.geometry().right()==d.width()-d.layout().contentsMargins().right()-1
+            assert close.geometry().bottom()==d.height()-d.layout().contentsMargins().bottom()-1
+            assert close.geometry().left()>box.geometry().right()
+            assert close.geometry().bottom()>=box.mapTo(d,buttons[-1].geometry().bottomRight()).y()
+            assert close.width()>=close.sizeHint().width()
             assert d.grab().save(str(tmp_path/('catalog-'+str(width)+'.png')))
         option=QStyleOptionComboBox();kind.initStyleOption(option)
         arrow=kind.style().subControlRect(QStyle.ComplexControl.CC_ComboBox,option,QStyle.SubControl.SC_ComboBoxArrow,kind)
