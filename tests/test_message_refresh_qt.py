@@ -47,7 +47,7 @@ def test_first_request_defaults_message_dates_inclusive_preview_cancel_no_write(
     assert left.date().toPython()==date(2026,11,6) and right.date().toPython()==date(2026,11,15)
     assert right.maximumDate().toPython()==date(2026,11,15)
     text=dialog.findChild(QLabel,'refreshInterval').text()
-    assert '06.11.2026' in text and '15.11.2026' in text and 'Сегодня - до момента запуска' in text
+    assert text=='Будут проверены сообщения с 06.11.2026 по 15.11.2026 включительно'
     assert '13:15:30' not in text
     left.setDate(QDate(2026,11,15));right.setDate(QDate(2026,11,14));app.processEvents()
     assert not dialog.findChild(QPushButton,'startMessageRefresh').isEnabled()

@@ -382,19 +382,19 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             return loader() if loader else None
 
         def render_freshness(self):
-            from .refresh_presentation import history
+            from .refresh_presentation import history,backup_notice
             snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
             state=history(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
             brief=[state['lines'][0]]
             if state['status']:brief.append(state['status'])
             if state['gaps']:brief.append('Есть непроверенные периоды - откройте «Обновить сообщения»')
             backup_pending=backup_state is not None and backup_state['state']!='ready'
-            if backup_pending:brief.append('Резервная копия не подтверждена')
+            if backup_pending:brief.append(backup_notice(backup_state,reading_complete=state['backup_reading_complete'],saved=False))
             if self.refresh_source:brief.insert(0,self.refresh_source.label)
             self.freshness_label.setText(' · '.join(brief))
             failed=self.last_refresh_result and self.last_refresh_result.status!='success'
             self.freshness_label.setStyleSheet('color:#b42318' if failed or backup_pending or state['status'] else 'color:#526a76')
-            if failed:self.freshness_label.setText(self.freshness_label.text()+' · '+{'error':'Ошибка обновления','incomplete':'Неполное обновление','cancelled':'Обновление отменено'}[self.last_refresh_result.status])
+            if failed and not backup_pending and not state['status']:self.freshness_label.setText(self.freshness_label.text()+' · '+{'error':'Ошибка обновления','incomplete':'Неполное обновление','cancelled':'Обновление отменено'}[self.last_refresh_result.status])
 
         def refresh_maintenance(self,dialog):
             # Keep the existing explicit recovery/retry operations inside the same window.

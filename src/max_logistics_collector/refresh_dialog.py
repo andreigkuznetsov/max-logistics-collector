@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 
 from .refresh_state import ZONE, ZONE_NAME, selected_period
-from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines
+from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines, backup_notice
 from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
@@ -11,7 +11,7 @@ from .storage.errors import ValidationError
 def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None,can_start=True):
     from PySide6.QtCore import QDate,QTimer,Qt
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
-        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit)
+        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy)
     class Dialog(QDialog):
         busy=False
         cancel_event=None
@@ -27,6 +27,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     dialog.setWindowModality(Qt.WindowModality.ApplicationModal);dialog.setStyleSheet(CONTROL_STYLE)
     outer=QVBoxLayout(dialog);scroll=QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll)
     content=QWidget();scroll.setWidget(content);layout=QVBoxLayout(content)
+    layout.setAlignment(Qt.AlignmentFlag.AlignTop)
     def label(name,text=''):
         item=QLabel(text);item.setObjectName(name);item.setWordWrap(True);layout.addWidget(item);return item
     label('refreshSource',source.label if source else 'Источник обновления не настроен. Сохранённые проверки и обслуживание доступны без сбора.')
@@ -41,24 +42,28 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     today=clock().astimezone(ZONE).date()
     for editor in (start,end):
         editor.setCalendarPopup(True);editor.setDisplayFormat('dd.MM.yyyy');editor.setMaximumDate(QDate(today.year,today.month,today.day))
+        editor.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
     earlier=today-timedelta(days=9)
     start.setDate(QDate(earlier.year,earlier.month,earlier.day));end.setDate(QDate(today.year,today.month,today.day))
-    row.addWidget(QLabel('С'));row.addWidget(start);row.addWidget(QLabel('По'));row.addWidget(end)
+    row.setSpacing(8)
+    left_label=QLabel('с');left_label.setBuddy(start)
+    right_label=QLabel('по');right_label.setBuddy(end)
+    row.addWidget(left_label);row.addWidget(start);row.addWidget(right_label);row.addWidget(end);row.addStretch()
     preview=label('refreshInterval');label('refreshNoExcel','Excel не создаётся')
     label('refreshTimezone',ZONE_NAME)
     error=label('refreshRequestError');error.setStyleSheet(RED)
     tools=QWidget();tools.setObjectName('refreshMaintenance');tools_layout=QVBoxLayout(tools);tools_layout.setContentsMargins(0,0,0,0);layout.addWidget(tools)
     dialog.maintenance_layout=tools_layout
     dialog.stage=label('refreshStage');dialog.counts=label('refreshCurrentCounts')
+    dialog.stage.hide();dialog.counts.hide()
     busy_note=label('refreshBusyNote','Во время обновления справочники, ручные решения и Excel временно недоступны.');busy_note.hide()
     result=QPlainTextEdit();result.setObjectName('refreshResult');result.setReadOnly(True)
     result.setMinimumHeight(140);layout.addWidget(result);result.hide()
-    layout.addStretch()
     buttons=QHBoxLayout();buttons.addStretch();outer.addLayout(buttons)
     update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);buttons.addWidget(update)
     cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
     dialog.cancel_button=cancel;dialog.period=None;dialog.mode='selected'
-    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None)
+    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None,current_result=None,backup_reading_complete=False)
     def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
     def render():
         current=clock().astimezone(ZONE).date()
@@ -67,22 +72,29 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         try:
             plan()
             text='Будут проверены сообщения с '+start.date().toString('dd.MM.yyyy')+' по '+end.date().toString('dd.MM.yyyy')+' включительно'
-            if end.date().toPython()==current:text+='\nСегодня - до момента запуска'
             preview.setText(text);error.clear();update.setEnabled(context['allow'])
             if source is None:error.setText('Сбор недоступен: источник обновления не настроен. Автоматического переключения на MAX нет.')
             elif not can_start:error.setText('Только просмотр сохранённых проверок. Сбор в этом режиме недоступен.')
             backup=context['backup']
             if backup and backup['state']!='ready':
-                error.setText('Перед новым обновлением подтвердите итоговую резервную копию. Сохранённое покрытие и история действуют.');update.setEnabled(False)
+                update.setEnabled(False)
+                if context['current_result'] is None:
+                    error.setText(backup_notice(backup,reading_complete=context['backup_reading_complete']))
+                else:error.clear()
         except (ValueError,ValidationError,OverflowError):
             error.setText('Проверьте порядок дат сообщений. Будущие даты недоступны.');preview.clear();update.setEnabled(False)
+        error.setVisible(bool(error.text()))
     def render_gap():
         index=gap_picker.currentIndex()
         warning.setText(gap_text(context['gaps'][index]) if 0<=index<len(context['gaps']) else '')
     def render_history(new_runs,new_backup):
         context['runs']=tuple(new_runs);context['backup']=new_backup
         value=history(new_runs,source.scope if source else None,backup_state=new_backup)
-        previous.setText('\n'.join(value['lines']));last_attempt.setText(value['status']);last_attempt.setVisible(bool(value['status']))
+        context['backup_reading_complete']=value['backup_reading_complete']
+        previous.setText('\n'.join(value['lines']));last_attempt.setText(value['status'])
+        current_result=context['current_result']
+        same_attempt=current_result and current_result.requested is not None and current_result.run_id==value['last_attempt_id']
+        last_attempt.setVisible(bool(value['status']) and not same_attempt)
         context['gaps']=value['gaps'];gap_picker.clear()
         for number,interval in enumerate(value['gaps'],1):
             a,b=dates(interval);gap_picker.addItem(str(number)+'. '+a.strftime('%d.%m.%Y')+' - '+b.strftime('%d.%m.%Y'))
@@ -94,20 +106,26 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     choose.clicked.connect(select_gap);gap_picker.currentIndexChanged.connect(render_gap)
     def begin(cancel_event):
         dialog.busy=True;dialog.cancel_event=cancel_event;busy_note.show()
+        context['current_result']=None
         result.clear();result.hide();dialog.counts.clear();dialog.stage.setText('Подготовка обновления')
+        dialog.stage.show();dialog.counts.hide();error.hide()
         cancel.setText('Отменить обновление');cancel.setEnabled(True)
         for widget in (start,end,update,gap_picker,choose,tools):widget.setEnabled(False)
     def progress(value):
         if not dialog.cancel_event.is_set():dialog.stage.setText(value['stage'])
         dialog.counts.setText('\n'.join(counter_lines(value['counts'])))
+        dialog.counts.setVisible(bool(dialog.counts.text()))
     def finish(value,new_runs,new_backup,*,safe=True):
         dialog.busy=False;context['allow']=safe and can_start and source is not None;busy_note.hide()
+        context['current_result']=value
         dialog.stage.clear();dialog.counts.clear();cancel.setText('Закрыть');cancel.setEnabled(True)
+        dialog.stage.hide();dialog.counts.hide()
         for widget in (start,end,gap_picker,choose,tools):widget.setEnabled(safe)
-        result.setPlainText('\n'.join(result_lines(value)))
+        result.setPlainText('\n'.join(result_lines(value,backup_state=new_backup,runs=new_runs,saved=safe)))
         if not safe:result.appendPlainText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Повтор не запускался.')
         result.setStyleSheet(RED if value.status!='success' or not safe else '')
         result.show();render_history(new_runs,new_backup)
+        QTimer.singleShot(0,lambda:fit_height(grow_only=True))
     def accept():
         render()
         if update.isEnabled():
@@ -119,8 +137,17 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     dialog.begin=begin;dialog.progress=progress;dialog.finish=finish;dialog.render_history=render_history
     timer=QTimer(dialog);timer.setInterval(500);timer.timeout.connect(render);timer.start()
     render_history(runs,backup_state)
+    def fit_height(*,grow_only=False):
+        available=dialog.screen().availableGeometry()
+        layout.activate()
+        height=layout.heightForWidth(scroll.viewport().width()) if layout.hasHeightForWidth() else layout.sizeHint().height()
+        height+=buttons.sizeHint().height()+outer.contentsMargins().top()+outer.contentsMargins().bottom()+outer.spacing()+12
+        if not grow_only:height=min(height,420)
+        else:height=max(dialog.height(),height)
+        dialog.resize(dialog.width(),min(max(260,height),available.height()-60))
     screen=parent.screen() if parent else dialog.screen();available=screen.availableGeometry()
-    dialog.resize(min(660,available.width()-40),min(720,available.height()-60))
+    dialog.resize(min(660,available.width()-40),min(420,available.height()-60))
+    QTimer.singleShot(0,fit_height)
     return dialog
 
 

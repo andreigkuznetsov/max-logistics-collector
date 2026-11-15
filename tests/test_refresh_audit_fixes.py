@@ -158,13 +158,13 @@ def test_r1_native_reopened_ui_warns_and_blocks_new_update_until_backup_retry(ap
     with CorrectionSession(saved,ui_offset='+03:00') as controller:
         window=make_window(controller.projection(),controller,refresh_source=Script([]));window.show();app.processEvents()
         assert window.last_refresh_result is None # Actual reopened UI, no in-memory failure hint.
-        assert 'Резервная копия не подтверждена' in window.freshness_label.text()
+        assert 'создание резервной копии' in window.freshness_label.text()
         assert '#b42318' in window.freshness_label.styleSheet()
         snapshot=controller.saved_snapshot()
         request=request_dialog(window,snapshot.collection_runs,Script([]),backup_state=snapshot.collection_backup)
         assert not request.findChild(QPushButton,'startMessageRefresh').isEnabled()
-        assert 'резервную копию' in request.findChild(QLabel,'refreshRequestError').text()
+        assert 'создание резервной копии' in request.findChild(QLabel,'refreshRequestError').text()
         window.refresh_maintenance(request)
         assert any(b.text()=='Повторить резервное копирование' for b in request.findChildren(QPushButton))
-        assert 'резервная копия не подтверждена' in request.findChild(QLabel,'refreshLastAttempt').text()
+        assert not request.findChild(QLabel,'refreshLastAttempt').text()
         request.reject();window.close();app.processEvents()

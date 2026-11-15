@@ -27,6 +27,22 @@ def gap_text(interval):
     return text
 
 
+def backup_notice(backup_state=None,*,stage=None,reading_complete=False,saved=True):
+    """Describe the failed operation, never infer a low-level IO cause."""
+    state=backup_state.get('state') if backup_state else None
+    if state=='ready' and stage is None:return ''
+    if stage=='verification' or state=='unknown':
+        text='Не удалось проверить резервную копию.'
+    elif state=='initial_required' and stage is None:
+        return 'Перед обновлением нужно создать резервную копию.'
+    elif state=='backup_required' or stage=='creation':
+        text='Не удалось завершить создание резервной копии.'
+    else:return ''
+    prefix=('Сообщения проверены и сохранены. История сохранена. ' if reading_complete else
+            'Сообщения и история сохранены. ') if saved else ''
+    return prefix+text+' Повторите резервное копирование.'
+
+
 def history(runs,scope=None,*,backup_state=None):
     runs=tuple(runs)
     state=summarize(runs,scope,backup_state=backup_state)
@@ -39,7 +55,7 @@ def history(runs,scope=None,*,backup_state=None):
         (info:=receipt(r)) and info['result']=='success' and confirmed(r)),key=lambda r:r.id,reverse=True)
     if len({(r.source_system,r.identity_namespace,r.chat_id,str(r.adapter)) for r in scoped})>1:
         successes=[]
-        return dict(lines=['Сохранены проверки нескольких областей сбора. Общий проверенный период не определяется.'],status='',gaps=(),checked=())
+        return dict(lines=['Сохранены проверки нескольких областей сбора. Общий проверенный период не определяется.'],status='',gaps=(),checked=(),backup_reading_complete=False,last_attempt_id=None)
     lines=[]
     if successes:
         latest=successes[0]
@@ -49,17 +65,20 @@ def history(runs,scope=None,*,backup_state=None):
             previous=successes[1]
             lines.append('Предыдущий проверенный период: '+date_text((previous.requested_from,previous.requested_to)))
     else:lines.append('Сообщения ещё не обновлялись успешно')
-    attempt=state['last_attempt'];status=''
+    attempt=state['last_attempt'];status='';backup_reading_complete=False
     if attempt and (not successes or attempt.id>successes[0].id):
         info=receipt(attempt)
         status={'error':'Последняя попытка завершилась с ошибкой','cancelled':'Обновление отменено',
                 'incomplete':'Обновление выполнено частично',
                 'running':'Предыдущее обновление не завершено - требуется явное восстановление'}.get(info['result'],'') if info else ''
         if attempt.status=='interrupted':status='Предыдущее обновление прервано - можно повторить проверку'
-        if attempt.id in unbacked:status='Обновление выполнено частично - итоговая резервная копия не подтверждена'
+        if attempt.id in unbacked and info['result']=='success':
+            # The source was read fully; backup debt is a separate outcome.
+            backup_reading_complete=True;status=''
     checked=state['checked']
     holes=tuple((left[1],right[0]) for left,right in zip(checked,checked[1:]) if left[1]<right[0])
-    return dict(lines=lines,status=status,gaps=holes,checked=checked)
+    return dict(lines=lines,status=status,gaps=holes,checked=checked,
+                backup_reading_complete=backup_reading_complete,last_attempt_id=attempt.id if attempt else None)
 
 
 def counter_lines(counts,read_errors=None):
@@ -70,12 +89,26 @@ def counter_lines(counts,read_errors=None):
     return lines
 
 
-def result_lines(result):
+def result_lines(result,*,backup_state=None,runs=(),saved=True):
+    run=next((r for r in runs if r.id==result.run_id),None)
+    info=receipt(run) if run else None
+    complete=bool(info and info['result']=='success' and confirmed(run))
+    notice=backup_notice(backup_state,stage=result.backup_failure,saved=False)
+    if complete and notice:
+        lines=['Сообщения проверены и сохранены. История сохранена.']
+        lines.extend(counter_lines(result.counts,result.read_errors))
+        lines.extend(('Проверенный период: '+date_text((run.requested_from,run.requested_to)),notice))
+        return lines
+    if result.requested is None and result.backup_failure:
+        return [backup_notice(backup_state,stage=result.backup_failure,saved=saved)]
+    if result.requested is not None and result.backup_failure and result.run_id is None:
+        return [backup_notice(backup_state,stage=result.backup_failure,saved=saved),'Обновление сообщений не запускалось.']
     lines=[OUTCOMES[result.status]]
     lines.extend(counter_lines(result.counts,result.read_errors))
     if result.requested is None:
         lines.append('Служебная операция завершена. Сведения о сохранённых проверках обновлены.' if result.status=='success'
                      else 'Служебная операция не подтверждена. Проверьте состояние хранилища.')
+        if notice:lines.append(notice)
         return lines
     requested=(result.requested.requested_from,result.requested.requested_to)
     if result.status=='success':
@@ -92,8 +125,9 @@ def result_lines(result):
             lines.append('Подтверждённые участки: '+'; '.join(parts))
         missing=gaps(result.requested,result.checked)
         if missing:lines.extend(gap_text(p) for p in missing)
-        elif result.status=='incomplete':lines.append('Чтение подтверждено, но завершение операции требует проверки резервной копии.')
+        elif result.status=='incomplete':lines.append('Проверенные сообщения сохранены. Завершение операции не подтверждено.')
         if result.read_errors is None and result.errors:
             lines.append('Точное число сообщений с ошибкой чтения не установлено. Отсутствие сообщений не подтверждено.')
         lines.append('Подробная диагностика сохранена в материалах операции. Автоматического повтора нет.')
+    if notice:lines.append(notice)
     return lines

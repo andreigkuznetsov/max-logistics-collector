@@ -33,6 +33,7 @@ class RefreshResult:
     run_id: int | None = None
     backup: str | None = None
     read_errors: int | None = None
+    backup_failure: str | None = None
 
 
 def run_records(store):
@@ -52,6 +53,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     read_errors_known=True
     run_id = None
     backup = None
+    backup_failure=None
     status = 'error'
     last_stage='Подготовка'
     def report(stage):
@@ -72,7 +74,9 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                 cancelled()
                 report('Создание проверенной резервной копии')
                 target = Path(workspace) / ('before-refresh-' + str(uuid4()) + '.sqlite3')
+                backup_failure='creation'
                 store.backup_to(target, timeout=30)
+                backup_failure=None
                 backup = str(target)
                 cancelled()
                 initial = json.dumps(dict(format=MARKER,mode=mode,zone=ZONE_NAME,result='running',checked=[],counts={},errors=[]))
@@ -130,7 +134,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
                     status = 'incomplete'
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
-                                 len(read_error_keys) if read_errors_known else None)
+                                 len(read_error_keys) if read_errors_known else None,backup_failure)
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup)
     except Exception:
@@ -147,18 +151,20 @@ def recovery_stamp(workspace):
 
 def retry_backup(workspace, *, cancel=None, progress=lambda event:None):
     if cancel is not None and cancel.is_set():return RefreshResult('cancelled',None)
+    stage='creation'
     try:
         with DesktopSession(workspace) as session:
             progress(dict(stage='Проверка и публикация резервной копии',counts={}))
             collection=CollectionSession(session.store)
             collection.retry_backup(timeout=30)
+            stage='verification'
             # Explicit writable maintenance also establishes the existing initial
             # receipt. A later read-only UI snapshot must not have to do that work.
             if collection.backup_status(timeout=30).state!='ready':
                 raise ValueError('backup_readiness_not_confirmed')
         return RefreshResult('success',None)
     except Exception:
-        return RefreshResult('error',None,errors=('Резервная копия не подтверждена. Сбор не запускался; проверьте хранилище перед повтором.',))
+        return RefreshResult('error',None,errors=('Резервная копия не подтверждена. Сбор не запускался; проверьте хранилище перед повтором.',),backup_failure=stage)
 
 
 def recover(workspace, run_ids, stamp, *, confirm=False, cancel=None, progress=lambda event: None):

@@ -55,7 +55,7 @@ def test_native_inclusive_short_preview_and_exact_cutoff_no_hidden_overlap(app,p
         d.findChild(QDateEdit,'messageDateFrom').setDate(QDate(2026,11,1))
         d.findChild(QDateEdit,'messageDateTo').setDate(QDate(2026,11,2))
     preview=text(d,'refreshInterval')
-    assert ('Сегодня - до момента запуска' in preview)==(not past)
+    assert 'Сегодня - до момента запуска' not in preview
     assert not any(s in preview for s in ('Фактический','не включая','12:34:56'))
     click(d,'startMessageRefresh')
     assert d.mode=='selected'
