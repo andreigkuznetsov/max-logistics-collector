@@ -32,6 +32,7 @@ class RefreshResult:
     errors: tuple = ()
     run_id: int | None = None
     backup: str | None = None
+    read_errors: int | None = None
 
 
 def run_records(store):
@@ -47,6 +48,8 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     if period.requested_to>datetime.now(UTC):
         return RefreshResult('error',period,errors=('Период сообщений не может заканчиваться в будущем.',))
     checked, errors, counts = [], [], {}
+    read_error_keys=set()
+    read_errors_known=True
     run_id = None
     backup = None
     status = 'error'
@@ -88,9 +91,12 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                                 raise ValueError('source_scope_changed')
                             # Existing Store transaction preserves versions/decisions and rolls back one observation on failure.
                             result = collection.observe(run_id, str(uuid4()), observation)
+                            if observation.text.state!='complete' or observation.availability.state!='present':
+                                read_error_keys.add(observation.key)
                             counts[result.result] = counts.get(result.result, 0) + 1
                             report('Сохранение сообщений')
                         errors.extend(batch.errors)
+                        if batch.errors:read_errors_known=False
                         readable=all(o.text.state=='complete' and o.availability.state=='present' for o in batch.observations)
                         if not readable:errors.append('Собственный текст части сообщений не подтверждён. Сохранённые прежние тексты не заменяются ошибкой чтения.')
                         if not batch.errors and readable:
@@ -123,7 +129,8 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                 if finished.backup_state == 'failed':
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
                     status = 'incomplete'
-            return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup)
+            return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
+                                 len(read_error_keys) if read_errors_known else None)
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup)
     except Exception:

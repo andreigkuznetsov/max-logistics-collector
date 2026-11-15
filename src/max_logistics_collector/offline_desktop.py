@@ -84,15 +84,13 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.refresh_button.setEnabled(controller is not None and self.refresh_source is not None)
             self.refresh_button.setToolTip(self.refresh_source.label if self.refresh_source else self.refresh_configuration_error)
             self.refresh_button.clicked.connect(self.open_refresh)
-            self.refresh_details_button=QPushButton('Подробности обновления');self.refresh_details_button.setObjectName('refreshDetailsButton')
-            self.refresh_details_button.clicked.connect(self.open_refresh_details)
             self.export_button.setToolTip('Период по дате рейса или весь сохранённый набор; поиск и вкладка не ограничивают выгрузку')
             loader=controller.saved_snapshot if controller else snapshot_loader
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
             self.about_button=about_button(self)
-            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.refresh_details_button,self.about_button)))
+            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
             layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
@@ -384,30 +382,26 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             return loader() if loader else None
 
         def render_freshness(self):
-            from .refresh_state import freshness_rows
+            from .refresh_presentation import history
             snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
-            rows=freshness_rows(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
-            brief=[key+': '+str(value) for key,value in rows if key in ('Последнее успешное обновление','Последняя попытка обновления')]
-            from .refresh_state import summarize,interval_text
-            state=summarize(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
-            brief.append('Проверено: '+(interval_text(state['checked'][0]) if state['checked'] else 'нет подтверждённых интервалов'))
-            if len(state['checked'])>1:brief.append('Другие участки и пробелы - в подробностях')
+            state=history(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
+            brief=[state['lines'][0]]
+            if state['status']:brief.append(state['status'])
+            if state['gaps']:brief.append('Есть непроверенные периоды - откройте «Обновить сообщения»')
             backup_pending=backup_state is not None and backup_state['state']!='ready'
-            if backup_pending:brief.append('Резервная копия не подтверждена - подробности')
+            if backup_pending:brief.append('Резервная копия не подтверждена')
             if self.refresh_source:brief.insert(0,self.refresh_source.label)
             self.freshness_label.setText(' · '.join(brief))
             failed=self.last_refresh_result and self.last_refresh_result.status!='success'
-            self.freshness_label.setStyleSheet('color:#b42318' if failed or backup_pending or any(k=='Последняя попытка обновления' for k,v in rows) else 'color:#526a76')
+            self.freshness_label.setStyleSheet('color:#b42318' if failed or backup_pending or state['status'] else 'color:#526a76')
             if failed:self.freshness_label.setText(self.freshness_label.text()+' · '+{'error':'Ошибка обновления','incomplete':'Неполное обновление','cancelled':'Обновление отменено'}[self.last_refresh_result.status])
 
-        def open_refresh_details(self):
-            if self.refresh_busy:return
-            from .refresh_dialog import details_dialog
+        def refresh_maintenance(self,dialog):
+            # Keep the existing explicit recovery/retry operations inside the same window.
             snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
-            dialog=details_dialog(self,runs,self.refresh_source,backup_state=backup_state)
-            if self.last_refresh_result and self.last_refresh_result.errors:
-                from PySide6.QtWidgets import QTextEdit
-                text=dialog.findChild(QTextEdit);text.setPlainText(text.toPlainText()+'\n\nРезультат текущей попытки:\n'+'\n'.join(self.last_refresh_result.errors))
+            while dialog.maintenance_layout.count():
+                item=dialog.maintenance_layout.takeAt(0)
+                if item.widget():item.widget().deleteLater()
             from .refresh_state import receipt
             pending=tuple(r.id for r in runs if r.status=='running' and receipt(r))
             if pending and controller:
@@ -415,41 +409,45 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 from PySide6.QtWidgets import QMessageBox
                 stamp=recovery_stamp(controller.workspace)
                 restore=QPushButton('Завершить прерванные попытки')
-                dialog.layout().addWidget(restore)
+                dialog.maintenance_layout.addWidget(restore)
                 def resolve():
                     if QMessageBox.question(dialog,'Подтвердить прерывание','Завершить выбранные незавершённые обновления '+', '.join(map(str,pending))+'? Данные и история сохранятся. Покрытие не повышается.')!=QMessageBox.StandardButton.Yes:return
-                    dialog.accept()
-                    self.launch_refresh(lambda cancel,progress:recover(controller.workspace,pending,stamp,confirm=True,cancel=cancel,progress=progress))
+                    self.launch_refresh(lambda cancel,progress:recover(controller.workspace,pending,stamp,confirm=True,cancel=cancel,progress=progress),dialog=dialog)
                 restore.clicked.connect(resolve)
             if controller:
                 backup_pending=backup_state is not None and backup_state['state']!='ready'
                 if backup_pending:
                     from .message_refresh import retry_backup
-                    retry=QPushButton('Повторить резервное копирование');dialog.layout().addWidget(retry)
+                    retry=QPushButton('Повторить резервное копирование');dialog.maintenance_layout.addWidget(retry)
                     workspace=controller.workspace
                     def retry_copy():
-                        dialog.accept()
-                        self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress))
+                        self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress),dialog=dialog)
                     retry.clicked.connect(retry_copy)
-            dialog.exec()
 
         def open_refresh(self):
             if self.refresh_busy or controller is None or self.refresh_source is None:return
             from .refresh_dialog import request_dialog
             from .message_refresh import execute
             snapshot=self.refresh_snapshot()
-            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup)
-            if not dialog.exec():return
             workspace=controller.workspace
-            self.launch_refresh(lambda cancel,progress:execute(workspace,self.refresh_source,dialog.period,mode=dialog.mode,cancel=cancel,progress=progress))
+            def start(dialog):
+                period=dialog.period;source=self.refresh_source
+                self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress),dialog=dialog)
+            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start)
+            self.refresh_maintenance(dialog)
+            dialog.exec()
 
-        def launch_refresh(self,operation):
+        def launch_refresh(self,operation,*,dialog=None):
             nonlocal controller
             if self.refresh_busy or controller is None:return
+            if dialog is None:
+                from .refresh_dialog import request_dialog
+                snapshot=self.refresh_snapshot()
+                dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup)
             workspace=controller.workspace;offset=controller.ui_offset
             controller.close()
             self.refresh_busy=True
-            for button in (self.refresh_button,self.export_button,self.catalog_button,self.refresh_details_button):button.setEnabled(False)
+            for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
             self.update_actions()
             from .refresh_dialog import start_job
             def complete(result):
@@ -461,13 +459,17 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     self._reopened_controller=controller
                     self.refresh_busy=False
                     self.load_projection(controller.projection())
-                    for button in (self.refresh_button,self.export_button,self.catalog_button,self.refresh_details_button):button.setEnabled(True)
+                    for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(True)
                     self.update_actions();self.render_freshness()
+                    snapshot=self.refresh_snapshot()
+                    dialog.finish(result,snapshot.collection_runs,snapshot.collection_backup)
+                    self.refresh_maintenance(dialog)
                 except Exception:
                     self.refresh_busy=False
                     self.freshness_label.setStyleSheet('color:#b42318')
                     self.freshness_label.setText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Автоматического повтора нет.')
-            start_job(self,operation,complete)
+                    dialog.finish(result,(),dict(state='unknown'),safe=False)
+            start_job(self,operation,complete,dialog=dialog)
 
         def closeEvent(self,event):
             if self.refresh_busy:

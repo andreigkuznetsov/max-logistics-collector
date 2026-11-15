@@ -1,93 +1,131 @@
-"""Message-date request and cancellable worker UI; no collector work on GUI thread."""
+"""One refresh window: dates, history, gaps, cancellable worker and current result."""
 from datetime import UTC, datetime, timedelta
 from threading import Event
 
-from .refresh_state import ZONE, ZONE_NAME, summarize, selected_period, normal_period, interval_text, freshness_rows
+from .refresh_state import ZONE, ZONE_NAME, selected_period
+from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines
 from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
 
-def request_dialog(parent, runs, source, *, clock=lambda: datetime.now(UTC),backup_state=None):
-    from PySide6.QtCore import QDate, QTimer
-    from PySide6.QtWidgets import QDialog, QVBoxLayout, QRadioButton, QLabel, QDateEdit, QHBoxLayout, QPushButton
-    dialog = QDialog(parent)
-    dialog.setObjectName('messageRefreshRequest')
-    dialog.setWindowTitle('Обновить сообщения')
-    dialog.setStyleSheet(CONTROL_STYLE)
-    layout = QVBoxLayout(dialog)
-    label = QLabel(source.label);label.setWordWrap(True);layout.addWidget(label)
-    state = summarize(runs, source.scope)
-    normal = QRadioButton('Обычное обновление');normal.setObjectName('refreshNormal')
-    selected = QRadioButton('Выбранный период');selected.setObjectName('refreshSelected')
-    layout.addWidget(normal);layout.addWidget(selected)
-    normal.setEnabled(state['frontier'] is not None)
-    (normal if state['frontier'] is not None else selected).setChecked(True)
-    if state['frontier'] is None:
-        note = QLabel('Начальная граница регулярного обновления ещё не установлена. Выберите период сообщений.')
-        note.setWordWrap(True);layout.addWidget(note)
-    layout.addWidget(QLabel('Период по дате сообщения - '+ZONE_NAME))
-    dates = QHBoxLayout();layout.addLayout(dates)
-    today = clock().astimezone(ZONE).date()
-    start, end = QDateEdit(), QDateEdit()
-    start.setObjectName('messageDateFrom');end.setObjectName('messageDateTo')
+def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None):
+    from PySide6.QtCore import QDate,QTimer,Qt
+    from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
+        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit)
+    class Dialog(QDialog):
+        busy=False
+        cancel_event=None
+        def reject(self):
+            if self.busy:
+                self.cancel_event.set();self.cancel_button.setEnabled(False)
+                self.stage.setText('Отмена - ожидается безопасное завершение текущего шага')
+            else:super().reject()
+        def closeEvent(self,event):
+            if self.busy:self.reject();event.ignore()
+            else:super().closeEvent(event)
+    dialog=Dialog(parent);dialog.setObjectName('messageRefreshRequest');dialog.setWindowTitle('Обновить сообщения')
+    dialog.setWindowModality(Qt.WindowModality.ApplicationModal);dialog.setStyleSheet(CONTROL_STYLE)
+    outer=QVBoxLayout(dialog);scroll=QScrollArea();scroll.setWidgetResizable(True);outer.addWidget(scroll)
+    content=QWidget();scroll.setWidget(content);layout=QVBoxLayout(content)
+    def label(name,text=''):
+        item=QLabel(text);item.setObjectName(name);item.setWordWrap(True);layout.addWidget(item);return item
+    label('refreshSource',source.label)
+    previous=label('refreshHistory');last_attempt=label('refreshLastAttempt');last_attempt.setStyleSheet(RED)
+    gap_box=QWidget();gap_layout=QVBoxLayout(gap_box);gap_layout.setContentsMargins(0,0,0,0);layout.addWidget(gap_box)
+    gap_picker=QComboBox();gap_picker.setObjectName('refreshGapPicker');gap_layout.addWidget(gap_picker)
+    warning=QLabel();warning.setObjectName('refreshGapWarning');warning.setWordWrap(True);warning.setStyleSheet(RED);gap_layout.addWidget(warning)
+    choose=QPushButton('Выбрать этот период');choose.setObjectName('chooseRefreshGap');gap_layout.addWidget(choose,alignment=Qt.AlignmentFlag.AlignLeft)
+    label('refreshDateCaption','Период по дате сообщения')
+    row=QHBoxLayout();layout.addLayout(row)
+    start,end=QDateEdit(),QDateEdit();start.setObjectName('messageDateFrom');end.setObjectName('messageDateTo')
+    today=clock().astimezone(ZONE).date()
     for editor in (start,end):
-        editor.setCalendarPopup(True);editor.setDisplayFormat('dd.MM.yyyy')
-        editor.setMaximumDate(QDate(today.year,today.month,today.day))
-    earlier = today-timedelta(days=3)
+        editor.setCalendarPopup(True);editor.setDisplayFormat('dd.MM.yyyy');editor.setMaximumDate(QDate(today.year,today.month,today.day))
+    earlier=today-timedelta(days=9)
     start.setDate(QDate(earlier.year,earlier.month,earlier.day));end.setDate(QDate(today.year,today.month,today.day))
-    dates.addWidget(QLabel('С'));dates.addWidget(start);dates.addWidget(QLabel('По'));dates.addWidget(end)
-    preview = QLabel();preview.setObjectName('refreshInterval');preview.setWordWrap(True);layout.addWidget(preview)
-    note = QLabel('Обе даты включительно. Текущий день - до момента запуска. Обычное обновление повторно читает 10 предыдущих календарных дней; старые изменения проверяйте выбранным периодом. Excel не создаётся.')
-    note.setWordWrap(True);layout.addWidget(note)
-    error = QLabel();error.setObjectName('refreshRequestError');error.setStyleSheet('color:#b42318');error.setWordWrap(True);layout.addWidget(error)
-    buttons = QHBoxLayout();buttons.addStretch();layout.addLayout(buttons)
-    update = QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True)
-    cancel = QPushButton('Отмена');buttons.addWidget(update);buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
-    dialog.period = None;dialog.mode = None
-    def plan():
-        now = clock()
-        return normal_period(state,now) if normal.isChecked() else selected_period(start.date().toPython(),end.date().toPython(),now)
+    row.addWidget(QLabel('С'));row.addWidget(start);row.addWidget(QLabel('По'));row.addWidget(end)
+    preview=label('refreshInterval');label('refreshNoExcel','Excel не создаётся')
+    label('refreshTimezone',ZONE_NAME)
+    error=label('refreshRequestError');error.setStyleSheet(RED)
+    tools=QWidget();tools.setObjectName('refreshMaintenance');tools_layout=QVBoxLayout(tools);tools_layout.setContentsMargins(0,0,0,0);layout.addWidget(tools)
+    dialog.maintenance_layout=tools_layout
+    dialog.stage=label('refreshStage');dialog.counts=label('refreshCurrentCounts')
+    busy_note=label('refreshBusyNote','Во время обновления справочники, ручные решения и Excel временно недоступны.');busy_note.hide()
+    result=QPlainTextEdit();result.setObjectName('refreshResult');result.setReadOnly(True)
+    result.setMinimumHeight(140);layout.addWidget(result);result.hide()
+    layout.addStretch()
+    buttons=QHBoxLayout();buttons.addStretch();outer.addLayout(buttons)
+    update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);buttons.addWidget(update)
+    cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
+    dialog.cancel_button=cancel;dialog.period=None;dialog.mode='selected'
+    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=True)
+    def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
     def render():
-        start.setEnabled(selected.isChecked());end.setEnabled(selected.isChecked())
-        current = clock().astimezone(ZONE).date()
+        current=clock().astimezone(ZONE).date()
         for editor in (start,end):editor.setMaximumDate(QDate(current.year,current.month,current.day))
+        if dialog.busy:return
         try:
-            value = plan()
-            preview.setText('Фактический интервал чтения: '+interval_text((value.requested_from,value.requested_to)))
-            error.clear();update.setEnabled(True)
-            if backup_state and backup_state['state'] in ('backup_required','unknown'):
-                error.setText('Перед новым обновлением подтвердите итоговую резервную копию в подробностях обновления.')
-                update.setEnabled(False)
-        except (ValueError,ValidationError,OverflowError) as exc:
-            error.setText(str(exc));preview.clear();update.setEnabled(False)
+            plan()
+            text='Будут проверены сообщения с '+start.date().toString('dd.MM.yyyy')+' по '+end.date().toString('dd.MM.yyyy')+' включительно'
+            if end.date().toPython()==current:text+='\nСегодня - до момента запуска'
+            preview.setText(text);error.clear();update.setEnabled(context['allow'])
+            backup=context['backup']
+            if backup and backup['state']!='ready':
+                error.setText('Перед новым обновлением подтвердите итоговую резервную копию. Сохранённое покрытие и история действуют.');update.setEnabled(False)
+        except (ValueError,ValidationError,OverflowError):
+            error.setText('Проверьте порядок дат сообщений. Будущие даты недоступны.');preview.clear();update.setEnabled(False)
+    def render_gap():
+        index=gap_picker.currentIndex()
+        warning.setText(gap_text(context['gaps'][index]) if 0<=index<len(context['gaps']) else '')
+    def render_history(new_runs,new_backup):
+        context['runs']=tuple(new_runs);context['backup']=new_backup
+        value=history(new_runs,source.scope,backup_state=new_backup)
+        previous.setText('\n'.join(value['lines']));last_attempt.setText(value['status']);last_attempt.setVisible(bool(value['status']))
+        context['gaps']=value['gaps'];gap_picker.clear()
+        for number,interval in enumerate(value['gaps'],1):
+            a,b=dates(interval);gap_picker.addItem(str(number)+'. '+a.strftime('%d.%m.%Y')+' - '+b.strftime('%d.%m.%Y'))
+        gap_picker.setVisible(len(value['gaps'])>1);gap_box.setVisible(bool(value['gaps']));render_gap();render()
+    def select_gap():
+        index=gap_picker.currentIndex()
+        if dialog.busy or not 0<=index<len(context['gaps']):return
+        a,b=dates(context['gaps'][index]);start.setDate(QDate(a.year,a.month,a.day));end.setDate(QDate(b.year,b.month,b.day));render()
+    choose.clicked.connect(select_gap);gap_picker.currentIndexChanged.connect(render_gap)
+    def begin(cancel_event):
+        dialog.busy=True;dialog.cancel_event=cancel_event;busy_note.show()
+        result.clear();result.hide();dialog.counts.clear();dialog.stage.setText('Подготовка обновления')
+        cancel.setText('Отменить обновление');cancel.setEnabled(True)
+        for widget in (start,end,update,gap_picker,choose,tools):widget.setEnabled(False)
+    def progress(value):
+        if not dialog.cancel_event.is_set():dialog.stage.setText(value['stage'])
+        dialog.counts.setText('\n'.join(counter_lines(value['counts'])))
+    def finish(value,new_runs,new_backup,*,safe=True):
+        dialog.busy=False;context['allow']=safe;busy_note.hide()
+        dialog.stage.clear();dialog.counts.clear();cancel.setText('Закрыть');cancel.setEnabled(True)
+        for widget in (start,end,gap_picker,choose,tools):widget.setEnabled(safe)
+        result.setPlainText('\n'.join(result_lines(value)))
+        if not safe:result.appendPlainText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Повтор не запускался.')
+        result.setStyleSheet(RED if value.status!='success' or not safe else '')
+        result.show();render_history(new_runs,new_backup)
     def accept():
         render()
         if update.isEnabled():
-            dialog.period=plan();dialog.mode='normal' if normal.isChecked() else 'selected';dialog.accept()
+            dialog.period=plan()
+            if on_start:on_start(dialog)
+            else:dialog.accept()
     update.clicked.connect(accept)
-    for radio in (normal,selected):radio.toggled.connect(render)
     for editor in (start,end):editor.dateChanged.connect(render)
+    dialog.begin=begin;dialog.progress=progress;dialog.finish=finish;dialog.render_history=render_history
     timer=QTimer(dialog);timer.setInterval(500);timer.timeout.connect(render);timer.start()
-    render();dialog.resize(620,380)
+    render_history(runs,backup_state)
+    screen=parent.screen() if parent else dialog.screen();available=screen.availableGeometry()
+    dialog.resize(min(660,available.width()-40),min(720,available.height()-60))
     return dialog
 
 
-def details_dialog(parent,runs,source=None,*,backup_state=None):
-    from PySide6.QtWidgets import QDialog,QVBoxLayout,QTextEdit,QPushButton,QHBoxLayout
-    dialog=QDialog(parent);dialog.setObjectName('refreshDetails');dialog.setWindowTitle('Подробности обновления сообщений')
-    layout=QVBoxLayout(dialog);text=QTextEdit();text.setReadOnly(True)
-    lines=freshness_rows(runs,source.scope if source else None,backup_state=backup_state)
-    text.setPlainText('\n\n'.join(key+': '+str(value) for key,value in lines));layout.addWidget(text)
-    footer=QHBoxLayout();footer.addStretch();close=QPushButton('Закрыть');close.clicked.connect(dialog.reject)
-    footer.addWidget(close);layout.addLayout(footer);dialog.setStyleSheet(CONTROL_STYLE);dialog.resize(700,440)
-    return dialog
-
-
-def start_job(parent, operation, finished):
-    from PySide6.QtCore import QObject,QThread,Signal,Slot,Qt
-    from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QPushButton
+def start_job(parent,operation,finished,*,dialog):
+    from PySide6.QtCore import QObject,QThread,Signal,Slot
     from .message_refresh import RefreshResult
-    cancel=Event()
+    cancel=Event();dialog.begin(cancel)
     class Job(QObject):
         progress=Signal(object)
         done=Signal(object)
@@ -96,28 +134,13 @@ def start_job(parent, operation, finished):
             try:result=operation(cancel,self.progress.emit)
             except Exception:result=RefreshResult('error',None,errors=('Операция не завершена. Проверьте сохранённое состояние.',))
             self.done.emit(result)
-    class Progress(QDialog):
-        def reject(self):
-            cancel.set();self.cancel_button.setEnabled(False);self.stage.setText('Отмена - ожидается безопасное завершение текущего шага')
-        def closeEvent(self,event):
-            self.reject();event.ignore()
-    dialog=Progress(parent);dialog.setWindowTitle('Обновление сообщений');dialog.setObjectName('messageRefreshProgress')
-    dialog.setWindowModality(Qt.WindowModality.ApplicationModal);dialog.setStyleSheet(CONTROL_STYLE)
-    layout=QVBoxLayout(dialog);dialog.stage=QLabel('Подготовка обновления');dialog.stage.setWordWrap(True)
-    layout.addWidget(dialog.stage);counts=QLabel('Подтверждённые наблюдения: 0');layout.addWidget(counts)
-    note=QLabel('Обновление, справочники, ручные решения и Excel временно недоступны. Изменения применяются согласованно.');note.setWordWrap(True);layout.addWidget(note)
-    dialog.cancel_button=QPushButton('Отменить обновление');dialog.cancel_button.clicked.connect(dialog.reject);layout.addWidget(dialog.cancel_button)
-    def progress(value):
-        if not cancel.is_set():dialog.stage.setText(value['stage'])
-        counts.setText('Подтверждённые наблюдения: '+str(sum(value['counts'].values())))
     thread=QThread(parent);job=Job();job.moveToThread(thread);holder={}
-    job.progress.connect(progress)
+    job.progress.connect(dialog.progress)
     def result(value):holder['result']=value;thread.quit()
     job.done.connect(result);job.done.connect(job.deleteLater);thread.started.connect(job.run)
     def complete():
-        dialog.done(0);finished(holder['result']);thread.deleteLater()
+        finished(holder['result']);thread.deleteLater()
     thread.finished.connect(complete)
-    # Keep Python wrappers alive until completion; no GUI object is read by the worker.
     parent._refresh_job=(thread,job,dialog,cancel)
-    dialog.resize(540,190);dialog.show();thread.start()
+    dialog.show();thread.start()
     return parent._refresh_job

@@ -42,13 +42,13 @@ def test_first_request_defaults_message_dates_inclusive_preview_cancel_no_write(
     source=Script([])
     fixed=lambda:datetime(2026,11,15,10,15,30,tzinfo=UTC)
     dialog=request_dialog(None,(),source,clock=fixed);dialog.show();app.processEvents()
-    assert not dialog.findChild(QRadioButton,'refreshNormal').isEnabled()
-    assert dialog.findChild(QRadioButton,'refreshSelected').isChecked()
+    assert not dialog.findChildren(QRadioButton)
     left=dialog.findChild(QDateEdit,'messageDateFrom');right=dialog.findChild(QDateEdit,'messageDateTo')
-    assert left.date().toPython()==date(2026,11,12) and right.date().toPython()==date(2026,11,15)
+    assert left.date().toPython()==date(2026,11,6) and right.date().toPython()==date(2026,11,15)
     assert right.maximumDate().toPython()==date(2026,11,15)
     text=dialog.findChild(QLabel,'refreshInterval').text()
-    assert '12.11.2026 00:00:00' in text and '15.11.2026 13:15:30' in text
+    assert '06.11.2026' in text and '15.11.2026' in text and 'Сегодня - до момента запуска' in text
+    assert '13:15:30' not in text
     left.setDate(QDate(2026,11,15));right.setDate(QDate(2026,11,14));app.processEvents()
     assert not dialog.findChild(QPushButton,'startMessageRefresh').isEnabled()
     assert dialog.findChild(QLabel,'refreshRequestError').text()
@@ -61,7 +61,7 @@ def test_request_confirm_freezes_cutoff_and_disconnected_normal_preview(app):
     dialog=request_dialog(None,(),Script([]),clock=fixed)
     dialog.findChild(QPushButton,'startMessageRefresh').click()
     assert dialog.mode=='selected' and dialog.period.requested_to==fixed()
-    assert dialog.period.requested_from.astimezone(ZONE).date()==date(2026,11,12)
+    assert dialog.period.requested_from.astimezone(ZONE).date()==date(2026,11,6)
 
 
 def test_today_at_exact_midnight_is_empty_and_disabled_without_qt_exception(app):

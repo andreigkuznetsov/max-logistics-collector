@@ -152,8 +152,8 @@ def test_cleanup_direct_and_nested_groups_propagate_instead_of_snapshot_unknown(
 
 def test_r1_native_reopened_ui_warns_and_blocks_new_update_until_backup_retry(app,saved,monkeypatch):
     from max_logistics_collector.offline_desktop import make_window
-    from max_logistics_collector.refresh_dialog import request_dialog,details_dialog
-    from PySide6.QtWidgets import QLabel,QPushButton,QTextEdit
+    from max_logistics_collector.refresh_dialog import request_dialog
+    from PySide6.QtWidgets import QLabel,QPushButton
     first,second=fault_after_success(saved,monkeypatch)
     with CorrectionSession(saved,ui_offset='+03:00') as controller:
         window=make_window(controller.projection(),controller,refresh_source=Script([]));window.show();app.processEvents()
@@ -164,6 +164,7 @@ def test_r1_native_reopened_ui_warns_and_blocks_new_update_until_backup_retry(ap
         request=request_dialog(window,snapshot.collection_runs,Script([]),backup_state=snapshot.collection_backup)
         assert not request.findChild(QPushButton,'startMessageRefresh').isEnabled()
         assert 'резервную копию' in request.findChild(QLabel,'refreshRequestError').text()
-        detail=details_dialog(window,snapshot.collection_runs,Script([]),backup_state=snapshot.collection_backup)
-        assert 'Состояние итоговой резервной копии' in detail.findChild(QTextEdit).toPlainText()
-        detail.reject();request.reject();window.close();app.processEvents()
+        window.refresh_maintenance(request)
+        assert any(b.text()=='Повторить резервное копирование' for b in request.findChildren(QPushButton))
+        assert 'резервная копия не подтверждена' in request.findChild(QLabel,'refreshLastAttempt').text()
+        request.reject();window.close();app.processEvents()

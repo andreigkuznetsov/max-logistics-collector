@@ -1,0 +1,98 @@
+"""User-facing refresh summaries; exact receipts remain in refresh_state/diagnostics."""
+from datetime import time, timedelta
+
+from .refresh_state import ZONE, confirmed, gaps, receipt, summarize
+
+RED = 'color:#b42318'
+OUTCOMES = dict(success='Обновление завершено', incomplete='Обновление выполнено частично',
+                cancelled='Обновление отменено', error='Обновление завершилось с ошибкой')
+
+
+def dates(interval):
+    """Inclusive touched dates of a precise half-open interval."""
+    a,b=interval
+    return a.astimezone(ZONE).date(), (b-timedelta(microseconds=1)).astimezone(ZONE).date()
+
+
+def date_text(interval):
+    a,b=dates(interval)
+    return a.strftime('%d.%m.%Y')+' - '+b.strftime('%d.%m.%Y')
+
+
+def gap_text(interval):
+    a,b=(v.astimezone(ZONE) for v in interval)
+    text='Не проверены сообщения за '+date_text(interval)
+    if a.time()!=time.min or b.time()!=time.min:
+        text+=' (часть указанного периода; для повторной проверки можно выбрать затронутые даты целиком)'
+    return text
+
+
+def history(runs,scope=None,*,backup_state=None):
+    runs=tuple(runs)
+    state=summarize(runs,scope,backup_state=backup_state)
+    unbacked=set(backup_state.get('unbacked_run_ids',())) if backup_state else set()
+    scoped=tuple(r for r in runs if scope is None or
+                 (r.source_system,r.identity_namespace,r.chat_id,str(r.adapter))==
+                 (scope.source_system,scope.identity_namespace,scope.chat_id,'browser'))
+    # summarize deliberately refuses to combine unrelated source scopes.
+    successes=sorted((r for r in scoped if r.id not in unbacked and
+        (info:=receipt(r)) and info['result']=='success' and confirmed(r)),key=lambda r:r.id,reverse=True)
+    if len({(r.source_system,r.identity_namespace,r.chat_id,str(r.adapter)) for r in scoped})>1:
+        successes=[]
+    lines=[]
+    if successes:
+        latest=successes[0]
+        lines.extend(('Последнее успешное обновление: '+latest.finished_at.astimezone(ZONE).strftime('%d.%m.%Y %H:%M'),
+                      'Проверенный период: '+date_text((latest.requested_from,latest.requested_to))))
+        if len(successes)>1:
+            previous=successes[1]
+            lines.append('Предыдущий проверенный период: '+date_text((previous.requested_from,previous.requested_to)))
+    else:lines.append('Сообщения ещё не обновлялись успешно')
+    attempt=state['last_attempt'];status=''
+    if attempt and (not successes or attempt.id>successes[0].id):
+        info=receipt(attempt)
+        status={'error':'Последняя попытка завершилась с ошибкой','cancelled':'Обновление отменено',
+                'incomplete':'Обновление выполнено частично',
+                'running':'Предыдущее обновление не завершено - требуется явное восстановление'}.get(info['result'],'') if info else ''
+        if attempt.status=='interrupted':status='Предыдущее обновление прервано - можно повторить проверку'
+        if attempt.id in unbacked:status='Обновление выполнено частично - итоговая резервная копия не подтверждена'
+    checked=state['checked']
+    holes=tuple((left[1],right[0]) for left,right in zip(checked,checked[1:]) if left[1]<right[0])
+    return dict(lines=lines,status=status,gaps=holes,checked=checked)
+
+
+def counter_lines(counts,read_errors=None):
+    lines=[label+': '+str(counts[key]) for key,label in
+           (('inserted','Новых сообщений'),('updated','Изменённых сообщений'),('no_change','Сообщений без изменений'))
+           if counts.get(key,0)]
+    if read_errors:lines.append('Сообщений с ошибкой чтения: '+str(read_errors))
+    return lines
+
+
+def result_lines(result):
+    lines=[OUTCOMES[result.status]]
+    lines.extend(counter_lines(result.counts,result.read_errors))
+    if result.requested is None:
+        lines.append('Служебная операция завершена. Сведения о сохранённых проверках обновлены.' if result.status=='success'
+                     else 'Служебная операция не подтверждена. Проверьте состояние хранилища.')
+        return lines
+    requested=(result.requested.requested_from,result.requested.requested_to)
+    if result.status=='success':
+        lines.append('Проверенный период: '+date_text(requested))
+        if not result.counts:lines.append('Сообщений за выбранный период не найдено')
+    else:
+        if result.counts:lines.append('Сохранено наблюдений сообщений: '+str(sum(result.counts.values()))+'. Данные и история сохранены.')
+        else:lines.append('Новые сохранённые сообщения не подтверждены. Прежние данные и история сохраняются.')
+        if result.checked:
+            parts=[]
+            for p in result.checked:
+                a,b=(v.astimezone(ZONE) for v in p)
+                parts.append(date_text(p)+(' (проверена часть указанного периода)' if a.time()!=time.min or b.time()!=time.min else ''))
+            lines.append('Подтверждённые участки: '+'; '.join(parts))
+        missing=gaps(result.requested,result.checked)
+        if missing:lines.extend(gap_text(p) for p in missing)
+        elif result.status=='incomplete':lines.append('Чтение подтверждено, но завершение операции требует проверки резервной копии.')
+        if result.read_errors is None and result.errors:
+            lines.append('Точное число сообщений с ошибкой чтения не установлено. Отсутствие сообщений не подтверждено.')
+        lines.append('Подробная диагностика сохранена в материалах операции. Автоматического повтора нет.')
+    return lines
