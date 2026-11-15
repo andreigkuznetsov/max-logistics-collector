@@ -37,7 +37,13 @@ def main(root=None):
     try:
         manifest,modules,origins=pin_runtime(root)
         head=manifest.get('delivery_pr_head',manifest['runtime_sha'])
-        label=manifest.get('demo_label','Офлайн-демо')+' - '+head[:8]+' - '+root.name.rsplit('-',1)[-1]
+        if 'version' in manifest and 'build' in manifest:
+            identity=import_module('max_logistics_collector.app_identity').load_identity()
+            if (identity.version,identity.build,identity.source_commit)!=(manifest['version'],manifest['build'],manifest['runtime_sha']):
+                raise RuntimeError('Версия/сборка runtime не совпадают с manifest')
+            label=manifest.get('demo_label','Офлайн-демо')+' - '+identity.version+' - сборка '+identity.build
+        else:
+            label=manifest.get('demo_label','Офлайн-демо')+' - '+head[:8]+' - '+root.name.rsplit('-',1)[-1]
         evidence=dict(python=sys.executable,base_python=getattr(sys,'_base_executable',None),
             python_version=sys.version,isolated=bool(sys.flags.isolated),cwd=str(Path.cwd()),
             runtime_sha=manifest['runtime_sha'],delivery_pr_head=head,modules=origins,

@@ -24,4 +24,4 @@ testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 
 [tool.setuptools.package-data]
-max_logistics_collector = ["data/*.json"]
+max_logistics_collector = ["data/*.json", "data/identity/*.png", "data/identity/*.ico", "data/identity/*.json"]

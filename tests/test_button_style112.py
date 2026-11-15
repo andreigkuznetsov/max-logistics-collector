@@ -55,6 +55,7 @@ def test_native_button_states_and_keyboard_focus(terminal_window,tmp_path):
 
 
 def test_native_shared_style_in_existing_dialogs(terminal_window,tmp_path):
+    from tests.test_about_qt import assert_native_window_icon
     from tests.test_control_sizes112 import check_controls
     from max_logistics_collector.terminal_desktop import make_directory_dialog,make_add_dialog,make_entity_dialog,make_terminal_details
     from max_logistics_collector.directory_editor_desktop import make_edit_dialog,make_archive_dialog,make_membership_dialog,make_entity_details
@@ -88,6 +89,8 @@ def test_native_shared_style_in_existing_dialogs(terminal_window,tmp_path):
         ('warning',lambda:QMessageBox(QMessageBox.Icon.Warning,'Проверка','Только визуальная проверка',QMessageBox.StandardButton.Ok,w))])
     for name,factory in factories:
         d=factory();exposed(d)
+        assert d.windowIcon().cacheKey()==w.windowIcon().cacheKey()
+        assert_native_window_icon(d)
         for width in (d.width(),560):
             d.resize(width,d.height());QTest.qWait(10)
             check_controls(d,36)
