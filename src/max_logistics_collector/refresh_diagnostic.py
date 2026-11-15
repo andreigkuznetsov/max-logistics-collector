@@ -341,7 +341,9 @@ def write_json(path,value):
 def validate_settings(settings,result_path=None):
     from .desktop_workspace import outside
     from .private_files import check_private
-    if os.environ.get('PWDEBUG') or os.environ.get('DEBUG'):raise ValueError('diagnostic_debug_logging_forbidden')
+    debug=os.environ.get('DEBUG','')
+    if os.environ.get('PWDEBUG') or 'pw:' in debug.lower() or '*' in debug:
+        raise ValueError('diagnostic_debug_logging_forbidden')
     root=outside(settings['root']).resolve(strict=True);check_private(root)
     workspace=outside(settings['workspace']).resolve(strict=True)
     profile=outside(settings['profile']).resolve(strict=True)

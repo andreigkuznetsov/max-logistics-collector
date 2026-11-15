@@ -93,6 +93,8 @@ def test_default_maxima_and_debug_cannot_bypass_limits(monkeypatch):
     with pytest.raises(DiagnosticStop,match='unique_limit'):b.check()
     monkeypatch.setenv('PWDEBUG','1')
     with pytest.raises(ValueError,match='debug_logging'):validate_settings({})
+    monkeypatch.delenv('PWDEBUG');monkeypatch.setenv('DEBUG','release')
+    with pytest.raises(KeyError):validate_settings({}) # Benign host DEBUG must reach path validation.
 
 
 def test_real_dom_copy_limit_includes_preflight_and_preserves_unique(page,tmp_path):
