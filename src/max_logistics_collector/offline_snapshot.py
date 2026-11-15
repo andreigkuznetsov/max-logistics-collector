@@ -15,6 +15,7 @@ class OfflineSnapshot:
     sha256: str
     decisions: dict | None = None
     directory: dict | None = None
+    collection_runs: tuple = ()
 
 
 def read_saved(workspace):
@@ -48,4 +49,4 @@ def read_saved(workspace):
             raise ValueError('offline_database_changed_during_read')
     if before != (database.stat().st_size, database.stat().st_mtime_ns, digest(database)):
         raise ValueError('offline_database_changed_on_close')
-    return OfflineSnapshot(messages, codes, before[2], decisions, directory)
+    return OfflineSnapshot(messages, codes, before[2], decisions, directory, state.collection_runs)

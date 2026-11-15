@@ -27,11 +27,16 @@ def shortcut(root,python,label):
                    check=True,creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def prepare_demo(repo,source_workspace,output,python,*,registry=None):
+def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_refresh_source=None):
     repo=Path(repo).resolve(strict=True);source_workspace=Path(source_workspace).resolve(strict=True)
     output=Path(output).absolute();python=Path(python).resolve(strict=True)
     if sys.platform!='win32':raise ValueError('Ярлык демо подготавливается на Windows')
     if output.exists():raise FileExistsError('Новое демо не перезаписывает существующую папку')
+    refresh=None
+    if synthetic_refresh_source is not None:
+        refresh=json.loads(Path(synthetic_refresh_source).read_text(encoding='utf8'))
+        if refresh.get('format')!=1 or refresh.get('kind')!='synthetic' or not refresh.get('chat_id'):
+            raise ValueError('Офлайн-демо принимает только явный синтетический источник обновления')
     if git(repo,'diff','HEAD','--name-only','--','src','tools','pyproject.toml').strip():
         raise ValueError('Подготовка демо требует зафиксированных исходников и инструментов')
     identity=build_identity(repo,registry=registry)
@@ -46,8 +51,12 @@ def prepare_demo(repo,source_workspace,output,python,*,registry=None):
     private_directory(output,exclusive=True)
     manifest=_export_issued(repo,output/'runtime',identity)
     create_copy(source_workspace/'messages.sqlite3',output/'saved')
+    if refresh is not None:
+        (output/'saved/refresh-source.json').write_text(json.dumps(refresh,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     label=PRODUCT_NAME+' - '+manifest['version']+' - сборка '+manifest['build']
-    manifest['demo_label']='Демо - '+PRODUCT_NAME
+    manifest['demo_label']=('Демо - Синтетическое обновление - ' if refresh is not None else 'Демо - ')+PRODUCT_NAME
+    if refresh is not None:
+        label='Синтетическое обновление - '+label
     (output/'runtime-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     command=('@echo off\r\nchcp 65001 >nul\r\nsetlocal DisableDelayedExpansion\r\n'
         'pushd "%~dp0"\r\nif errorlevel 1 exit /b 1\r\n"'+str(python).replace('%','%%')+
@@ -66,8 +75,9 @@ def main(argv=None):
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--python',type=Path,default=Path(sys.executable))
     parser.add_argument('--build-registry',type=Path)
+    parser.add_argument('--synthetic-refresh-source',type=Path)
     args=parser.parse_args(argv)
-    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry),ensure_ascii=False))
+    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry,synthetic_refresh_source=args.synthetic_refresh_source),ensure_ascii=False))
     return 0
 
 

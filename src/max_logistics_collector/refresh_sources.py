@@ -1,0 +1,113 @@
+"""Explicit sources: synthetic demo never falls back to the live MAX adapter."""
+from contextlib import contextmanager
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+import time
+
+from .message_refresh import Batch, RefreshCancelled
+from .storage import RunScope, MessageKey, MessageObservation, TextReading, AuthorReading, MessageTimeReading
+from .storage.models import _utc
+from .refresh_state import ZONE
+
+
+def load_source(workspace):
+    path = Path(workspace) / 'refresh-source.json'
+    if not path.is_file() or path.is_symlink() or path.is_junction():
+        raise ValueError('Источник обновления не настроен. Выгрузка сохранённых данных доступна без MAX.')
+    value = json.loads(path.read_text(encoding='utf8'))
+    if value.get('format') != 1 or not isinstance(value.get('chat_id'), str) or not value['chat_id'].strip():
+        raise ValueError('Некорректная настройка источника обновления.')
+    if value.get('kind') == 'synthetic':
+        return SyntheticSource(value)
+    if value.get('kind') == 'max':
+        return MaxSource(value)
+    raise ValueError('Неизвестный источник. Автоматическое переключение на MAX запрещено.')
+
+
+class SyntheticSource:
+    label = 'Синтетический источник - MAX не запускается'
+    def __init__(self, config):
+        self.config = config
+        self.scope = RunScope('max', 'max_link', config['chat_id'])
+
+    @contextmanager
+    def open(self, period, cancel, progress):
+        def batches():
+            selected = []
+            for value in self.config.get('messages', ()):
+                if cancel.is_set():
+                    raise RefreshCancelled()
+                instant = _utc(value['created_at'])
+                if not period.requested_from <= instant < period.requested_to:
+                    continue
+                selected.append(MessageObservation(
+                    MessageKey('max', 'max_link', self.scope.chat_id, value['id']), datetime.now(UTC),
+                    TextReading(value.get('text_state', 'complete'), value.get('text')),
+                    AuthorReading(value['author'], 'message_header') if value.get('author') else None,
+                    MessageTimeReading('Синтетическое время', instant.astimezone(ZONE).strftime('%Y-%m-%dT%H:%M' if value.get('precision','minute')=='minute' else '%Y-%m-%dT%H:%M:%S'), value.get('precision','minute'), '+03:00')))
+            # One batch is an authoritative synthetic enumeration of exactly the requested interval.
+            yield Batch(tuple(selected), ((period.requested_from, period.requested_to),))
+        yield batches()
+
+
+def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
+    from .reply_session import SafeReplyAdapter
+    from .own_text_check import own_reading
+    from .reply_author import ReplyAuthorResolver
+    class RefreshAdapter(SafeReplyAdapter):
+        def _budget(self):
+            if cancel.is_set():raise RefreshCancelled()
+            return super()._budget()
+        def _fields(self,node,*,day=None,day_raw=None):
+            # Reuse observed direct-own-slot evidence, including captions; quoted/technical branches are never own text.
+            text,_=own_reading(node)
+            author=ReplyAuthorResolver(self).own_header(node)
+            return TextReading('complete',text),author,self._clock_text(node,day,day_raw)
+    return RefreshAdapter(page,contract,scope,period,offset,**kwargs)
+
+
+class MaxSource:
+    label = 'MAX - настроенный профиль, полнота DOM-обхода не подтверждена'
+    def __init__(self, config):
+        self.scope = RunScope('max', 'max_link', config['chat_id'])
+        raw = config.get('browser_workspace')
+        if not isinstance(raw, str) or not Path(raw).is_absolute():
+            raise ValueError('Нужен явно выбранный существующий профиль MAX.')
+        self.root = Path(raw)
+
+    @contextmanager
+    def open(self, period, cancel, progress):
+        # All imports/startup are lazy. No browser is opened by UI creation or Excel.
+        from .history_probe import workspace_path, load_probe_config
+        from .max_browser import browser_session
+        from .access import session_gate
+        from .private_diagnostics import PrivateDiagnostics
+        from .private_files import private_directory
+        from uuid import uuid4
+        root = workspace_path(self.root)
+        config, contract, scope, offset = load_probe_config(root)
+        if scope != self.scope or offset.utcoffset(None) != ZONE.utcoffset(None):
+            raise ValueError('refresh_profile_scope_or_zone_changed')
+        directory = root / 'reports' / ('refresh-' + str(uuid4()))
+        private_directory(directory, exclusive=True)
+        diagnostics = PrivateDiagnostics(directory)
+        deadline = time.monotonic() + 300
+        with session_gate(profile_dir=root, mode='maintenance', timeout=0):
+            if cancel.is_set():
+                raise RefreshCancelled()
+            with browser_session(root / 'browser-profile', config['chat_url'], deadline=deadline) as page:
+                adapter = make_max_adapter(page, contract, scope, period, offset, cancel=cancel,expected_title=config['chat_title'],
+                    deadline=deadline, scroll_limit=min(contract.max_scrolls, 200), diagnostics=diagnostics,
+                    require_period_guide=True, ui_zone='Europe/Moscow')
+                try:
+                    adapter.preflight()
+                    def batches():
+                        for observation in adapter.read_pass(1):
+                            yield Batch((observation,))
+                        # No DOM exhaustion/time/continuity proof exists. Never promote this to complete, even when empty.
+                        yield Batch(errors=('DOM-источник не доказывает полноту периода. Подтверждённая граница не продвинута.',))
+                    yield batches()
+                except BaseException as error:
+                    diagnostics.failure('message_refresh', error, page)
+                    raise

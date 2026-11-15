@@ -200,7 +200,7 @@ class CollectionSession:
                                               run_id=state.run_id, timeout=timeout)
         return _safe(operation)
 
-    def start_run(self, scope, adapter, requested_period=None, *, timeout=30.0):
+    def start_run(self, scope, adapter, requested_period=None, *, timeout=30.0, context_reason=None):
         def operation():
             state = self.backup_status(timeout=timeout)
             if state.running_run_ids:
@@ -213,7 +213,7 @@ class CollectionSession:
                 state = self.backup_status(timeout=timeout)
             if state.state != 'ready':
                 raise BackupRequiredError('Verified backup required before another collection')
-            return self._store.start_run(scope, adapter, requested_period)
+            return self._store.start_run(scope, adapter, requested_period,context_reason=context_reason)
         return _safe(operation)
 
     def finish_run(self, run_id, status, coverage_status='unknown', coverage_reason=None,
@@ -292,12 +292,11 @@ class CollectionSession:
             with self._store._read():
                 ids = [r[0] for r in self._store._connection.execute('SELECT id FROM runs ORDER BY id')]
                 runs = [self._store._fetch_run(i) for i in ids]
-            intervals = sorted((r.requested_from, r.requested_to) for r in runs
+            from .refresh_state import confirmed
+            intervals = sorted(interval for r in runs
                 if (r.source_system,r.identity_namespace,r.chat_id,r.adapter) == (
                     scope.source_system,scope.identity_namespace,scope.chat_id,kind)
-                and r.status == 'succeeded' and r.coverage_status == 'complete'
-                and r.coverage_reason and r.coverage_reason.strip()
-                and r.requested_from is not None and r.requested_to is not None)
+                for interval in confirmed(r))
             merged = []
             for start, end in intervals:
                 if merged and start <= merged[-1][1]:

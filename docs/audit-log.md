@@ -1,3 +1,63 @@
+# Кандидат117: отдельное обновление сообщений и досрочный аудит118 - 15.11.2026
+
+База main **d8d56010450cb51d3febd580227e16a885e6e6c4**, отдельная ветка
+feat/message-refresh. [Точные границы/критерии117 до реализации](https://github.com/andreigkuznetsov/max-logistics-collector/issues/117).
+Два действия update/Excel; Qt-независимый execute, прежние B5/managed backup/
+Store.observe и версии/решения, explicit source/profile, typed частичные участки
+в прежних runs, согласованная свежесть UI/Excel. Нет новой DB-схемы, расписания,
+трея, фонового режима приложения или семантической автоклассификации.
+
+Source MAX использует прежний SafeReplyAdapter и строгие own text/caption/author
+helper. Прежний DOM-контракт **не доказывает исчерпывающее чтение**, поэтому этот
+источник возвращает incomplete/unknown и не создаёт фиктивную границу. Доказанное
+пустое чтение/продвижение/разрывы проверяются на точном синтетическом источнике
+через тот же managed/observe путь. MAX/83 и PR95 не запускаются/не меняются.
+Живая приёмка отдельно [спланирована, не выполнена](message-refresh.md).
+
+Адресные авторские проверки: интервалы/normal overlap/долгий перерыв/даты,
+empty complete, exact partial/gaps и повтор, решения/версии, unreadable/source errors,
+cancel, настоящий SQL deny/rollback, настоящий process exit после COMMIT и явное
+штатное recovery, конкуренция gate, backup failure/retry, freshness разных областей,
+согласованный7-sheet Excel/3charts. Native Qt проверяет request/worker/cancel/
+блокировки/поиск/вкладку/новый loader, midnight и запрет live в офлайн-launcher.
+Локальный Chromium на обезличенном наблюдавшемся HTML проверяет own slots/quote/
+caption; source lifecycle дополнительно stubbed. Это не живая приёмка MAX.
+
+Отказы сохранены в XML/итоговом PR: native SQLite backup не обязан иметь тот же
+file header hash (fixture исправлена на сравнение таблиц); extra SQL trigger
+отвергался health до нужного сценария (использован реальный SQLite authorizer deny);
+JSON tuple/list mismatch исправлен в fixture, некорректная дата receipt выявила
+неперехваченный Storage.ValidationError (исправлен только нужный handler).
+Desktop runtime не содержит Playwright, root runtime не содержит требуемую новую
+browser revision; ещё не выполненные HTML bodies исполнены с явно выбранным
+установленным локальным Chromium. Прежние успешные наборы не повторяются автоматически.
+
+Снят свежий snapshot **12011** прежних защищённых файлов, stat-only0,
+включая известные browser profiles/старые демо/БД/решения/книги/docs/docs.zip.
+Общий build registry сохранён отдельным snapshot всех прежних rows; будущая новая
+выдача допускает только добавление receipt с точным source SHA, без потери старых
+номеров/registry identity. Источник нового демо - отдельная копия принятого saved
+workspace, его прежние решения не сбрасываются. Фактические build/path/запуски и
+проверка после доставки фиксируются в PR. Старые артефакты не перезаписываются.
+
+**Baseline последнего завершённого общего111 не меняется:**
+**2f879527f7cb45cf0b029ad42ca7ff81c561e4fc**. После него фактические рабочие
+112/**0bd550d8880f01c34a16e0ec6520014230541ea8** (storage/editor/UI),
+114/**ac8c3c4e077598ee1245e9ed73a1b32f18f54617** (About/icon/artifact/launcher),
+116/**d8d56010450cb51d3febd580227e16a885e6e6c4** (exclude/undo/build allocator)
+дают актуальный main-счётчик **3**. Этот рабочий PR после возможного будущего
+разрешённого merge дал бы4, но **досрочное основание уже есть**: соединение
+коллектора с рабочими данными, lifecycle/backup/coverage и UI/Excel состояниями.
+Назначен [независимый общий аудит118](https://github.com/andreigkuznetsov/max-logistics-collector/issues/118)
+точного frozen candidate. Его план/PR-review не объявляются завершённым аудитом;
+новый baseline нельзя принять до полного отчёта и учёта достижимости checked SHA.
+Отдельное PR-review также обязательно. Крупный installable release не готовится.
+
+Новая ручная приёмка пользователем и отдельный живой MAX ещё не выполнены.
+Точные SHA, полный independent PR-review/audit, собственные проверки reviewer,
+ограничения, их фактический completed и реальные ссылки публикуются в PR.
+Merge/закрытие117/118 или многоэтапных задач этим заданием не разрешены.
+
 # Завершённая приёмка и регистрация разрешённого merge PR116 - 15.11.2026
 
 Пользователь принял **0f5413d7218e95da9ec0ab83a424bdf0b1afbac6**, версию

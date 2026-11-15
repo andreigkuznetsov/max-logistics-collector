@@ -51,7 +51,7 @@ def main(root=None):
         diag=root/'diagnostics';diag.mkdir(exist_ok=True)
         (diag/'last-launch.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
         return modules['offline_desktop'].main(['--workspace',str(root/'saved'),
-            '--ui-offset','+03:00','--edit-flights','--demo-label',label])
+            '--ui-offset','+03:00','--edit-flights','--synthetic-refresh-only','--demo-label',label])
     except Exception as error:
         print('Демо не запущено: '+str(error),file=sys.stderr)
         return 1
