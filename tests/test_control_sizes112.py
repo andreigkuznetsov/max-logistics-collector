@@ -7,7 +7,8 @@ from PySide6.QtCore import Qt,QPoint
 from PySide6.QtGui import QFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QAbstractSpinBox,QComboBox,QDialog,QLineEdit,
-    QPushButton,QDateEdit,QVBoxLayout,QWidget)
+    QPushButton,QDateEdit,QVBoxLayout,QWidget,QApplication,QStyle,
+    QStyleOptionFrame,QStyleOptionComboBox)
 from tests.test_offline_desktop import app
 from tests.test_terminal_desktop import terminal_window
 from tests.test_terminal_structure import structure_copy
@@ -42,6 +43,14 @@ def check_controls(dialog,expected_height=None):
             editor=c.lineEdit() if isinstance(c,(QComboBox,QAbstractSpinBox)) else c
             if editor:
                 assert editor.contentsRect().height()>=editor.fontMetrics().height()
+            if isinstance(c,QLineEdit):
+                option=QStyleOptionFrame();c.initStyleOption(option)
+                area=c.style().subElementRect(QStyle.SubElement.SE_LineEditContents,option,c)
+                assert area.height()>=c.fontMetrics().height()
+            elif isinstance(c,QComboBox):
+                option=QStyleOptionComboBox();c.initStyleOption(option)
+                area=c.style().subControlRect(QStyle.ComplexControl.CC_ComboBox,option,QStyle.SubControl.SC_ComboBoxEditField,c)
+                assert area.height()>=c.fontMetrics().height()
     return height
 
 
@@ -126,3 +135,42 @@ def test_native_large_font_controls_grow_without_fixed_height(app,font_scale,tmp
     assert height>=button.fontMetrics().height()+20
     assert d.grab().save(str(tmp_path/('font-'+str(font_scale)+'.png')))
     d.reject()
+
+
+@pytest.mark.parametrize('font_scale',[1.5,2])
+def test_real_directory_header_grows_with_startup_and_control_font(terminal_window,font_scale,tmp_path):
+    from max_logistics_collector.offline_desktop import make_window
+    from max_logistics_collector.terminal_desktop import make_directory_dialog
+    original,s=terminal_window;app=QApplication.instance();prior=QFont(app.font())
+    font=QFont(prior);font.setPointSizeF(prior.pointSizeF()*font_scale)
+    before=s.directory();decisions=s.store.flight_decision_snapshot()
+    for mode in ('startup','explicit'):
+        w=d=None
+        try:
+            app.setFont(font if mode=='startup' else prior)
+            w=make_window(s.projection(),s);exposed(w)
+            d=make_directory_dialog(w,s,lambda *_:pytest.fail('visual check must not save'));exposed(d)
+            if mode=='explicit':
+                for owner in (w,d):
+                    for c in owner.findChildren(QWidget):
+                        if isinstance(c,(QPushButton,QLineEdit,QComboBox,QAbstractSpinBox)):c.setFont(font)
+            for width in (1650,560,1650):
+                d.resize(width,900);QTest.qWait(40)
+                height=check_controls(d);assert height>36
+                assert check_controls(w)==height
+                kind=d.findChild(QComboBox,'directoryKind');search=d.findChild(QLineEdit,'terminalSearch')
+                assert kind.font().pointSizeF()==search.font().pointSizeF()==pytest.approx(font.pointSizeF())
+                assert d.grab().save(str(tmp_path/(mode+'-'+str(width)+'.png')))
+                close=d.findChild(QPushButton,'closeDirectory');box=d.findChild(QWidget,'directoryActions')
+                assert close.geometry().left()>box.geometry().right()
+                assert close.geometry().bottom()==d.height()-d.layout().contentsMargins().bottom()-1
+                table=d.findChild(__import__('PySide6.QtWidgets',fromlist=['QTableWidget']).QTableWidget,'terminalTable')
+                # At DPR1.5 plus a doubled font, Windows bounds the dialog to
+                # the available screen height. Keep full data rows reachable;
+                # the normal-font main-table check separately requires >300px.
+                assert table.viewport().height()>=2*table.rowHeight(0)
+        finally:
+            if d:d.reject()
+            if w:w.close()
+            app.setFont(prior)
+    assert s.directory()==before and s.store.flight_decision_snapshot()==decisions
