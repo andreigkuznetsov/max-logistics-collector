@@ -11,13 +11,17 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     dialog = QDialog(parent)
     dialog.setObjectName(('undoExclusionDialog' if undo else 'excludeFlightDialog') if exclude else
                          ('undoFlightDialog' if undo else 'correctFlightDialog'))
-    dialog.setWindowTitle(('Отменить исключение' if undo else 'Не является номером рейса') if exclude else
+    dialog.setWindowTitle(('Отменить исключение' if undo else 'Исключить из статистики') if exclude else
                           ('Отменить исправление' if undo else 'Исправить номер рейса'))
     dialog.resize(780, 680)
     layout = QVBoxLayout(dialog)
     label = QLabel('Дата сообщения: '+entry.message_date+' · '+entry.message_time)
+    label.setObjectName('messageDate')
     label.setTextFormat(Qt.TextFormat.PlainText)
     layout.addWidget(label)
+    author = QLabel('Автор: '+(entry.record.current_version.author_name or 'Автор неизвестен'))
+    author.setObjectName('messageAuthor'); author.setTextFormat(Qt.TextFormat.PlainText)
+    author.setWordWrap(True); layout.addWidget(author)
     text = QTextEdit(); text.setObjectName('originalText'); text.setReadOnly(True)
     text.setPlainText(entry.record.current_version.text or '')
     layout.addWidget(text, 1)
@@ -36,11 +40,11 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     layout.addLayout(source_buttons)
     candidate = None
     if exclude:
-        layout.addWidget(QLabel('Предполагаемый номер в исходном тексте'))
-        candidate = QLineEdit('; '.join(entry.fragments)); candidate.setObjectName('candidateNumber')
+        layout.addWidget(QLabel('Номер рейса или распознанный кандидат'))
+        candidate = QLineEdit(entry.number_text); candidate.setObjectName('candidateNumber')
         candidate.setReadOnly(True); layout.addWidget(candidate)
         note = QLabel(('После отмены прежнее решение будет проверено по текущей версии, дате и справочнику.'
-                       if undo else 'Подтвердите: эта запись не является номером рейса. Сообщение и история сохраняются.'))
+                       if undo else 'Сообщение будет исключено из статистики. Исходный текст и история сохранятся. Исключение можно отменить'))
         number = None
     elif undo:
         note = QLabel('Текущее исправление: '+entry.correction['number']+
@@ -57,7 +61,7 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
         number.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         layout.addWidget(QLabel('Номер рейса · ДДММ + два кода терминалов + цифровой суффикс'))
         layout.addWidget(number)
-    note.setTextFormat(Qt.TextFormat.PlainText); note.setWordWrap(True)
+    note.setObjectName('decisionExplanation'); note.setTextFormat(Qt.TextFormat.PlainText); note.setWordWrap(True)
     layout.addWidget(note)
     layout.addWidget(QLabel('Причина · обязательно, максимум 255 символов'))
     reason = QLineEdit(); reason.setObjectName('decisionReason')

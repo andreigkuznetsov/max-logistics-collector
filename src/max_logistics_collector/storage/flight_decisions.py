@@ -124,17 +124,12 @@ def _exclude_eligible(record, previous, codes, ui_offset):
     original = classify([record], codes, ui_offset=ui_offset)
     if original.not_included:
         raise DecisionError('В текущем собственном тексте нет кандидата для ручного исключения.')
-    if original.accepted:
-        raise DecisionError('Корректный рейс нельзя исключить этой командой.')
     if previous and previous['source_revision'] == record.current_version.revision:
         if decision_kind(previous) == 'exclude':
             raise DecisionError('Сообщение уже исключено. Сначала отмените исключение.')
-        try:
-            checked_number(record, previous['number'], codes, ui_offset)
-        except DecisionError:
-            pass
-        else:
-            raise DecisionError('Запись уже принята по исправлению. Сначала отмените его.')
+    # Exclusion is a message decision, independent of whether its flight number
+    # is valid. _append keeps the previous correction in before; undo restores
+    # that same decision and the projection revalidates its current basis.
 
 
 def validate(store):

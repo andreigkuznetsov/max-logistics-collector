@@ -13,9 +13,12 @@ from max_logistics_collector.about_dialog import make_about_dialog
 
 
 @pytest.mark.skipif(sys.platform!='win32',reason='Native Windows Qt build label')
-def test_about_displays_artifact_calendar_build_without_technical_sha(app,monkeypatch):
+def test_about_displays_artifact_calendar_build_without_technical_sha(app,monkeypatch,tmp_path):
     root=Path(__file__).resolve().parents[1]
-    value=runpy.run_path(str(root/'tools/prepare_app_artifact.py'))['build_identity'](root)
+    builder=runpy.run_path(str(root/'tools/prepare_app_artifact.py'))
+    import build_registry
+    registry=tmp_path/'registry.sqlite3';build_registry.initialize_registry(registry)
+    value=builder['build_identity'](root,registry=registry)
     original=app_identity.resource_bytes
     monkeypatch.setattr(app_identity,'resource_bytes',lambda name:json.dumps(value).encode() if name==app_identity.BUILD_RESOURCE else original(name))
     parent=QWidget();parent.show()

@@ -170,7 +170,7 @@ def test_correction101_and_exclusion_do_not_replace_each_other(exclusion_window,
     modal_click(w.correct_button,correct)
     accepted=select(w,'LOWER',0)
     assert accepted.number_text=='0311ROVMOI1'
-    assert not w.exclude_button.isEnabled() and not w.exclude_button.isVisible()
+    assert w.exclude_button.isEnabled() and w.exclude_button.isVisible()
     select(w,'YEAR',1)
     def exclude(d):
         reason=d.findChild(QLineEdit,'decisionReason');type_text(reason,'Not a flight')
