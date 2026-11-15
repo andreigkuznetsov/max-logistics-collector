@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from prepare_app_artifact import export_artifact,git
+from prepare_app_artifact import build_identity,_export_issued,git
 
 
 def shortcut(root,python,label):
@@ -27,13 +27,15 @@ def shortcut(root,python,label):
                    check=True,creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def prepare_demo(repo,source_workspace,output,python):
+def prepare_demo(repo,source_workspace,output,python,*,registry=None):
     repo=Path(repo).resolve(strict=True);source_workspace=Path(source_workspace).resolve(strict=True)
     output=Path(output).absolute();python=Path(python).resolve(strict=True)
     if sys.platform!='win32':raise ValueError('Ярлык демо подготавливается на Windows')
     if output.exists():raise FileExistsError('Новое демо не перезаписывает существующую папку')
     if git(repo,'diff','HEAD','--name-only','--','src','tools','pyproject.toml').strip():
         raise ValueError('Подготовка демо требует зафиксированных исходников и инструментов')
+    identity=build_identity(repo,registry=registry)
+    output=Path(str(output).replace('{version}',identity['version']).replace('{build}',identity['build']))
     # Import backend only for a new registered copy; the source database is not opened for writing.
     sys.path.insert(0,str(repo/'src'))
     from max_logistics_collector.private_files import private_directory
@@ -42,7 +44,7 @@ def prepare_demo(repo,source_workspace,output,python):
     output=outside(output)
     if output.is_relative_to(source_workspace):raise ValueError('Новое демо должно находиться отдельно от источника')
     private_directory(output,exclusive=True)
-    manifest=export_artifact(repo,output/'runtime')
+    manifest=_export_issued(repo,output/'runtime',identity)
     create_copy(source_workspace/'messages.sqlite3',output/'saved')
     label=PRODUCT_NAME+' - '+manifest['version']+' - сборка '+manifest['build']
     manifest['demo_label']='Демо - '+PRODUCT_NAME
@@ -63,8 +65,9 @@ def main(argv=None):
     parser.add_argument('--source-workspace',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--python',type=Path,default=Path(sys.executable))
+    parser.add_argument('--build-registry',type=Path)
     args=parser.parse_args(argv)
-    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python),ensure_ascii=False))
+    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry),ensure_ascii=False))
     return 0
 
 

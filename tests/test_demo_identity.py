@@ -3,6 +3,7 @@ from pathlib import Path
 from hashlib import sha256
 import json,os
 import pytest
+import runpy
 from tests.test_demo_launcher import fixture,run
 
 
@@ -11,9 +12,10 @@ def prepared(tmp_path):
     source=Path(__file__).resolve().parents[1]/'src/max_logistics_collector/app_identity.py'
     (package/'app_identity.py').write_bytes(source.read_bytes())
     data=package/'data';data.mkdir()
-    value=dict(schema_version=2,version='0.1.0',build='2026.11.15.1',
-               build_date='2026-11-15',build_sequence=1,
-               source_commit='a'*40,revision_count=7)
+    runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/prepare_app_artifact.py'))
+    import build_registry
+    registry=tmp_path/'registry.sqlite3';build_registry.initialize_registry(registry)
+    value=build_registry.allocate_build(registry,dict(version='0.1.0',source_commit='a'*40,revision_count=7))
     (data/'application-build.json').write_text(json.dumps(value),encoding='utf8')
     m=json.loads((root/'runtime-manifest.json').read_text(encoding='utf8'))
     m.update(version=value['version'],build=value['build'])

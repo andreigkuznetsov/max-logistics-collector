@@ -1,11 +1,12 @@
 """Public identity; version comes from project metadata, build from the artifact."""
 from dataclasses import dataclass
-from datetime import date
+from datetime import date,datetime,timezone
 from importlib import metadata,resources
 import json
 from pathlib import Path
 import re
 import tomllib
+from uuid import UUID
 
 PRODUCT_NAME='Контроль качества загрузки'
 AUTHOR='Андрей Кузнецов'
@@ -14,6 +15,7 @@ TELEGRAM_URL='https://t.me/andreikuzn'
 DESCRIPTION='Сбор сообщений и подготовка статистических отчётов из MAX чата «Некачественная загрузка».'
 WINDOWS_APP_ID='MaxLogisticsCollector.LoadingQuality'
 BUILD_RESOURCE='data/application-build.json'
+BUILD_SCHEMA_VERSIONS=(2,3)
 
 
 @dataclass(frozen=True)
@@ -47,10 +49,20 @@ def load_identity():
         version=value['version'];build=value['build'];commit=value['source_commit']
         count=value['revision_count'];sequence=value['build_sequence']
         day=value['build_date']
-        if type(value['schema_version']) is not int or value['schema_version']!=2 or not isinstance(version,str) or not version.strip():raise ValueError()
+        schema=value['schema_version']
+        if type(schema) is not int or schema not in BUILD_SCHEMA_VERSIONS or not isinstance(version,str) or not version.strip():raise ValueError()
         if not isinstance(commit,str) or not re.fullmatch('[0-9a-f]{40}',commit):raise ValueError()
         if not isinstance(day,str) or date.fromisoformat(day).isoformat()!=day:raise ValueError()
-        if type(count) is not int or count<1 or type(sequence) is not int or not 1<=sequence<=count:raise ValueError()
+        if type(count) is not int or count<1 or type(sequence) is not int or sequence<1:raise ValueError()
+        if schema==2 and sequence>count:raise ValueError()
+        if schema==3:
+            for field in ('registry_id','allocation_id'):
+                identifier=value[field]
+                if not isinstance(identifier,str) or str(UUID(identifier))!=identifier:raise ValueError()
+            assigned=value['assigned_at']
+            if not isinstance(assigned,str) or not assigned.endswith('Z'):raise ValueError()
+            moment=datetime.fromisoformat(assigned)
+            if moment.utcoffset()!=timezone.utc.utcoffset(moment) or moment.date().isoformat()!=day:raise ValueError()
         if build!=f'{day.replace("-",".")}.{sequence}':raise ValueError()
         return Identity(version,build,commit)
     except (ValueError,KeyError,TypeError):
