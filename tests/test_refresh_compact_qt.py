@@ -170,3 +170,27 @@ def test_native_prebackup_creation_failure_does_not_start_source_or_mutate_histo
     assert 'Обновление сообщений не запускалось' in result(d)
     assert not d.findChild(QLabel,'refreshRequestError').isVisible()
     d.reject()
+
+
+def test_native_auto_grow_near_bottom_keeps_whole_frame_and_global_buttons_on_screen(app):
+    from PySide6.QtCore import QRect
+    old=R(1,'01','03');current=R(2,'04','06')
+    d=dialog([old]);d.show();app.processEvents()
+    available=d.screen().availableGeometry()
+    d.move(available.left()+20,available.bottom()-d.frameGeometry().height()+1);app.processEvents()
+    assert available.contains(d.frameGeometry())
+    d.begin(Event());value=RefreshResult('incomplete',P,((P.requested_from,P.requested_to),),{'inserted':1},run_id=2)
+    d.finish(value,[old,current],dict(state='backup_required',unbacked_run_ids=(2,)));app.processEvents()
+    assert available.contains(d.frameGeometry())
+    for name in ('startMessageRefresh','cancelMessageRefresh'):
+        button=d.findChild(QPushButton,name)
+        assert available.contains(QRect(button.mapToGlobal(QPoint()),button.size()))
+    d.reject()
+
+
+def test_screen_offset_supports_negative_desktop_coordinates():
+    from PySide6.QtCore import QRect
+    from max_logistics_collector.refresh_dialog import _screen_offset
+    assert _screen_offset(QRect(-200,800,660,577),QRect(-1920,0,1920,1040))==(-460,-337)
+    assert _screen_offset(QRect(-1900,20,660,315),QRect(-1920,0,1920,1040))==(0,0)
+    assert _screen_offset(QRect(20,-50,660,315),QRect(0,-1040,1920,1040))==(0,-265)

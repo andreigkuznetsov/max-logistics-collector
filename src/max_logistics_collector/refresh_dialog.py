@@ -8,8 +8,15 @@ from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
 
+def _screen_offset(frame,available):
+    """Frame-relative correction, including screens left/above the primary one."""
+    x=max(available.left(),min(frame.left(),available.right()-frame.width()+1))
+    y=max(available.top(),min(frame.top(),available.bottom()-frame.height()+1))
+    return x-frame.left(),y-frame.top()
+
+
 def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None,can_start=True):
-    from PySide6.QtCore import QDate,QTimer,Qt
+    from PySide6.QtCore import QDate,QTimer,Qt,QPoint
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
         QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy)
     class Dialog(QDialog):
@@ -144,7 +151,9 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         height+=buttons.sizeHint().height()+outer.contentsMargins().top()+outer.contentsMargins().bottom()+outer.spacing()+12
         if not grow_only:height=min(height,420)
         else:height=max(dialog.height(),height)
-        dialog.resize(dialog.width(),min(max(260,height),available.height()-60))
+        dialog.resize(min(dialog.width(),available.width()-40),min(max(260,height),available.height()-60))
+        dx,dy=_screen_offset(dialog.frameGeometry(),available)
+        if dx or dy:dialog.move(dialog.pos()+QPoint(dx,dy))
     screen=parent.screen() if parent else dialog.screen();available=screen.availableGeometry()
     dialog.resize(min(660,available.width()-40),min(420,available.height()-60))
     QTimer.singleShot(0,fit_height)
