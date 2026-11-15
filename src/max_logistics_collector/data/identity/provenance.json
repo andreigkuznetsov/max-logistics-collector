@@ -1,0 +1,103 @@
+{
+  "source_archive": "loading-quality-logo-final.zip",
+  "archive_sha256": "6afc60a76c3a7ccf1cf08a5ea087e938067625bb2562c440676fe0ce5b3828ea",
+  "files": {
+    "app.ico": {
+      "sha256": "b73d7207bee58fef234329d0048dfa8276a578a103f1f864951e6e7c9364ca4e",
+      "bytes": 134626,
+      "sizes": [
+        [
+          256,
+          256
+        ],
+        [
+          128,
+          128
+        ],
+        [
+          64,
+          64
+        ],
+        [
+          48,
+          48
+        ],
+        [
+          32,
+          32
+        ],
+        [
+          24,
+          24
+        ],
+        [
+          16,
+          16
+        ]
+      ]
+    },
+    "logo-256.png": {
+      "sha256": "588d8b8a98179c06c102711cd86786b8c49497819d3084c52c047e0bf023508e",
+      "bytes": 32707,
+      "width": 256,
+      "height": 256,
+      "png_color_type": 6
+    },
+    "logo-16.png": {
+      "sha256": "fdfe195da1ffdc3d8a89f5c9b1fc5863c0b093c100e47f8e493d1c8a7de8498f",
+      "bytes": 1124,
+      "width": 16,
+      "height": 16,
+      "png_color_type": 3
+    },
+    "logo-64.png": {
+      "sha256": "0ed7d3db18f89c03fbb23fcbb9cf5e1310ad02441ee7509c62879f676f71e953",
+      "bytes": 4187,
+      "width": 64,
+      "height": 64,
+      "png_color_type": 6
+    },
+    "logo-32.png": {
+      "sha256": "19e7ebd2a9fd3bd106aced9531688673158c30920dfbc6bc74b289f7a3ed3941",
+      "bytes": 1824,
+      "width": 32,
+      "height": 32,
+      "png_color_type": 6
+    },
+    "logo-48.png": {
+      "sha256": "4a4b421f02b9e0f36613c064bc11f2526dd03af29002d52298b4732b88872428",
+      "bytes": 2887,
+      "width": 48,
+      "height": 48,
+      "png_color_type": 6
+    },
+    "logo-128.png": {
+      "sha256": "6cb9e55db49f027f4f5c914a62e507b3013d2622bd21582c53f643bdcb4c9e6e",
+      "bytes": 11046,
+      "width": 128,
+      "height": 128,
+      "png_color_type": 6
+    },
+    "logo-master.png": {
+      "sha256": "cf41c12373cda9e302af76127b2b41c62f433879966ab0ee1be63615e1520c47",
+      "bytes": 782356,
+      "width": 1254,
+      "height": 1254,
+      "png_color_type": 6
+    },
+    "logo-24.png": {
+      "sha256": "b409afa84d09e76562c1997303a204721a59ee9616964749604f2dcc38a46c0d",
+      "bytes": 1317,
+      "width": 24,
+      "height": 24,
+      "png_color_type": 6
+    },
+    "logo-512.png": {
+      "sha256": "42a123469a3dc5679acd9b1bfbce4949ffcb235cc6cc9aed0ebe1b8f377ace8b",
+      "bytes": 107827,
+      "width": 512,
+      "height": 512,
+      "png_color_type": 6
+    }
+  }
+}

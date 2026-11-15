@@ -33,6 +33,8 @@ def display_time(version,offset):
 
 
 def make_window(session,*,display_offset='+03:00'):
+    from .application_ui import configure_application,about_button
+    configure_application()
     from PySide6.QtCore import Qt,QUrl
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,
@@ -46,7 +48,9 @@ def make_window(session,*,display_offset='+03:00'):
             super().__init__();self.setObjectName('caseDesktop');self.setWindowTitle('MAX · Сохранённые сообщения и случаи');self.resize(1530,960)
             self.session=session;self.pending=None;self._busy=False
             root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root);layout.setContentsMargins(24,18,24,16);layout.setSpacing(12)
-            title=QLabel('Сообщения и случаи');title.setObjectName('title');layout.addWidget(title)
+            title=QLabel('Сообщения и случаи');title.setObjectName('title')
+            heading=QHBoxLayout();heading.addWidget(title);heading.addStretch()
+            self.about_button=about_button(self);heading.addWidget(self.about_button);layout.addLayout(heading)
             note=QLabel('Рабочая копия сохранённых данных. Ручной слой случаев; автоматический подсчёт нарушений по R03 ещё не реализован.')
             note.setWordWrap(True);layout.addWidget(note)
             self.search=QLineEdit();self.search.setPlaceholderText('Поиск по тексту, автору, номеру рейса или случаю');self.search.setObjectName('search');layout.addWidget(self.search)
@@ -233,6 +237,8 @@ def main(argv=None):
         from PySide6.QtWidgets import QApplication
         if args.copy_from:create_copy(args.copy_from,args.workspace)
         with DesktopSession(args.workspace,enable_cases=args.enable_cases,verification=args.verification,verification_sha256=args.verification_sha256) as session:
+            from .application_ui import configure_process_identity
+            configure_process_identity()
             app=QApplication.instance() or QApplication(sys.argv[:1]);window=make_window(session,display_offset=args.display_offset);window.show()
             return app.exec()
     except ImportError:

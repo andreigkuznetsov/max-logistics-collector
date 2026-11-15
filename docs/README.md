@@ -1,5 +1,7 @@
 # Техническая документация
 
+[О программе, версия/сборка, PNG/ICO и подготовка отдельного демо](application-identity.md).
+
 Актуальная навигация после упрощения MVP 12.11.2026:
 [единственные требования R01–R22](analytics-reporting-requirements.md#требования-mvp),
 [матрица разрывов](mvp-requirements-status.md), [короткий план/открытые задачи](integration-plan.md).

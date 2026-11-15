@@ -1,0 +1,71 @@
+"""Prepare a new private offline demo, immutable identity and Windows shortcut."""
+import argparse
+import base64
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from prepare_app_artifact import export_artifact,git
+
+
+def shortcut(root,python,label):
+    pythonw=python.with_name('pythonw.exe')
+    if not pythonw.is_file():raise ValueError('Рядом с Python нет pythonw.exe для ярлыка')
+    icon=root/'runtime/src/max_logistics_collector/data/identity/app.ico'
+    if not icon.is_file():raise ValueError('В артефакте нет app.ico')
+    def literal(value):return "'"+str(value).replace("'","''")+"'"
+    arguments=subprocess.list2cmdline(['-I','-B',str(root/'runtime/launch-demo.py')])
+    script=("$ErrorActionPreference='Stop';$shell=New-Object -ComObject WScript.Shell;"
+        '$link=$shell.CreateShortcut('+literal(root/(label+'.lnk'))+');'
+        '$link.TargetPath='+literal(pythonw)+';$link.Arguments='+literal(arguments)+';'
+        '$link.WorkingDirectory='+literal(root)+';$link.IconLocation='+literal(str(icon)+',0')+';'
+        '$link.Description='+literal(label)+';$link.Save()')
+    encoded=base64.b64encode(script.encode('utf-16le')).decode('ascii')
+    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-EncodedCommand',encoded],
+                   check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def prepare_demo(repo,source_workspace,output,python):
+    repo=Path(repo).resolve(strict=True);source_workspace=Path(source_workspace).resolve(strict=True)
+    output=Path(output).absolute();python=Path(python).resolve(strict=True)
+    if sys.platform!='win32':raise ValueError('Ярлык демо подготавливается на Windows')
+    if output.exists():raise FileExistsError('Новое демо не перезаписывает существующую папку')
+    if git(repo,'diff','HEAD','--name-only','--','src','tools','pyproject.toml').strip():
+        raise ValueError('Подготовка демо требует зафиксированных исходников и инструментов')
+    # Import backend only for a new registered copy; the source database is not opened for writing.
+    sys.path.insert(0,str(repo/'src'))
+    from max_logistics_collector.private_files import private_directory
+    from max_logistics_collector.desktop_workspace import create_copy,outside
+    from max_logistics_collector.app_identity import PRODUCT_NAME
+    output=outside(output)
+    if output.is_relative_to(source_workspace):raise ValueError('Новое демо должно находиться отдельно от источника')
+    private_directory(output,exclusive=True)
+    manifest=export_artifact(repo,output/'runtime')
+    create_copy(source_workspace/'messages.sqlite3',output/'saved')
+    label=PRODUCT_NAME+' - '+manifest['version']+' - сборка '+manifest['build']
+    manifest['demo_label']='Демо - '+PRODUCT_NAME
+    (output/'runtime-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+    command=('@echo off\r\nchcp 65001 >nul\r\nsetlocal DisableDelayedExpansion\r\n'
+        'pushd "%~dp0"\r\nif errorlevel 1 exit /b 1\r\n"'+str(python).replace('%','%%')+
+        '" -I -B "%~dp0runtime\\launch-demo.py"\r\nset "DEMO_EXIT=%ERRORLEVEL%"\r\n'
+        'popd\r\nif not "%DEMO_EXIT%"=="0" pause\r\nexit /b %DEMO_EXIT%\r\n')
+    (output/'start-demo.cmd').write_bytes(command.encode('utf8'))
+    shortcut(output,python,label)
+    return dict(root=str(output),version=manifest['version'],build=manifest['build'],
+                source_commit=manifest['runtime_sha'],shortcut=str(output/(label+'.lnk')),cmd=str(output/'start-demo.cmd'))
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo',type=Path,default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--source-workspace',type=Path,required=True)
+    parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--python',type=Path,default=Path(sys.executable))
+    args=parser.parse_args(argv)
+    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python),ensure_ascii=False))
+    return 0
+
+
+if __name__=='__main__':raise SystemExit(main())

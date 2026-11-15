@@ -7,6 +7,8 @@ from .desktop_style import CONTROL_STYLE
 
 
 def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None):
+    from .application_ui import configure_application,about_button,header_actions
+    configure_application()
     from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
     from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence
     from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -68,14 +70,15 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             heading.addWidget(title); heading.addStretch()
             self.catalog_button=QPushButton('Справочник терминалов')
             self.catalog_button.setObjectName('openTerminalDirectory')
-            heading.addWidget(self.catalog_button)
             self.export_button=QPushButton('Выгрузить Excel');self.export_button.setObjectName('exportExcel')
             self.export_button.setToolTip('Период по дате рейса или весь сохранённый набор; поиск и вкладка не ограничивают выгрузку')
             loader=controller.saved_snapshot if controller else snapshot_loader
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory))
-            heading.addWidget(self.export_button);layout.addLayout(heading)
+            self.about_button=about_button(self)
+            heading.addWidget(header_actions((self.catalog_button,self.export_button,self.about_button)))
+            layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
             self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + len(projection.excluded) + projection.not_included} · '
@@ -366,6 +369,8 @@ def main(argv=None):
         else:
             saved = read_saved(args.workspace)
             projection = project_snapshot(saved,ui_offset=args.ui_offset)
+        from .application_ui import configure_process_identity
+        configure_process_identity()
         app = QApplication.instance() or QApplication(sys.argv[:1])
         window = make_window(projection, controller, directory=saved.directory if controller is None else None,
             snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace)
