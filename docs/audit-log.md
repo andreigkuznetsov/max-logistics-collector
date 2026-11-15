@@ -1,3 +1,49 @@
+# Общий аудит118 положительно завершён; кандидат117 - 15.11.2026
+
+Положительный exact checked candidate:
+**a67f17982a98d3d40a581dd2c4a98907b41cd306**.
+[Полный итог общего118](https://github.com/andreigkuznetsov/max-logistics-collector/issues/118#issuecomment-6896331679)
+выполнил независимый **/root/refresh118_audit**, completed. Это завершение
+полного118-файлового системного охвата e209 с exact-map follow-up1866/a67,
+не PR-onlyreview. Собственные3адресныхPASS a67 включают настоящий extra SQLite
+operation/uncertain-close ExceptionGroup, retained gate/pending/explicit retry_close,
+safe inspection и public escaped/typed/legacy B5. Прежние23PASS e209 и5PASS1866
+сохраняют свои SHA/ограничения; ни один не объявлен новым полным прогономa67.
+
+Все три замечания S118-BACKUP-FRESHNESS, S118-TYPED-RECEIPT и
+S118-CLEANUP-GROUP закрыты независимой перепроверкой, новых подтверждённых нет.
+Исходные отрицательные отчёты ниже остаются неизменной историей.
+[Положительное PR-review exacta67](https://github.com/andreigkuznetsov/max-logistics-collector/pull/119#issuecomment-6896302639)
+отдельно выполнил **/root/refresh117_review**, completed,2новыхсобственныхPASS.
+Авторские49уникальных адресныхPASS отделены от проверок обоих независимых агентов.
+Дальнейшая регистрация этого результата меняет только документацию; её точный
+head и применимость source review фиксируются отдельной статической перепроверкой.
+
+[Единая фактическая запись117/119](https://github.com/andreigkuznetsov/max-logistics-collector/pull/119#issuecomment-6896326380)
+содержит точный итоговый head/ссылки на review, а после доставки дополняется
+действительными version/build/path/actual .lnk/CMD и сохранностью. На момент
+регистрации source audit новое демо не выпускалось, ручной приёмки пользователя
+и живого MAX не было. Эти результаты не приписываются независимым reviewer.
+
+**Точка118 - exactcheckeda67, не дата публикации/build/merge.** Пока кандидат не
+достижим из main, достижимый положительный111 baseline остаётся
+**2f879527f7cb45cf0b029ad42ca7ff81c561e4fc**. Свежая main
+**d8d56010450cb51d3febd580227e16a885e6e6c4** содержит после него рабочие
+112/**0bd550d8880f01c34a16e0ec6520014230541ea8**,
+114/**ac8c3c4e077598ee1245e9ed73a1b32f18f54617**,
+116/**d8d56010450cb51d3febd580227e16a885e6e6c4**: main-счётчик **3**.
+Досрочное основание интеграции collector/managed рабочей копии/backup/coverage/
+UI/Excel покрыто118. Перед будущим отдельно разрешённым merge119 проверить
+новые main commits, reachability checked118, точный merge tree/parents и учёт:
+сам рабочий merge после checkedcommit не исчезает из следующего интервала.
+Эта запись не обнуляет main историю и не является разрешением merge/Issueclose.
+
+Ограничения118/111 сохраняются: synthetic/localHTML/nativeQt свидетельства
+различаются, реальный DOM-MAX/авторизация/полнота истории,83, Server/RDP/allDPI/
+power-loss не объявляются проверенными. Старые файлы/профили/демо/БД/решения/книги/
+docs.zip и предыдущие rows общего registry сохраняются. Расписание/трей/фоновой
+режим приложения не реализованы.117/118/119 остаются открыты до отдельного решения.
+
 # Адресные границы JSON/cleanup после перепроверки1866 - 15.11.2026
 
 На **1866f33466d3bab94a26112cfa9a89199c453ad4** независимый
