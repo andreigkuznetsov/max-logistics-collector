@@ -9,6 +9,40 @@ from max_logistics_collector.synthetic_demo import prepare_workspace
 from max_logistics_collector.desktop_workspace import create_copy
 
 
+def test_prepared_runtime_inspects_without_browser_from_foreign_directory(tmp_path):
+    """Exercise exported launcher and the complete browser-workspace contract."""
+    import json,os,subprocess
+    from dataclasses import asdict
+    from prepare_refresh_stand import prepare,REPO
+    from max_logistics_collector.history_probe import prepare as prepare_browser
+    from max_logistics_collector.max_browser import DomContract
+    source=prepare_workspace(tmp_path/'source')
+    original=(source/'messages.sqlite3').read_bytes()
+    browser=tmp_path/'browser-source';prepare_browser(browser)
+    (browser/'browser-profile/Local State').write_bytes(b'synthetic-profile-not-authorization')
+    contract=DomContract('.history','.message','.day','.own','.clock',None,
+        r'https://max\.ru/c/(?P<chat>[^/]+)/(?P<message>[^/]+)',chat_title='#title',calendar_year=2026)
+    (browser/'dom-contract.json').write_text(json.dumps(dict(format=1,**asdict(contract))),encoding='utf8')
+    config=dict(chat_id='SYNTHETIC-CHAT-V1',chat_title='Некачественная загрузка',
+        chat_url='https://web.max.ru/c/SYNTHETIC-CHAT-V1',ui_offset='+03:00',dom_contract=str(browser/'dom-contract.json'))
+    (browser/'config.json').write_text(json.dumps(config,ensure_ascii=False),encoding='utf8')
+    root=tmp_path/'stand';browsers=tmp_path/'unused-browsers';browsers.mkdir()
+    value=prepare(REPO,root,source/'messages.sqlite3',browser,Path(sys.executable),browsers=browsers,
+        expected=dict(messages=24,versions=24,active=2))
+    foreign=tmp_path/'foreign';foreign.mkdir()
+    env=dict(os.environ,PATH=str(Path(os.environ['SystemRoot'])/'System32'),PYTHONUTF8='1')
+    result=subprocess.run(['cmd.exe','/d','/c',str(root/'diagnostic.cmd'),'inspect'],cwd=foreign,
+        env=env,capture_output=True,text=True,encoding='utf8',timeout=15)
+    assert result.returncode==0,result.stderr
+    inspected=json.loads(result.stdout)
+    assert inspected['source_commit']==value['source_commit'] and inspected['live_started'] is False
+    assert inspected['limits']==dict(seconds=300,scrolls=8,unique=40,copies=50)
+    assert (root/'browser/reports').is_dir() and not (root/'live-attempt.json').exists()
+    assert not list((root/'attempts').iterdir())
+    assert (source/'messages.sqlite3').read_bytes()==original
+    assert (browser/'browser-profile/Local State').read_bytes()==b'synthetic-profile-not-authorization'
+
+
 def fake_profile(tmp_path):
     source=tmp_path/'profile';private_directory(source,exclusive=True)
     private_directory(source/'empty',exclusive=True)

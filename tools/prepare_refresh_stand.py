@@ -110,6 +110,7 @@ def prepare(repo,root,source,browser_workspace,python,*,browsers,expected=None):
     if before!=copied:raise ValueError('copy_rows_not_equal')
     private_directory(root/'browser',exclusive=True)
     profile=copy_profile(browser_workspace/'browser-profile',root/'browser/browser-profile')
+    private_directory(root/'browser/reports',exclusive=True)
     write_json(root/'browser/probe-workspace.json',dict(format=1,purpose='history-probe'))
     shutil.copy2(browser_workspace/'dom-contract.json',root/'browser/dom-contract.json')
     cfg['dom_contract']=str(root/'browser/dom-contract.json');write_json(root/'browser/config.json',cfg)
