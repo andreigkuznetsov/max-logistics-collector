@@ -3,6 +3,7 @@ from pathlib import Path
 from datetime import timedelta
 from hashlib import sha256
 import json
+import pytest
 
 from max_logistics_collector.message_refresh import execute,Batch,retry_backup
 from max_logistics_collector.refresh_state import MARKER,ZONE_NAME,receipt,confirmed,summarize,freshness_rows
@@ -90,9 +91,16 @@ def test_r2_public_reopen_and_b5_reject_all_incompatible_typed_outcomes(saved):
         ('succeeded','complete',reason('success',errors=['not completed'])),
         ('succeeded','complete',reason('running')),
         ('succeeded','complete','{"format":"message-refresh\\u002f1",'),
+        ('succeeded','complete','{"format":"message\\u002drefresh/1",'),
+        ('succeeded','complete','{"format":"\\u006dessage-refresh/1",'),
+        ('succeeded','complete','{"format":["message\\u002drefresh/2"]}'),
+        ('succeeded','complete','[{"format":"message\\u002drefresh/1"}]'),
+        ('succeeded','complete','{"checked":'),
         ('succeeded','complete',reason('success',format='message-refresh/2').replace('message-refresh/2','message-refresh\\u002f2')),
         ('succeeded','partial',reason('success')),
         ('failed','partial',reason('incomplete',errors=['failed']))]
+    missing=json.loads(reason());del missing['format']
+    bad.append(('succeeded','complete',json.dumps(missing)))
     ids=[]
     with DesktopSession(saved) as session:
         for status,coverage,value in bad:
@@ -106,8 +114,9 @@ def test_r2_public_reopen_and_b5_reject_all_incompatible_typed_outcomes(saved):
         plan=CollectionSession(session.store).plan_recollection(SCOPE,'browser',P,timedelta(days=10))
         assert plan.gaps==(P,)
         legacy=RunScope('max','max_link','LEGACY-COMPLETE')
-        run=session.store.start_run(legacy,'browser',P);session.store.finish_run(run,'succeeded','complete','legacy positive evidence')
-        assert confirmed(session.store.get_run(run))==((P.requested_from,P.requested_to),)
+        for explanation in ('legacy positive evidence',json.dumps(dict(basis='free-form legacy reason',bounds=['lower','upper'])),json.dumps(dict(format='legacy-evidence/1',basis='untyped evidence')),json.dumps(['legacy','positive evidence'])):
+            run=session.store.start_run(legacy,'browser',P);session.store.finish_run(run,'succeeded','complete',explanation)
+            assert confirmed(session.store.get_run(run))==((P.requested_from,P.requested_to),)
         partial=RunScope('max','max_link','EXACT-PARTIAL')
         half=P.requested_from+(P.requested_to-P.requested_from)/2
         for result,pair in [('error',(P.requested_from,half)),('cancelled',(half,P.requested_to))]:
@@ -116,6 +125,29 @@ def test_r2_public_reopen_and_b5_reject_all_incompatible_typed_outcomes(saved):
             session.store.finish_run(run,'failed','partial',value,'synthetic_stop')
             assert confirmed(session.store.get_run(run))==(pair,)
         assert not CollectionSession(session.store).plan_recollection(partial,'browser',P,timedelta(days=10)).gaps
+
+
+def test_cleanup_direct_and_nested_groups_propagate_instead_of_snapshot_unknown(saved,monkeypatch):
+    from max_logistics_collector.collection_workflow import CollectionError
+    from max_logistics_collector.managed import ManagedCleanupError
+    assert execute(saved,Script([Batch(checked=((P.requested_from,P.requested_to),))]),P).status=='success'
+    with CorrectionSession(saved) as session:
+        original=CollectionSession.backup_status
+        def fail(error):
+            def status(*a,**kw):raise error
+            return status
+        monkeypatch.setattr(CollectionSession,'backup_status',fail(CollectionError('safe catalog inspection error')))
+        unknown=session.saved_snapshot()
+        assert unknown.collection_backup['state']=='unknown'
+        assert 'Состояние итоговой резервной копии' in dict(prepare_export(unknown).sheets['О выгрузке'])
+        cleanup=ManagedCleanupError([OSError('synthetic uncertain close')])
+        grouped=ExceptionGroup('operation and nested cleanup',[StorageError('synthetic validation'),ExceptionGroup('nested',[cleanup])])
+        for error in (cleanup,grouped):
+            monkeypatch.setattr(CollectionSession,'backup_status',fail(error))
+            with pytest.raises(type(error)) as raised:session.saved_snapshot()
+            assert raised.value is error
+        monkeypatch.setattr(CollectionSession,'backup_status',original)
+        assert session.saved_snapshot().collection_backup['state']=='ready'
 
 
 def test_r1_native_reopened_ui_warns_and_blocks_new_update_until_backup_retry(app,saved,monkeypatch):

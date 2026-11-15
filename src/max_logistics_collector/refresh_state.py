@@ -72,15 +72,26 @@ def receipt(run):
         return None
 
 
+def legacy_reason(reason):
+    """Keep free-form legacy evidence, never reinterpret a broken typed shape."""
+    try:value=json.loads(reason)
+    except (ValueError,TypeError):
+        return not reason.lstrip().startswith(('{','[','"')) and 'message-refresh' not in reason
+    def typed(value):
+        if isinstance(value,dict):
+            if 'format' in value and (not isinstance(value['format'],str) or 'message-refresh' in value['format']):return True
+            if {'result','checked'}<=value.keys():return True
+            return any(typed(child) for child in value.values())
+        if isinstance(value,list):return any(typed(child) for child in value)
+        return isinstance(value,str) and 'message-refresh' in value
+    return not typed(value)
+
+
 def confirmed(run):
     if run.status == 'running' or run.requested_from is None:
         return ()
     if run.status == 'succeeded' and run.coverage_status == 'complete' and run.coverage_reason and run.coverage_reason.strip():
-        try:
-            decoded=json.loads(run.coverage_reason)
-            typed=isinstance(decoded,dict) and isinstance(decoded.get('format'),str) and decoded['format'].startswith('message-refresh/')
-        except (ValueError,TypeError):typed=False
-        if (typed or 'message-refresh' in run.coverage_reason) and receipt(run) is None:return ()
+        if receipt(run) is None and not legacy_reason(run.coverage_reason):return ()
         return ((run.requested_from, run.requested_to),)
     info = receipt(run)
     if info and run.coverage_status == 'partial':
@@ -175,13 +186,11 @@ def freshness_rows(runs, scope=None, *, backup_state=None):
 def with_backup_state(store,snapshot):
     """Same managed owning gate as the SQL snapshot; no file creation/recovery."""
     from dataclasses import asdict,replace
-    from .collection_workflow import CollectionSession
-    from .managed import ManagedCleanupError
+    from .collection_workflow import CollectionSession,CollectionError
     attempts=tuple(r for r in snapshot.collection_runs if receipt(r))
     if not attempts:return snapshot
     try:
         state=asdict(CollectionSession(store).backup_status(read_only=True))
-    except ManagedCleanupError:raise
-    except Exception:
+    except CollectionError:
         state=dict(state='unknown',unbacked_run_ids=tuple(r.id for r in attempts if r.status=='succeeded'),run_id=None)
     return replace(snapshot,collection_backup=state)

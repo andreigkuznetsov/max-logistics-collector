@@ -1,3 +1,27 @@
+# Адресные границы JSON/cleanup после перепроверки1866 - 15.11.2026
+
+На **1866f33466d3bab94a26112cfa9a89199c453ad4** независимый
+[PR follow-up](https://github.com/andreigkuznetsov/max-logistics-collector/pull/119#issuecomment-6896127325)
+подтвердил исправление R1 (2собственныхPASS), но residual typed JSON осталсяP2.
+[Общий118 follow-up](https://github.com/andreigkuznetsov/max-logistics-collector/issues/118#issuecomment-6896156375)
+самостоятельно дал5PASS/2productFAIL: escaped-family legacy fallback и новый
+S118-CLEANUP-GROUP. Оба reviewer completed, source1866 оставался frozen.
+Предыдущие положительные проверки не переименованы в новые executions.
+
+Исправление ограничено refresh_state, адресными tests/docs: malformed JSON-like
+не становитсяlegacy; валидная структура классифицируется после decode, включая
+escaped family/wrong format type/nested typed shape, без raw-substring fallback.
+Plain-text и нетипизированный корректный legacyJSON сохраняют прежний free-form
+контракт, исходные данные/причины не меняются. Безопасная обычная инспекция
+CollectionError даёт unknown; прямые/nested group cleanup передаются наружу,
+не превращая revoked/pending session в успешный snapshot.
+
+Авторские адресные public Store/reopen/B5 варианты и direct/group classification
+отделены от реальных extraSQLite connection/close fault проверок независимого
+аудитора. Нужен новый exact-SHA follow-up обоих проверяющих; до него положительный
+итог118 не заявлен.111/2f879527 и main3 остаются актуальными для достижимой main.
+Новая сборка ещё не назначалась, MAX/83/95/merge/Issueclose не выполняются.
+
 # Исправления первого независимого review/аудита118 - 15.11.2026
 
 Первый frozen candidate **e20944c8949ad1b09382f7955d4049751131c7d9** получил
