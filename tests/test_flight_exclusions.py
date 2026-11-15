@@ -78,8 +78,8 @@ def test_exclude_reopen_undo_reopen_retry_and_original_data(exclusion_copy):
     assert legacy(exclusion_copy/'messages.sqlite3')==old
 
 
-@pytest.mark.parametrize('name',['A','QUOTE_ONLY','EMPTY','DELETED'])
-def test_only_clarification_candidates_can_be_excluded(exclusion_copy,name):
+@pytest.mark.parametrize('name',['QUOTE_ONLY','EMPTY','DELETED'])
+def test_messages_without_current_own_candidates_cannot_be_excluded(exclusion_copy,name):
     with CorrectionSession(exclusion_copy) as session:
         record=session.store.get_message(key(name))
         with pytest.raises(DecisionError):
@@ -89,13 +89,17 @@ def test_only_clarification_candidates_can_be_excluded(exclusion_copy,name):
         partition(session)
 
 
-def test_no_simultaneous_correction_and_exclusion(exclusion_copy):
+def test_exclusion_preserves_correction_and_blocks_simultaneous_commands(exclusion_copy):
     with CorrectionSession(exclusion_copy) as session:
         original=entry(session,'LOWER')
         session.apply(original,'0311ROVMOI1','Confirmed',op())
         accepted=entry(session,'LOWER',True)
-        with pytest.raises(DecisionError,match='принята'):
-            session.exclude(accepted,'Wrong business reason',op())
+        session.exclude(accepted,'Служебное сообщение, не нарушение',op())
+        excluded=session.projection().excluded[0]
+        assert excluded.number_text=='0311ROVMOI1' and not excluded.correction
+        session.undo_exclusion(excluded,'Вернуть в статистику',op())
+        accepted=entry(session,'LOWER',True)
+        assert accepted.correction and accepted.number_text=='0311ROVMOI1'
         session.undo(accepted,'Restore',op())
         session.exclude(entry(session,'LOWER'),'Not a flight',op())
         excluded=session.projection().excluded[0]
@@ -105,7 +109,7 @@ def test_no_simultaneous_correction_and_exclusion(exclusion_copy):
             session.exclude(excluded,'Second request',op())
         with pytest.raises(DecisionError,match='исправления'):
             session.undo(excluded,'Wrong action',op())
-        assert len(session.store.flight_decision_snapshot()['history'])==3
+        assert len(session.store.flight_decision_snapshot()['history'])==5
         assert not excluded.correction and excluded.exclusion
         partition(session)
 
@@ -147,7 +151,8 @@ def test_undo_revalidates_source_instead_of_blind_accept(exclusion_copy,change):
         assert stale.reasons[0]=='decision_stale' and stale.exclusion
         if change=='deleted':assert stale.fragments==('0311rovmoi1',)
         assert not session.projection().excluded
-        with pytest.raises(DecisionError):session.exclude(stale,'Cannot exclude this source',op())
+        if change!='valid':
+            with pytest.raises(DecisionError):session.exclude(stale,'Cannot exclude this source',op())
         session.undo_exclusion(stale,'Use current source',op())
         view,auto=partition(session)
         if change=='valid':

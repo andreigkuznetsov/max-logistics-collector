@@ -133,7 +133,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 self.undo_button.setObjectName('undoFlight')
                 self.correct_button.clicked.connect(lambda: self.open_decision(False))
                 self.undo_button.clicked.connect(lambda: self.open_decision(True))
-                self.exclude_button = QPushButton('Не является номером рейса')
+                self.exclude_button = QPushButton('Исключить из статистики')
                 self.exclude_button.setObjectName('excludeFlight')
                 self.undo_exclusion_button = QPushButton('Отменить исключение')
                 self.undo_exclusion_button.setObjectName('undoExclusion')
@@ -219,7 +219,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
 
         def selected_entry(self):
             table = self.tables[self.tabs.currentIndex()]
-            item = table.item(table.currentRow(), 0)
+            selected = table.selectionModel().selectedRows(0)
+            if len(selected)!=1:
+                return None
+            item = table.item(selected[0].row(), 0)
             return item.data(Qt.ItemDataRole.UserRole) if item else None
 
         def update_actions(self):
@@ -228,10 +231,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             entry = self.selected_entry()
             self.correct_button.setEnabled(entry is not None and self.tabs.currentIndex()==1)
             self.undo_button.setEnabled(entry is not None and entry.correction is not None)
-            self.exclude_button.setEnabled(entry is not None and self.tabs.currentIndex()==1 and controller.can_exclude)
+            self.exclude_button.setEnabled(entry is not None and self.tabs.currentIndex() in (0,1) and controller.can_exclude)
             self.undo_exclusion_button.setEnabled(entry is not None and entry.exclusion is not None)
             self.correct_button.setVisible(self.tabs.currentIndex()==1)
-            self.exclude_button.setVisible(self.tabs.currentIndex()==1 and controller.can_exclude)
+            self.exclude_button.setVisible(self.tabs.currentIndex() in (0,1) and controller.can_exclude)
             self.undo_button.setVisible(self.tabs.currentIndex()==0 or bool(entry and entry.correction))
             self.undo_exclusion_button.setVisible(self.tabs.currentIndex()==2 or bool(entry and entry.exclusion))
             from .terminal_desktop import unknown_codes
@@ -273,7 +276,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
         def open_exclusion(self, undo):
             entry = self.selected_entry()
             if entry is None or (undo and not entry.exclusion) or (not undo and
-                    (self.tabs.currentIndex()!=1 or not controller.can_exclude)):
+                    (self.tabs.currentIndex() not in (0,1) or not controller.can_exclude)):
                 return
             from .correction_dialog import make_dialog
             make_dialog(self, entry, controller, self.load_projection, undo=undo, exclude=True).exec()

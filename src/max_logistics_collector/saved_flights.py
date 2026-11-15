@@ -172,7 +172,16 @@ class SavedFlight:
 
     @property
     def number_text(self):
-        return self.correction['number'] if self.accepted and self.correction else '; '.join(self.fragments)
+        if self.accepted and self.correction:
+            return self.correction['number']
+        if self.exclusion and not self.reasons:
+            previous = next((event['before'] for event in self.history
+                             if event['id']==self.exclusion['decision_id']),None)
+            if previous and previous.get('number') and previous['source_revision']==self.record.current_version.revision:
+                # Preserve the displayed corrected number while excluded. The
+                # active decision remains exclude; no second state is created.
+                return previous['number']
+        return '; '.join(self.fragments)
 
 
 @dataclass(frozen=True)
