@@ -2,19 +2,7 @@
 import re
 from PySide6.QtCore import QEvent,QPoint,QRect,QSize,Qt
 from PySide6.QtWidgets import (QLayout,QLabel,QScrollArea,QSizePolicy,QFrame,QLineEdit,
-    QComboBox,QDateEdit,QStyle,QStyleOption,QStyleOptionComboBox,QApplication)
-from PySide6.QtGui import QPainter
-
-
-class DirectoryKindCombo(QComboBox):
-    """Keep the standard Qt arrow when the shared button frame is styled."""
-    def paintEvent(self,event):
-        super().paintEvent(event)
-        combo=QStyleOptionComboBox();self.initStyleOption(combo)
-        rect=self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox,combo,QStyle.SubControl.SC_ComboBoxArrow,self)
-        arrow=QStyleOption();arrow.initFrom(self);arrow.rect=QRect(rect.center()-QPoint(5,5),QSize(10,10))
-        painter=QPainter(self)
-        QApplication.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorArrowDown,arrow,painter,self)
+    QComboBox,QDateEdit)
 
 
 class ActionFlow(QLayout):

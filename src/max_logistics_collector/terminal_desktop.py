@@ -169,11 +169,10 @@ def make_directory_dialog(parent,controller,on_saved,*,directory=None):
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QPushButton,QTableWidget,
         QTableWidgetItem,QHeaderView,QAbstractItemView,QComboBox,QCheckBox,QWidget)
     from .directory_editor_desktop import make_edit_dialog,make_archive_dialog,make_membership_dialog,make_entity_details
-    from .directory_widgets import ActionFlow,DirectoryKindCombo
-    from .desktop_style import BUTTON_FRAME
+    from .directory_widgets import ActionFlow
     d=QDialog(parent);d.setObjectName('terminalDirectory');d.setWindowTitle('Справочники');d.resize(1150,740)
     layout=QVBoxLayout(d);filters=QHBoxLayout();layout.addLayout(filters)
-    kind=DirectoryKindCombo();kind.setObjectName('directoryKind')
+    kind=QComboBox();kind.setObjectName('directoryKind')
     for title,value in [('Терминалы','terminal'),('Страны','country'),('Регионы','region'),('Дивизионы','division')]:kind.addItem(title,value)
     kind.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents);filters.addWidget(kind)
     search=QLineEdit();search.setObjectName('terminalSearch');search.setPlaceholderText('Поиск по коду и названию');search.setClearButtonEnabled(True);search.setMinimumWidth(140);filters.addWidget(search,1)
@@ -194,14 +193,9 @@ def make_directory_dialog(parent,controller,on_saved,*,directory=None):
     close=QPushButton('Закрыть');close.setObjectName('closeDirectory');close.clicked.connect(d.accept)
     buttons=(add,edit,details,correct,transfer,archival,close)
     footer.addWidget(close,0,Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignBottom)
-    shared=BUTTON_FRAME
-    kind.setStyleSheet('QComboBox {'+shared+'padding-right:24px;} QComboBox::drop-down {width:20px;border:0;} QComboBox::down-arrow {image:none;} QComboBox:hover {background:#e6eef7;}')
     for button in buttons:
         button.setAutoDefault(False);button.setDefault(False);button.ensurePolished()
         if button is not close:flow.addWidget(button)
-    kind.ensurePolished();search.ensurePolished()
-    height=max(search.sizeHint().height(),kind.sizeHint().height(),*(b.sizeHint().height() for b in buttons))
-    for control in (kind,search,*buttons):control.setFixedHeight(height)
     kind.setMinimumWidth(max(kind.fontMetrics().horizontalAdvance(kind.itemText(i)) for i in range(kind.count()))+46)
     for first,second in zip((search,archive,table,*buttons),(archive,table,*buttons)):QWidget.setTabOrder(first,second)
     writable=bool(controller is not None and controller.can_add_terminal)

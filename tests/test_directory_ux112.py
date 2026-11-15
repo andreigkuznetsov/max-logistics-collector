@@ -123,6 +123,11 @@ def test_native_flow_heights_arrow_and_return_to_one_row(terminal_window,tmp_pat
             assert d.grab().save(str(tmp_path/('catalog-'+str(width)+'.png')))
         option=QStyleOptionComboBox();kind.initStyleOption(option)
         arrow=kind.style().subControlRect(QStyle.ComplexControl.CC_ComboBox,option,QStyle.SubControl.SC_ComboBoxArrow,kind)
+        # Styling the native drop-down independently can silently erase its
+        # arrow while clicks still open the popup. Check the rendered arrow too.
+        pixels=kind.grab().toImage().scaled(kind.size())
+        inner=arrow.adjusted(3,3,-3,-3)
+        assert any(pixels.pixelColor(x,y).lightness()<100 for x in range(inner.left(),inner.right()+1) for y in range(inner.top(),inner.bottom()+1))
         QTest.mouseClick(kind,Qt.MouseButton.LeftButton,pos=arrow.center())
         # The installed Windows style shows QRollEffect before exposing its list.
         # A separate standard-combo probe measured this phase at about 180ms.

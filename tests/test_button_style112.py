@@ -55,6 +55,7 @@ def test_native_button_states_and_keyboard_focus(terminal_window,tmp_path):
 
 
 def test_native_shared_style_in_existing_dialogs(terminal_window,tmp_path):
+    from tests.test_control_sizes112 import check_controls
     from max_logistics_collector.terminal_desktop import make_directory_dialog,make_add_dialog,make_entity_dialog,make_terminal_details
     from max_logistics_collector.directory_editor_desktop import make_edit_dialog,make_archive_dialog,make_membership_dialog,make_entity_details
     from max_logistics_collector.export_parameters import make_parameters_dialog
@@ -87,6 +88,9 @@ def test_native_shared_style_in_existing_dialogs(terminal_window,tmp_path):
         ('warning',lambda:QMessageBox(QMessageBox.Icon.Warning,'Проверка','Только визуальная проверка',QMessageBox.StandardButton.Ok,w))])
     for name,factory in factories:
         d=factory();exposed(d)
+        for width in (d.width(),560):
+            d.resize(width,d.height());QTest.qWait(10)
+            check_controls(d,36)
         buttons=[b for b in d.findChildren(QPushButton) if b.isVisible()]
         assert buttons,name
         QTest.mouseMove(d,QPoint(1,1));QTest.qWait(10)
