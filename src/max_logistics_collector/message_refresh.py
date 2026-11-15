@@ -36,6 +36,7 @@ class RefreshResult:
     backup_failure: str | None = None
     messages_read: int | None = None
     message_counts: dict | None = None
+    categories: dict | None = None
 
 
 class MessageTotals:
@@ -54,12 +55,28 @@ class MessageTotals:
     def read(self):return len(self.outcomes.keys()-self.unreadable)
 
 
+def read_categories(store, message_ids, *, ui_offset):
+    """Classify only durable, successfully read IDs through the normal decision view."""
+    from .flight_corrections import project
+    snapshot = store.saved_flight_snapshot()
+    messages = tuple(m for m in snapshot.messages if m.id in message_ids)
+    if len(messages) != len(message_ids):
+        raise ValueError('read_message_missing_from_snapshot')
+    view = project(messages, snapshot.terminal_codes, snapshot.decisions,
+                   ui_offset=ui_offset, directory=snapshot.directory)
+    categories = dict(accepted=len(view.accepted), clarification=len(view.clarification),
+                      excluded=len(view.excluded), not_included=view.not_included)
+    if sum(categories.values()) != len(message_ids):
+        raise ValueError('read_categories_do_not_partition_messages')
+    return categories
+
+
 def run_records(store):
     with store._read():
         return tuple(store._fetch_run(row[0]) for row in store._connection.execute('SELECT id FROM runs ORDER BY id'))
 
 
-def execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None):
+def execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
     """One owning thread/gate. No export, Qt, source/profile inference or recovery."""
     cancel = cancel or Event()
     if not isinstance(period, RequestedPeriod) or mode not in ('normal', 'selected'):
@@ -68,6 +85,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
         return RefreshResult('error',period,errors=('Период сообщений не может заканчиваться в будущем.',))
     checked, errors, counts = [], [], {}
     totals=MessageTotals()
+    categories=dict(accepted=0,clarification=0,excluded=0,not_included=0)
     read_errors_known=True
     run_id = None
     backup = None
@@ -141,6 +159,9 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                     counts[observation.result] = counts.get(observation.result, 0) + 1
                     payload=observation.payload
                     totals.observe(observation.message_id,observation.result,payload['text']['state']=='complete' and payload['availability']['state']=='present')
+                # The gate is still owned. Apply current decisions/catalog rules to
+                # this run's successful IDs, never to the whole saved DB's totals.
+                categories=read_categories(store,totals.outcomes.keys()-totals.unreadable,ui_offset=ui_offset)
                 if status!='success' and sum(counts.values()):
                     errors.append('Сохранённая часть: '+str(sum(counts.values()))+' наблюдений. Обновление не объявлено успешно завершённым.')
                 checked = union(checked)
@@ -154,7 +175,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
                     status = 'incomplete'
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
-                                 len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts())
+                                 len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts(),categories)
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup)
     except Exception:

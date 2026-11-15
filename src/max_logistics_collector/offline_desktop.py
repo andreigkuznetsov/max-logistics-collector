@@ -433,7 +433,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             workspace=controller.workspace if controller else None
             def start(dialog):
                 period=dialog.period;source=self.refresh_source
-                self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress),dialog=dialog)
+                offset=controller.ui_offset
+                self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress,ui_offset=offset),dialog=dialog)
             dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start,can_start=controller is not None)
             self.refresh_maintenance(dialog)
             dialog.exec()

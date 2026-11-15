@@ -91,9 +91,17 @@ def counter_lines(counts,read_errors=None):
 
 def result_lines(result,*,backup_state=None,runs=(),saved=True):
     current_counts=result.message_counts if result.message_counts is not None else result.counts
-    stats=counter_lines(current_counts,result.read_errors)
+    comparison=counter_lines(current_counts)
+    stats=[]
     if result.requested is not None:
-        stats.insert(0,'Прочитано сообщений: '+(str(result.messages_read) if result.messages_read is not None else 'не подтверждено'))
+        stats.append('Прочитано сообщений: '+(str(result.messages_read) if result.messages_read is not None else 'не подтверждено'))
+        if result.categories is not None:
+            stats.append('Из них:')
+            stats.extend('- '+label+': '+str(result.categories[key]) for key,label in (
+                ('accepted','Принятые'),('clarification','Требуют уточнения'),
+                ('excluded','Исключённые вручную'),('not_included','Не включённые автоматически')))
+    if comparison:stats.extend(('', 'Сравнение с базой:', *comparison))
+    if result.read_errors:stats.extend(('', 'Сообщений с ошибкой чтения: '+str(result.read_errors)))
     run=next((r for r in runs if r.id==result.run_id),None)
     info=receipt(run) if run else None
     complete=bool(info and info['result']=='success' and confirmed(run))
