@@ -15,9 +15,15 @@ MaxLogisticsCollector.LoadingQuality до появления main. Прилож�
 реестр или пользовательские настройки Windows. Оба прикладных main используют
 один helper; Qt-диалоги наследуют app icon, системные Windows dialogs не переделаны.
 
-В D:/git/analysis-qa-orchestrator только прочитаны app/app_identity.py, его tests,
-EXE spec и portable script: подход с единым модулем публичной идентичности принят
-как образец. Его фиксированные VERSION/BUILD не копировались, сам проект не менялся.
+В D:/git/analysis-qa-orchestrator только прочитаны app/app_identity.py, main.py,
+templates/about.html, его tests, EXE spec и portable script. Реальная константа
+BUILD там равна **2026.10.25.1-rc**: _about_payload передаёт её в /about и /api/about,
+шаблон выводит `Build: {{ build }}`, portable script включает её в имя ZIP.
+Генератора/автоинкремента в этих путях нет: номер задан в исходном коде.
+Оркестратор не менялся. Collector повторяет календарный вид и единый источник
+номера, но автоматизирует его подготовку согласно требованию этой итерации.
+Первоначальный N-gSHA12 был выбором автора ради воспроизводимости; после замечания
+пользователя он заменён календарным номером. SHA остался техническим полем.
 
 ## Версия и воспроизводимая сборка
 
@@ -26,16 +32,24 @@ EXE spec и portable script: подход с единым модулем пуб�
 
 - Версия продукта берётся из `[project].version` pyproject.toml выбранного commit.
   Сейчас это **0.1.0**, не1.0.0 и не утверждение о готовности полного MVP.
-- Номер сборки: **N-gHHHHHHHHHHHH**, гдеN — `git rev-list --count` точного source
-  commit, H — первые12символов его полного SHA. Для одного commit результат
-  воспроизводим, без текущего времени, ручного счётчика или подстановки demo-чисел.
-  Shallow Git history отклоняется, чтобыN не зависел от неполного clone.
+- Пользовательский номер сборки: **YYYY.MM.DD.N**, аналогично календарному виду
+  Оркестратора. Дата - UTC-дата committer timestamp точного source commit,
+  N - количество ревизий его first-parent цепочки с той же UTC-датой, включая
+  текущую. Это номер ревизии дня, а не число фактических запусков сборщика.
+  По уточнению пользователя суффикс `-rc` не используется. Версия продукта
+  остаётся0.1.0, календарный номер не объявляет её версией1.0.0.
+  Для одного commit результат одинаков при повторном экспорте и в другом часовом
+  поясе, без текущего времени и ручного инкремента. Shallow history отклоняется.
+  Между независимыми ветками номер не является глобальным уникальным ключом:
+  технический source_commit однозначно определяет исходники артефакта.
 - tools/prepare_app_artifact.py экспортирует package из Git blobs точного commit,
   читает его project metadata и автоматически пишет data/application-build.json
-  с schema_version1/version/build/source_commit/revision_count. Файл и его hash
+  с schema_version2/version/build/build_date/build_sequence и
+  техническими source_commit/revision_count. Файл и его hash
   входят в артефакт, исходная папка проекта не изменяется.
 - About читает этот неизменяемый resource. При запуске Git/сеть/subprocess не нужны,
-  номер не генерируется заново. Demo manifest повторяет version/build как проверяемое
+  номер не генерируется заново. About показывает `Сборка: YYYY.MM.DD.N` без SHA.
+  Demo manifest повторяет version/build как проверяемое
   описание артефакта; launcher сверяет его с package resource перед показом main.
 - В source checkout без подготовленного артефакта известна версия из pyproject,
   но сборка отображается «нет данных». Installed metadata используется только

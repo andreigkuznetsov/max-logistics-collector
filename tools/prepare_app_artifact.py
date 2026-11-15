@@ -1,5 +1,6 @@
 """Export an exact Git commit and stamp immutable, reproducible build identity."""
 import argparse
+from datetime import datetime,timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -17,11 +18,15 @@ def build_identity(repo,revision='HEAD'):
         raise ValueError('Для воспроизводимого номера сборки нужна полная история Git')
     commit=git(repo,'rev-parse','--verify',revision+'^{commit}').decode().strip()
     if len(commit)!=40 or any(c not in '0123456789abcdef' for c in commit):raise ValueError('Некорректный commit')
-    project=tomllib.loads(git(repo,'show',commit+':pyproject.toml').decode('utf8'))['project']
-    version=project['version']
+    metadata=tomllib.loads(git(repo,'show',commit+':pyproject.toml').decode('utf8'))
+    version=metadata['project']['version']
     if not isinstance(version,str) or not version:raise ValueError('Нет версии в project metadata')
+    def utc_day(timestamp):return datetime.fromtimestamp(int(timestamp),timezone.utc).date()
+    day=utc_day(git(repo,'show','-s','--format=%ct',commit).strip())
+    sequence=sum(utc_day(stamp)==day for stamp in git(repo,'log','--first-parent','--format=%ct',commit).splitlines())
     count=int(git(repo,'rev-list','--count',commit))
-    return dict(schema_version=1,version=version,build=f'{count}-g{commit[:12]}',
+    return dict(schema_version=2,version=version,build=f'{day.isoformat().replace("-",".")}.{sequence}',
+                build_date=day.isoformat(),build_sequence=sequence,
                 source_commit=commit,revision_count=count)
 
 

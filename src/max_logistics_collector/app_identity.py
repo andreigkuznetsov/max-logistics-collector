@@ -1,5 +1,6 @@
 """Public identity; version comes from project metadata, build from the artifact."""
 from dataclasses import dataclass
+from datetime import date
 from importlib import metadata,resources
 import json
 from pathlib import Path
@@ -44,10 +45,13 @@ def load_identity():
     try:
         value=json.loads(raw)
         version=value['version'];build=value['build'];commit=value['source_commit']
-        count=value['revision_count']
-        if type(value['schema_version']) is not int or value['schema_version']!=1 or not isinstance(version,str) or not version.strip():raise ValueError()
+        count=value['revision_count'];sequence=value['build_sequence']
+        day=value['build_date']
+        if type(value['schema_version']) is not int or value['schema_version']!=2 or not isinstance(version,str) or not version.strip():raise ValueError()
         if not isinstance(commit,str) or not re.fullmatch('[0-9a-f]{40}',commit):raise ValueError()
-        if type(count) is not int or count<1 or build!=f'{count}-g{commit[:12]}':raise ValueError()
+        if not isinstance(day,str) or date.fromisoformat(day).isoformat()!=day:raise ValueError()
+        if type(count) is not int or count<1 or type(sequence) is not int or not 1<=sequence<=count:raise ValueError()
+        if build!=f'{day.replace("-",".")}.{sequence}':raise ValueError()
         return Identity(version,build,commit)
     except (ValueError,KeyError,TypeError):
         # Malformed artifact metadata must not turn into plausible invented data.

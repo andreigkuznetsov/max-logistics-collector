@@ -40,13 +40,13 @@ def test_exact_about_copy_layout_and_all_close_routes(window,tmp_path):
     assert window.tables[0].height()>=baseline-2
     assert window.findChild(QWidget,'mainHeaderActions').height()==36
     for route in ('button','escape','window'):
-        d=make_about_dialog(window,identity=Identity('0.1.0','123-g0123456789ab'))
+        d=make_about_dialog(window,identity=Identity('0.1.0','2026.11.15.1'))
         show(d)
         assert d.findChild(QLabel,'aboutProductName').text()==PRODUCT_NAME
         assert d.findChild(QLabel,'aboutAuthor').text()=='Автор: '+AUTHOR
         assert d.findChild(QLabel,'aboutDescription').text()==DESCRIPTION
         assert d.findChild(QLabel,'aboutVersion').text()=='Версия: 0.1.0'
-        assert d.findChild(QLabel,'aboutBuild').text()=='Сборка: 123-g0123456789ab'
+        assert d.findChild(QLabel,'aboutBuild').text()=='Сборка: 2026.11.15.1'
         all_text=' '.join(c.text() for c in d.findChildren(QLabel))
         assert 'Отчёты по сообщениям MAX' not in all_text and 'демонстрационн' not in all_text
         assert '—' not in all_text and '–' not in all_text
@@ -96,7 +96,7 @@ def test_resources_icons_transparency_and_responsive_about(window,tmp_path):
         assert_native_window_icon(d)
         d.reject()
     assert_native_window_icon(window)
-    d=make_about_dialog(window,identity=Identity('0.1.0','123-g0123456789ab'));show(d)
+    d=make_about_dialog(window,identity=Identity('0.1.0','2026.11.15.1'));show(d)
     for width in (740,460,740):
         d.resize(width,d.height());QTest.qWait(40)
         for label in d.findChildren(QLabel):
