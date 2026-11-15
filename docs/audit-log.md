@@ -1,3 +1,34 @@
+# Исправления первого независимого review/аудита118 - 15.11.2026
+
+Первый frozen candidate **e20944c8949ad1b09382f7955d4049751131c7d9** получил
+отрицательный [PR-review](https://github.com/andreigkuznetsov/max-logistics-collector/pull/119#issuecomment-6895444568)
+(/root/refresh117_review,8собственныхPASS иR1/P2) и полный
+[общий аудит118](https://github.com/andreigkuznetsov/max-logistics-collector/issues/118#issuecomment-6895651002)
+(/root/refresh118_audit,118runtime/control/data/tool blobs,23собственныхPASS,
+2подтверждённыхP2). Оба реально завершены completed, в реализации не участвовали.
+Авторские44PASS не суммируются с их executions. Полные исходные отчёты сохранены
+неизменными. Отрицательный118 не новый положительный baseline;111/2f879527
+и main count3 не обнулены, дальнейшее развитие затронутой части ждёт исправлений.
+
+**R1/S118-BACKUP-FRESHNESS:** returned incomplete при post-backup fault терялся
+после reopen. Добавлено read-only проверенное B5-состояние в detached snapshot
+под тем же managed gate; нет создания catalog/control/baseline во время чтения.
+UI/Excel показывают неполное завершение/долг до explicit retry, сохраняют прежний
+last-success и доказанное coverage. Retry не переписывает terminal run/решения.
+
+**S118-TYPED-RECEIPT:** complete с typed result error/incomplete принимался
+как доказательство. Введена двусторонняя валидация result/status/coverage/errors,
+неизвестный/повреждённый message-refresh не имеет legacy fallback. Легитимные
+legacy complete и точные partial error/cancelled остаются действительными.
+
+Новые адресные авторские проверки охватывают fault→reopen→nativeUI/Excel→retry,
+прежний success, неизменность DB/run/decisions/старой книги, отсутствие побочных
+файлов read-only статуса, public Store/reopen/B5 для противоречивых receipts,
+совместимость legacy и подтверждённых частей. Полная регрессия/общий обход
+автоматически не повторяются. Новый frozen SHA и независимые follow-up отчёты
+фиксируются в PR119/Issue118. Пока они не завершены, положительный итог не заявлен.
+MAX/83/95, merge и закрытие Issue не выполняются.
+
 # Кандидат117: отдельное обновление сообщений и досрочный аудит118 - 15.11.2026
 
 База main **d8d56010450cb51d3febd580227e16a885e6e6c4**, отдельная ветка

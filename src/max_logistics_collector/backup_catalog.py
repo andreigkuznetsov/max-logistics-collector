@@ -106,7 +106,7 @@ def _index(value,storage_id):
         raise CatalogError('Contradictory backup index')
     return value
 
-def _context(view,timeout):
+def _context(view,timeout,*,read_only=False):
     view._check_active(); owner=view._owner
     if threading.get_ident()!=owner._thread: raise CatalogError('Managed owner thread required')
     if isinstance(timeout,bool) or not isinstance(timeout,(float,int)) or not math.isfinite(timeout) or timeout<=0:
@@ -114,9 +114,14 @@ def _context(view,timeout):
     if view._connection.in_transaction: raise CatalogError('Committed idle source required')
     deadline=backup._Deadline(timeout)
     parent=owner._profile_root/'backups'
-    private_directory(parent)
     root=parent/owner._descriptor.storage_id
-    private_directory(root)
+    if read_only:
+        for path in (parent,root):
+            if path.is_symlink() or path.is_junction():raise CatalogError('Backup links are not supported')
+            if path.exists():check_private(path)
+    else:
+        private_directory(parent)
+        private_directory(root)
     return owner,root,deadline
 
 def _runs(connection):

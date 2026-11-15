@@ -16,6 +16,7 @@ class OfflineSnapshot:
     decisions: dict | None = None
     directory: dict | None = None
     collection_runs: tuple = ()
+    collection_backup: dict | None = None
 
 
 def read_saved(workspace):
@@ -41,6 +42,8 @@ def read_saved(workspace):
         store._connection.execute('PRAGMA query_only=ON')
         before = (database.stat().st_size, database.stat().st_mtime_ns, digest(database))
         state=store.saved_flight_snapshot()
+        from .refresh_state import with_backup_state
+        state=with_backup_state(store,state)
         messages=state.messages;codes=state.terminal_codes
         directory=state.directory;decisions=state.decisions
         if any(message is None for message in messages):
@@ -49,4 +52,4 @@ def read_saved(workspace):
             raise ValueError('offline_database_changed_during_read')
     if before != (database.stat().st_size, database.stat().st_mtime_ns, digest(database)):
         raise ValueError('offline_database_changed_on_close')
-    return OfflineSnapshot(messages, codes, before[2], decisions, directory, state.collection_runs)
+    return OfflineSnapshot(messages, codes, before[2], decisions, directory, state.collection_runs,state.collection_backup)

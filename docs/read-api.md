@@ -153,3 +153,11 @@ FlightSnapshot.collection_runs - detached tuple RunRecord из той же тр�
 конструкторы сохраняются. OfflineSnapshot тоже передаёт collection_runs.
 Операция execute, typed partial, backup и [ограничения источника](message-refresh.md)
 описаны отдельно; Qt/Excel не создают второй механизм сбора.
+
+FlightSnapshot/OfflineSnapshot дополнены optional collection_backup. Его чтение
+через CorrectionSession.saved_snapshot/read_saved использует B5 backup_status с
+read_only=True под той же owning managed сессией. Каталоги/initial receipt не
+создаются; known unbacked_run_ids не выдаются за last successful update.
+BackupState дополнен unbacked_run_ids с default=(); прежний run_id по-прежнему
+указывает максимальный непокрытый succeeded run. Низкоуровневый SQL snapshot
+сохраняет default collection_backup=None; он сам не доказывает публикацию backup.

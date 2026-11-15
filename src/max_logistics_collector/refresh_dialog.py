@@ -7,7 +7,7 @@ from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
 
-def request_dialog(parent, runs, source, *, clock=lambda: datetime.now(UTC)):
+def request_dialog(parent, runs, source, *, clock=lambda: datetime.now(UTC),backup_state=None):
     from PySide6.QtCore import QDate, QTimer
     from PySide6.QtWidgets import QDialog, QVBoxLayout, QRadioButton, QLabel, QDateEdit, QHBoxLayout, QPushButton
     dialog = QDialog(parent)
@@ -55,6 +55,9 @@ def request_dialog(parent, runs, source, *, clock=lambda: datetime.now(UTC)):
             value = plan()
             preview.setText('Фактический интервал чтения: '+interval_text((value.requested_from,value.requested_to)))
             error.clear();update.setEnabled(True)
+            if backup_state and backup_state['state'] in ('backup_required','unknown'):
+                error.setText('Перед новым обновлением подтвердите итоговую резервную копию в подробностях обновления.')
+                update.setEnabled(False)
         except (ValueError,ValidationError,OverflowError) as exc:
             error.setText(str(exc));preview.clear();update.setEnabled(False)
     def accept():
@@ -69,11 +72,11 @@ def request_dialog(parent, runs, source, *, clock=lambda: datetime.now(UTC)):
     return dialog
 
 
-def details_dialog(parent,runs,source=None):
+def details_dialog(parent,runs,source=None,*,backup_state=None):
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QTextEdit,QPushButton,QHBoxLayout
     dialog=QDialog(parent);dialog.setObjectName('refreshDetails');dialog.setWindowTitle('Подробности обновления сообщений')
     layout=QVBoxLayout(dialog);text=QTextEdit();text.setReadOnly(True)
-    lines=freshness_rows(runs,source.scope if source else None)
+    lines=freshness_rows(runs,source.scope if source else None,backup_state=backup_state)
     text.setPlainText('\n\n'.join(key+': '+str(value) for key,value in lines));layout.addWidget(text)
     footer=QHBoxLayout();footer.addStretch();close=QPushButton('Закрыть');close.clicked.connect(dialog.reject)
     footer.addWidget(close);layout.addLayout(footer);dialog.setStyleSheet(CONTROL_STYLE);dialog.resize(700,440)

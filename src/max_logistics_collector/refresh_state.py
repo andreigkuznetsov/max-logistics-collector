@@ -51,7 +51,15 @@ def receipt(run):
             return None
         if value['result']=='success' and (run.status!='succeeded' or run.coverage_status!='complete'):
             return None
-        if value['result']=='running' and (run.status not in ('running','interrupted') or intervals):
+        if run.coverage_status=='complete' and (value['result']!='success' or value['errors']):
+            return None
+        if value['result']=='running' and (run.status not in ('running','interrupted') or run.coverage_status!='unknown' or intervals or value['counts'] or value['errors']):
+            return None
+        if value['result']=='incomplete' and (run.status!='succeeded' or run.coverage_status=='complete'):
+            return None
+        if value['result'] in ('error','cancelled') and run.status!='failed':
+            return None
+        if run.coverage_status=='partial' and not intervals:
             return None
         if run.requested_from is None or any(a < run.requested_from or b > run.requested_to for a, b in intervals):
             return None
@@ -68,7 +76,11 @@ def confirmed(run):
     if run.status == 'running' or run.requested_from is None:
         return ()
     if run.status == 'succeeded' and run.coverage_status == 'complete' and run.coverage_reason and run.coverage_reason.strip():
-        if MARKER in run.coverage_reason and receipt(run) is None:return ()
+        try:
+            decoded=json.loads(run.coverage_reason)
+            typed=isinstance(decoded,dict) and isinstance(decoded.get('format'),str) and decoded['format'].startswith('message-refresh/')
+        except (ValueError,TypeError):typed=False
+        if (typed or 'message-refresh' in run.coverage_reason) and receipt(run) is None:return ()
         return ((run.requested_from, run.requested_to),)
     info = receipt(run)
     if info and run.coverage_status == 'partial':
@@ -76,7 +88,7 @@ def confirmed(run):
     return ()
 
 
-def summarize(runs, scope=None, adapter='browser'):
+def summarize(runs, scope=None, adapter='browser', *, backup_state=None):
     runs = tuple(r for r in runs if (scope is None or
         (r.source_system, r.identity_namespace, r.chat_id, r.adapter) ==
         (scope.source_system, scope.identity_namespace, scope.chat_id, adapter)))
@@ -92,7 +104,8 @@ def summarize(runs, scope=None, adapter='browser'):
         anchor = first.requested_from
         frontier = next((b for a, b in checked if a <= anchor < b), None)
     attempts = tuple(r for r in runs if receipt(r))
-    successes = tuple(r for r in attempts if r.status == 'succeeded' and
+    unbacked=set(backup_state.get('unbacked_run_ids',())) if backup_state else set()
+    successes = tuple(r for r in attempts if r.id not in unbacked and r.status == 'succeeded' and
         (info := receipt(r)) and info['result'] == 'success')
     return dict(frontier=frontier, checked=checked,
                 last_success=max(successes, key=lambda r: r.id, default=None),
@@ -122,16 +135,16 @@ def interval_text(interval):
     return a.astimezone(ZONE).strftime('%d.%m.%Y %H:%M:%S') + ' - ' + b.astimezone(ZONE).strftime('%d.%m.%Y %H:%M:%S') + ' (до, не включая)'
 
 
-def freshness_rows(runs, scope=None):
+def freshness_rows(runs, scope=None, *, backup_state=None):
     runs=tuple(runs)
     groups=sorted({(r.source_system,r.identity_namespace,r.chat_id,str(r.adapter)) for r in runs})
     if scope is None and len(groups)>1:
         rows=[('Ограничения покрытия','Несколько областей/адаптеров сбора. Их интервалы не объединяются.')]
         for index,key in enumerate(groups,1):
             subset=tuple(r for r in runs if (r.source_system,r.identity_namespace,r.chat_id,str(r.adapter))==key)
-            rows.extend((label+' (область '+str(index)+')',value) for label,value in freshness_rows(subset))
+            rows.extend((label+' (область '+str(index)+')',value) for label,value in freshness_rows(subset,backup_state=backup_state))
         return rows
-    state = summarize(runs, scope)
+    state = summarize(runs, scope,backup_state=backup_state)
     success, attempt = state['last_success'], state['last_attempt']
     rows = [('Последнее успешное обновление', success.finished_at.astimezone(ZONE).strftime('%d.%m.%Y %H:%M:%S') if success else 'Нет подтверждённого успешного обновления'),
             ('Подтверждённые интервалы сообщений', '; '.join(interval_text(p) for p in state['checked']) or 'Нет подтверждённых интервалов'),
@@ -152,4 +165,23 @@ def freshness_rows(runs, scope=None):
         counter_text=('Не определены до сверки сохранённых наблюдений' if attempt.status in ('running','interrupted') else
             '; '.join(key+': '+str(n) for key,n in sorted(info['counts'].items())) if info and info['counts'] else '0')
         rows.append(('Подтверждённые счётчики последней попытки',counter_text))
+        if backup_state and backup_state['state']!='ready':
+            rows.append(('Состояние итоговой резервной копии','Не подтверждена. Сохранённые сообщения и доказанное покрытие действуют; нужен явный retry без повторного сбора.'))
+            if info and info['result']=='success' and attempt.id in backup_state.get('unbacked_run_ids',()):
+                rows.append(('Последняя попытка обновления','неполное завершение - итоговая резервная копия не подтверждена'))
     return rows
+
+
+def with_backup_state(store,snapshot):
+    """Same managed owning gate as the SQL snapshot; no file creation/recovery."""
+    from dataclasses import asdict,replace
+    from .collection_workflow import CollectionSession
+    from .managed import ManagedCleanupError
+    attempts=tuple(r for r in snapshot.collection_runs if receipt(r))
+    if not attempts:return snapshot
+    try:
+        state=asdict(CollectionSession(store).backup_status(read_only=True))
+    except ManagedCleanupError:raise
+    except Exception:
+        state=dict(state='unknown',unbacked_run_ids=tuple(r.id for r in attempts if r.status=='succeeded'),run_id=None)
+    return replace(snapshot,collection_backup=state)

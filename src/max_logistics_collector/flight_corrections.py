@@ -91,7 +91,8 @@ class CorrectionSession(DesktopSession):
         return value['decision_id'] if value else None
 
     def saved_snapshot(self):
-        return self.store.saved_flight_snapshot()
+        from .refresh_state import with_backup_state
+        return with_backup_state(self.store,self.store.saved_flight_snapshot())
 
     def projection(self):
         return project_snapshot(self.saved_snapshot(),ui_offset=self.ui_offset)

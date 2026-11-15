@@ -377,27 +377,34 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog.exec()
 
         def refresh_runs(self):
+            return getattr(self.refresh_snapshot(),'collection_runs',())
+
+        def refresh_snapshot(self):
             loader=controller.saved_snapshot if controller else snapshot_loader
-            return getattr(loader(),'collection_runs',()) if loader else ()
+            return loader() if loader else None
 
         def render_freshness(self):
             from .refresh_state import freshness_rows
-            rows=freshness_rows(self.refresh_runs(),self.refresh_source.scope if self.refresh_source else None)
+            snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
+            rows=freshness_rows(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
             brief=[key+': '+str(value) for key,value in rows if key in ('Последнее успешное обновление','Последняя попытка обновления')]
             from .refresh_state import summarize,interval_text
-            state=summarize(self.refresh_runs(),self.refresh_source.scope if self.refresh_source else None)
+            state=summarize(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
             brief.append('Проверено: '+(interval_text(state['checked'][0]) if state['checked'] else 'нет подтверждённых интервалов'))
             if len(state['checked'])>1:brief.append('Другие участки и пробелы - в подробностях')
+            backup_pending=backup_state is not None and backup_state['state']!='ready'
+            if backup_pending:brief.append('Резервная копия не подтверждена - подробности')
             if self.refresh_source:brief.insert(0,self.refresh_source.label)
             self.freshness_label.setText(' · '.join(brief))
             failed=self.last_refresh_result and self.last_refresh_result.status!='success'
-            self.freshness_label.setStyleSheet('color:#b42318' if failed or any(k=='Последняя попытка обновления' for k,v in rows) else 'color:#526a76')
+            self.freshness_label.setStyleSheet('color:#b42318' if failed or backup_pending or any(k=='Последняя попытка обновления' for k,v in rows) else 'color:#526a76')
             if failed:self.freshness_label.setText(self.freshness_label.text()+' · '+{'error':'Ошибка обновления','incomplete':'Неполное обновление','cancelled':'Обновление отменено'}[self.last_refresh_result.status])
 
         def open_refresh_details(self):
             if self.refresh_busy:return
             from .refresh_dialog import details_dialog
-            runs=self.refresh_runs();dialog=details_dialog(self,runs,self.refresh_source)
+            snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
+            dialog=details_dialog(self,runs,self.refresh_source,backup_state=backup_state)
             if self.last_refresh_result and self.last_refresh_result.errors:
                 from PySide6.QtWidgets import QTextEdit
                 text=dialog.findChild(QTextEdit);text.setPlainText(text.toPlainText()+'\n\nРезультат текущей попытки:\n'+'\n'.join(self.last_refresh_result.errors))
@@ -415,9 +422,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     self.launch_refresh(lambda cancel,progress:recover(controller.workspace,pending,stamp,confirm=True,cancel=cancel,progress=progress))
                 restore.clicked.connect(resolve)
             if controller:
-                from .collection_workflow import CollectionSession
-                try:backup_pending=CollectionSession(controller.store).backup_status().state!='ready'
-                except Exception:backup_pending=True
+                backup_pending=backup_state is not None and backup_state['state']!='ready'
                 if backup_pending:
                     from .message_refresh import retry_backup
                     retry=QPushButton('Повторить резервное копирование');dialog.layout().addWidget(retry)
@@ -432,7 +437,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             if self.refresh_busy or controller is None or self.refresh_source is None:return
             from .refresh_dialog import request_dialog
             from .message_refresh import execute
-            dialog=request_dialog(self,self.refresh_runs(),self.refresh_source)
+            snapshot=self.refresh_snapshot()
+            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup)
             if not dialog.exec():return
             workspace=controller.workspace
             self.launch_refresh(lambda cancel,progress:execute(workspace,self.refresh_source,dialog.period,mode=dialog.mode,cancel=cancel,progress=progress))

@@ -68,3 +68,4 @@ class FlightSnapshot:
     decisions: dict
     directory: dict
     collection_runs: tuple = ()
+    collection_backup: dict | None = None
