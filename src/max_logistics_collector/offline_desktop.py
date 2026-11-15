@@ -81,7 +81,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.catalog_button.setObjectName('openTerminalDirectory')
             self.export_button=QPushButton('Выгрузить Excel');self.export_button.setObjectName('exportExcel')
             self.refresh_button=QPushButton('Обновить сообщения');self.refresh_button.setObjectName('refreshMessages')
-            self.refresh_button.setEnabled(controller is not None and self.refresh_source is not None)
+            self.refresh_button.setEnabled(controller is not None or snapshot_loader is not None)
             self.refresh_button.setToolTip(self.refresh_source.label if self.refresh_source else self.refresh_configuration_error)
             self.refresh_button.clicked.connect(self.open_refresh)
             self.export_button.setToolTip('Период по дате рейса или весь сохранённый набор; поиск и вкладка не ограничивают выгрузку')
@@ -401,7 +401,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
             while dialog.maintenance_layout.count():
                 item=dialog.maintenance_layout.takeAt(0)
-                if item.widget():item.widget().deleteLater()
+                if item.widget():item.widget().hide();item.widget().deleteLater()
             from .refresh_state import receipt
             pending=tuple(r.id for r in runs if r.status=='running' and receipt(r))
             if pending and controller:
@@ -425,15 +425,16 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     retry.clicked.connect(retry_copy)
 
         def open_refresh(self):
-            if self.refresh_busy or controller is None or self.refresh_source is None:return
+            if self.refresh_busy:return
             from .refresh_dialog import request_dialog
             from .message_refresh import execute
             snapshot=self.refresh_snapshot()
-            workspace=controller.workspace
+            if snapshot is None:return
+            workspace=controller.workspace if controller else None
             def start(dialog):
                 period=dialog.period;source=self.refresh_source
                 self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress),dialog=dialog)
-            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start)
+            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start,can_start=controller is not None)
             self.refresh_maintenance(dialog)
             dialog.exec()
 

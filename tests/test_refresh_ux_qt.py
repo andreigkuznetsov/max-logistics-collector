@@ -204,3 +204,57 @@ def test_native_partial_checked_labels_and_many_gaps_stay_scrollable(app):
         button=d.findChild(QPushButton,name)
         assert button.isVisible() and d.rect().contains(button.geometry())
     d.reject()
+
+
+def test_native_no_source_history_backup_retry_and_readonly_window_remain_accessible(app,tmp_path,monkeypatch):
+    from PySide6.QtCore import QTimer
+    from tests.statistics_exclusion_fixture import prepare_workspace
+    from tests.test_refresh_audit_fixes import fault_after_success
+    from max_logistics_collector.flight_corrections import CorrectionSession,project_snapshot
+    from max_logistics_collector.offline_desktop import make_window
+    from max_logistics_collector.offline_snapshot import read_saved
+    saved=prepare_workspace(tmp_path/'no-source');fault_after_success(saved,monkeypatch)
+    seen=[]
+    with CorrectionSession(saved,ui_offset='+03:00') as controller:
+        window=make_window(controller.projection(),controller);window.show()
+        assert window.refresh_source is None and window.refresh_button.isEnabled()
+        def inspect():
+            d=window.findChild(QDialog,'messageRefreshRequest')
+            try:
+                assert d and d.isVisible()
+                assert not d.findChild(QPushButton,'startMessageRefresh').isEnabled()
+                retry=next(b for b in d.findChildren(QPushButton) if b.text()=='Повторить резервное копирование')
+                retry.click();wait(app,lambda:not window.refresh_busy)
+                assert not d.busy and d.isVisible()
+                assert not d.findChild(QPushButton,'startMessageRefresh').isEnabled()
+                assert 'источник обновления не настроен' in text(d,'refreshRequestError')
+                assert not any(b.text()=='Повторить резервное копирование' and b.isVisible() for b in d.findChildren(QPushButton))
+                seen.append(True)
+            finally:
+                if d:d.reject()
+        QTimer.singleShot(0,inspect);window.refresh_button.click();assert seen
+        window.close();app.processEvents()
+    snapshot=read_saved(saved)
+    window=make_window(project_snapshot(snapshot,ui_offset='+03:00'),snapshot_loader=lambda:read_saved(saved))
+    window.show();assert window.refresh_button.isEnabled()
+    def readonly():
+        d=window.findChild(QDialog,'messageRefreshRequest')
+        try:
+            assert d and 'Проверенный период:' in text(d,'refreshHistory')
+            assert not d.findChild(QPushButton,'startMessageRefresh').isEnabled()
+            assert not any('резервное копирование' in b.text() for b in d.findChildren(QPushButton))
+            seen.append(True)
+        finally:
+            if d:d.reject()
+    QTimer.singleShot(0,readonly);window.refresh_button.click();assert len(seen)==2
+    window.close();app.processEvents()
+
+
+def test_native_no_source_multiple_scopes_do_not_invent_history_or_gaps(app):
+    from copy import copy
+    first=R(1,'01','03');other=copy(R(2,'05','07'));other.chat_id='OTHER-SYNTHETIC'
+    d=request_dialog(None,[first,other],None,clock=lambda:NOW);d.show();app.processEvents()
+    assert 'нескольких областей' in text(d,'refreshHistory')
+    assert not d.findChild(QPushButton,'chooseRefreshGap').isVisible()
+    assert not d.findChild(QPushButton,'startMessageRefresh').isEnabled()
+    d.reject()

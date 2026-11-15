@@ -8,7 +8,7 @@ from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
 
-def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None):
+def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None,can_start=True):
     from PySide6.QtCore import QDate,QTimer,Qt
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
         QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit)
@@ -29,7 +29,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     content=QWidget();scroll.setWidget(content);layout=QVBoxLayout(content)
     def label(name,text=''):
         item=QLabel(text);item.setObjectName(name);item.setWordWrap(True);layout.addWidget(item);return item
-    label('refreshSource',source.label)
+    label('refreshSource',source.label if source else 'Источник обновления не настроен. Сохранённые проверки и обслуживание доступны без сбора.')
     previous=label('refreshHistory');last_attempt=label('refreshLastAttempt');last_attempt.setStyleSheet(RED)
     gap_box=QWidget();gap_layout=QVBoxLayout(gap_box);gap_layout.setContentsMargins(0,0,0,0);layout.addWidget(gap_box)
     gap_picker=QComboBox();gap_picker.setObjectName('refreshGapPicker');gap_layout.addWidget(gap_picker)
@@ -58,7 +58,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);buttons.addWidget(update)
     cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
     dialog.cancel_button=cancel;dialog.period=None;dialog.mode='selected'
-    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=True)
+    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None)
     def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
     def render():
         current=clock().astimezone(ZONE).date()
@@ -69,6 +69,8 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
             text='Будут проверены сообщения с '+start.date().toString('dd.MM.yyyy')+' по '+end.date().toString('dd.MM.yyyy')+' включительно'
             if end.date().toPython()==current:text+='\nСегодня - до момента запуска'
             preview.setText(text);error.clear();update.setEnabled(context['allow'])
+            if source is None:error.setText('Сбор недоступен: источник обновления не настроен. Автоматического переключения на MAX нет.')
+            elif not can_start:error.setText('Только просмотр сохранённых проверок. Сбор в этом режиме недоступен.')
             backup=context['backup']
             if backup and backup['state']!='ready':
                 error.setText('Перед новым обновлением подтвердите итоговую резервную копию. Сохранённое покрытие и история действуют.');update.setEnabled(False)
@@ -79,7 +81,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         warning.setText(gap_text(context['gaps'][index]) if 0<=index<len(context['gaps']) else '')
     def render_history(new_runs,new_backup):
         context['runs']=tuple(new_runs);context['backup']=new_backup
-        value=history(new_runs,source.scope,backup_state=new_backup)
+        value=history(new_runs,source.scope if source else None,backup_state=new_backup)
         previous.setText('\n'.join(value['lines']));last_attempt.setText(value['status']);last_attempt.setVisible(bool(value['status']))
         context['gaps']=value['gaps'];gap_picker.clear()
         for number,interval in enumerate(value['gaps'],1):
@@ -99,7 +101,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         if not dialog.cancel_event.is_set():dialog.stage.setText(value['stage'])
         dialog.counts.setText('\n'.join(counter_lines(value['counts'])))
     def finish(value,new_runs,new_backup,*,safe=True):
-        dialog.busy=False;context['allow']=safe;busy_note.hide()
+        dialog.busy=False;context['allow']=safe and can_start and source is not None;busy_note.hide()
         dialog.stage.clear();dialog.counts.clear();cancel.setText('Закрыть');cancel.setEnabled(True)
         for widget in (start,end,gap_picker,choose,tools):widget.setEnabled(safe)
         result.setPlainText('\n'.join(result_lines(value)))

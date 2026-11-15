@@ -39,6 +39,7 @@ def history(runs,scope=None,*,backup_state=None):
         (info:=receipt(r)) and info['result']=='success' and confirmed(r)),key=lambda r:r.id,reverse=True)
     if len({(r.source_system,r.identity_namespace,r.chat_id,str(r.adapter)) for r in scoped})>1:
         successes=[]
+        return dict(lines=['Сохранены проверки нескольких областей сбора. Общий проверенный период не определяется.'],status='',gaps=(),checked=())
     lines=[]
     if successes:
         latest=successes[0]
