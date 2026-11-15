@@ -258,3 +258,32 @@ def test_native_no_source_multiple_scopes_do_not_invent_history_or_gaps(app):
     assert not d.findChild(QPushButton,'chooseRefreshGap').isVisible()
     assert not d.findChild(QPushButton,'startMessageRefresh').isEnabled()
     d.reject()
+
+
+def test_native_initial_copy_retry_confirms_existing_b5_receipt_before_success(app,tmp_path):
+    from tests.statistics_exclusion_fixture import prepare_workspace
+    from max_logistics_collector.desktop_workspace import create_copy
+    from max_logistics_collector.flight_corrections import CorrectionSession
+    from max_logistics_collector.offline_desktop import make_window
+    from max_logistics_collector.message_refresh import retry_backup
+    from max_logistics_collector.offline_snapshot import read_saved
+    original=prepare_workspace(tmp_path/'original')
+    p=RequestedPeriod('2026-11-01T00:00+03:00','2026-11-13T00:00+03:00')
+    assert execute(original,Script([Batch(checked=((p.requested_from,p.requested_to),))]),p).status=='success'
+    copied=create_copy(original/'messages.sqlite3',tmp_path/'copy')
+    before=read_saved(copied)
+    assert before.collection_backup['state']=='initial_required'
+    with CorrectionSession(copied,ui_offset='+03:00') as controller:
+        window=make_window(controller.projection(),controller,refresh_source=Script([]));window.show()
+        snap=controller.saved_snapshot();d=request_dialog(window,snap.collection_runs,Script([]),backup_state=snap.collection_backup)
+        d.show();app.processEvents()
+        assert not d.findChild(QPushButton,'startMessageRefresh').isEnabled()
+        window.launch_refresh(lambda cancel,progress:retry_backup(copied,cancel=cancel,progress=progress),dialog=d)
+        wait(app,lambda:not window.refresh_busy);app.processEvents()
+        assert window.last_refresh_result.status=='success'
+        assert d.findChild(QPushButton,'startMessageRefresh').isEnabled()
+        assert 'Проверенный период:' in text(d,'refreshHistory')
+        d.reject();window.close();app.processEvents()
+    after=read_saved(copied)
+    assert after.collection_backup['state']=='ready'
+    assert (before.messages,before.decisions,before.collection_runs)==(after.messages,after.decisions,after.collection_runs)

@@ -150,7 +150,12 @@ def retry_backup(workspace, *, cancel=None, progress=lambda event:None):
     try:
         with DesktopSession(workspace) as session:
             progress(dict(stage='Проверка и публикация резервной копии',counts={}))
-            CollectionSession(session.store).retry_backup(timeout=30)
+            collection=CollectionSession(session.store)
+            collection.retry_backup(timeout=30)
+            # Explicit writable maintenance also establishes the existing initial
+            # receipt. A later read-only UI snapshot must not have to do that work.
+            if collection.backup_status(timeout=30).state!='ready':
+                raise ValueError('backup_readiness_not_confirmed')
         return RefreshResult('success',None)
     except Exception:
         return RefreshResult('error',None,errors=('Резервная копия не подтверждена. Сбор не запускался; проверьте хранилище перед повтором.',))
