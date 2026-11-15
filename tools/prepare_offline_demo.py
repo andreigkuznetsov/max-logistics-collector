@@ -35,8 +35,11 @@ def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_r
     refresh=None
     if synthetic_refresh_source is not None:
         refresh=json.loads(Path(synthetic_refresh_source).read_text(encoding='utf8'))
-        if refresh.get('format')!=1 or refresh.get('kind')!='synthetic' or not refresh.get('chat_id'):
+        if refresh.get('format') not in (1,2) or refresh.get('kind')!='synthetic' or not refresh.get('chat_id'):
             raise ValueError('Офлайн-демо принимает только явный синтетический источник обновления')
+        sys.path.insert(0,str(repo/'src'))
+        from max_logistics_collector.refresh_sources import SyntheticSource
+        SyntheticSource(refresh) # Reject malformed/duplicate snapshots before issuing an artifact number.
     if git(repo,'diff','HEAD','--name-only','--','src','tools','pyproject.toml').strip():
         raise ValueError('Подготовка демо требует зафиксированных исходников и инструментов')
     identity=build_identity(repo,registry=registry)

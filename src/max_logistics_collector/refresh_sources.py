@@ -1,5 +1,6 @@
 """Explicit sources: synthetic demo never falls back to the live MAX adapter."""
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -16,11 +17,11 @@ def load_source(workspace):
     if not path.is_file() or path.is_symlink() or path.is_junction():
         raise ValueError('Источник обновления не настроен. Выгрузка сохранённых данных доступна без MAX.')
     value = json.loads(path.read_text(encoding='utf8'))
-    if value.get('format') != 1 or not isinstance(value.get('chat_id'), str) or not value['chat_id'].strip():
+    if value.get('format') not in (1,2) or not isinstance(value.get('chat_id'), str) or not value['chat_id'].strip():
         raise ValueError('Некорректная настройка источника обновления.')
     if value.get('kind') == 'synthetic':
         return SyntheticSource(value)
-    if value.get('kind') == 'max':
+    if value.get('kind') == 'max' and value['format']==1:
         return MaxSource(value)
     raise ValueError('Неизвестный источник. Автоматическое переключение на MAX запрещено.')
 
@@ -28,8 +29,30 @@ def load_source(workspace):
 class SyntheticSource:
     label = 'Синтетический источник - MAX не запускается'
     def __init__(self, config):
-        self.config = config
+        self.config = deepcopy(config)
         self.scope = RunScope('max', 'max_link', config['chat_id'])
+        self.coverage=None
+        if config.get('format')==2:
+            bounds=config['coverage'];left,right=_utc(bounds['from']),_utc(bounds['to'])
+            if (left>=right or type(config.get('complete')) is not bool or
+                    not isinstance(config.get('snapshot_id'),str) or not config['snapshot_id'].strip() or
+                    type(config.get('expected_messages')) is not int or config['expected_messages']!=len(config['messages'])):
+                raise ValueError('invalid_synthetic_snapshot')
+            self.coverage=(left,right)
+        elif config.get('format')!=1:raise ValueError('invalid_synthetic_format')
+        ids=set()
+        for value in self.config['messages']:
+            if not isinstance(value['id'],str) or not value['id'].strip() or value['id'] in ids:raise ValueError('duplicate_synthetic_message')
+            ids.add(value['id']);instant=_utc(value['created_at'])
+            if self.coverage and not self.coverage[0]<=instant<self.coverage[1]:raise ValueError('synthetic_message_outside_snapshot')
+            self.observation(value,datetime.now(UTC)) # Validate all records before any reading/writing.
+
+    def observation(self,value,observed_at):
+        instant=_utc(value['created_at'])
+        return MessageObservation(MessageKey('max','max_link',self.scope.chat_id,value['id']),observed_at,
+            TextReading(value.get('text_state','complete'),value.get('text')),
+            AuthorReading(value['author'],'message_header') if value.get('author') else None,
+            MessageTimeReading('Синтетическое время',instant.astimezone(ZONE).strftime('%Y-%m-%dT%H:%M' if value.get('precision','minute')=='minute' else '%Y-%m-%dT%H:%M:%S'),value.get('precision','minute'),'+03:00'))
 
     @contextmanager
     def open(self, period, cancel, progress):
@@ -41,13 +64,18 @@ class SyntheticSource:
                 instant = _utc(value['created_at'])
                 if not period.requested_from <= instant < period.requested_to:
                     continue
-                selected.append(MessageObservation(
-                    MessageKey('max', 'max_link', self.scope.chat_id, value['id']), datetime.now(UTC),
-                    TextReading(value.get('text_state', 'complete'), value.get('text')),
-                    AuthorReading(value['author'], 'message_header') if value.get('author') else None,
-                    MessageTimeReading('Синтетическое время', instant.astimezone(ZONE).strftime('%Y-%m-%dT%H:%M' if value.get('precision','minute')=='minute' else '%Y-%m-%dT%H:%M:%S'), value.get('precision','minute'), '+03:00')))
-            # One batch is an authoritative synthetic enumeration of exactly the requested interval.
-            yield Batch(tuple(selected), ((period.requested_from, period.requested_to),))
+                selected.append(self.observation(value,datetime.now(UTC)))
+            yield Batch(tuple(selected))
+            # Evidence is emitted only after the entire independent snapshot was
+            # enumerated. Legacy delta lists have no authority to prove absence.
+            if cancel.is_set():raise RefreshCancelled()
+            readable=all(o.text.state=='complete' and o.availability.state=='present' for o in selected)
+            if self.coverage and self.config['complete'] and not readable:return
+            if self.coverage and self.config['complete'] and readable:
+                left=max(period.requested_from,self.coverage[0]);right=min(period.requested_to,self.coverage[1])
+                yield Batch(checked=((left,right),) if left<right else ())
+            else:
+                yield Batch(errors=('Синтетический источник не подтвердил завершённое чтение полного снимка чата.',))
         yield batches()
 
 

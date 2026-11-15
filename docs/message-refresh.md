@@ -226,8 +226,11 @@ MAX запуска: `python -m max_logistics_collector.refresh_setup --workspace
 команда проверяет его config/пояс, не открывает браузер и не переписывает существующий
 refresh-source.json. Она не создаёт/заменяет профиль автоматически.
 
-`SyntheticSource` даёт точное перечисление выбранного интервала и используется
-в отдельном демо. Его сообщения идут через тот же execute/B5/Store.observe.
+`SyntheticSource` формата2 даёт точное перечисление выбранного интервала только
+в пределах явно объявленного полного snapshot, с count/ID/date валидацией и
+terminal evidence после исчерпания iterator. Legacy format1 delta-list больше
+не подтверждает полный период. [Независимый fixture и определения счётчиков](synthetic-chat-demo.md).
+Его сообщения идут через тот же execute/B5/Store.observe.
 Подготовщик принимает только явно переданный synthetic config и копирует его
 в saved. Офлайн-launcher всегда передаёт synthetic-refresh-only: замена источника
 на max приводит к отказу до открытия БД/Qt/браузера. Автоматического fallback нет.

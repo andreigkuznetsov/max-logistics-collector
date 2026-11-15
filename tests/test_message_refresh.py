@@ -260,7 +260,7 @@ def test_synthetic_reread_keeps_existing_minute_precision_and_manual_exclusion(s
         session.exclude(find(session,'LOWER'),'Не нарушение',str(uuid4()))
         original=session.store.get_message(key('LOWER')).current_version
         history=session.store.flight_decision_snapshot()
-    source=SyntheticSource(dict(chat_id=SCOPE.chat_id,messages=[dict(id='LOWER',text=original.text,author='Автор LOWER',created_at='2026-11-03T09:10:00+03:00')]))
+    source=SyntheticSource(dict(format=2,complete=True,expected_messages=1,snapshot_id='test-one-message',coverage={'from':P.requested_from.isoformat(),'to':P.requested_to.isoformat()},chat_id=SCOPE.chat_id,messages=[dict(id='LOWER',text=original.text,author='Автор LOWER',created_at='2026-11-03T09:10:00+03:00')]))
     result=execute(saved,source,P)
     assert result.status=='success' and result.counts=={'no_change':1}
     with CorrectionSession(saved) as session:
@@ -326,7 +326,7 @@ def test_synthetic_inclusive_filter_export_is_detached_and_freshness_is_truthful
     import socket
     monkeypatch.setattr(socket,'socket',lambda *a,**k: (_ for _ in ()).throw(AssertionError('network forbidden')))
     period=RequestedPeriod('2026-11-07T00:00:00+03:00','2026-11-08T00:00:00+03:00')
-    config=dict(format=1,kind='synthetic',chat_id=SCOPE.chat_id,messages=[
+    config=dict(format=2,kind='synthetic',complete=True,expected_messages=2,snapshot_id='test-boundaries',coverage={'from':'2026-11-07T00:00:00+03:00','to':'2026-11-09T00:00:00+03:00'},chat_id=SCOPE.chat_id,messages=[
         dict(id='LEFT',created_at='2026-11-07T00:00:00+03:00',text='0711GOJMOI8'),
         dict(id='RIGHT',created_at='2026-11-08T00:00:00+03:00',text='0711GOJMOI9')])
     (saved/'refresh-source.json').write_text(json.dumps(config),encoding='utf8')

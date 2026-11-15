@@ -90,21 +90,25 @@ def counter_lines(counts,read_errors=None):
 
 
 def result_lines(result,*,backup_state=None,runs=(),saved=True):
+    current_counts=result.message_counts if result.message_counts is not None else result.counts
+    stats=counter_lines(current_counts,result.read_errors)
+    if result.requested is not None:
+        stats.insert(0,'Прочитано сообщений: '+(str(result.messages_read) if result.messages_read is not None else 'не подтверждено'))
     run=next((r for r in runs if r.id==result.run_id),None)
     info=receipt(run) if run else None
     complete=bool(info and info['result']=='success' and confirmed(run))
     notice=backup_notice(backup_state,stage=result.backup_failure,saved=False)
     if complete and notice:
         lines=['Сообщения проверены и сохранены. История сохранена.']
-        lines.extend(counter_lines(result.counts,result.read_errors))
+        lines.extend(stats)
         lines.extend(('Проверенный период: '+date_text((run.requested_from,run.requested_to)),notice))
         return lines
     if result.requested is None and result.backup_failure:
         return [backup_notice(backup_state,stage=result.backup_failure,saved=saved)]
     if result.requested is not None and result.backup_failure and result.run_id is None:
-        return [backup_notice(backup_state,stage=result.backup_failure,saved=saved),'Обновление сообщений не запускалось.']
+        return [backup_notice(backup_state,stage=result.backup_failure,saved=saved),*stats,'Обновление сообщений не запускалось.']
     lines=[OUTCOMES[result.status]]
-    lines.extend(counter_lines(result.counts,result.read_errors))
+    lines.extend(stats)
     if result.requested is None:
         lines.append('Служебная операция завершена. Сведения о сохранённых проверках обновлены.' if result.status=='success'
                      else 'Служебная операция не подтверждена. Проверьте состояние хранилища.')
@@ -113,9 +117,9 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
     requested=(result.requested.requested_from,result.requested.requested_to)
     if result.status=='success':
         lines.append('Проверенный период: '+date_text(requested))
-        if not result.counts:lines.append('Сообщений за выбранный период не найдено')
+        if result.messages_read==0 or (result.messages_read is None and not result.counts):lines.append('Сообщений за выбранный период не найдено')
     else:
-        if result.counts:lines.append('Сохранено наблюдений сообщений: '+str(sum(result.counts.values()))+'. Данные и история сохранены.')
+        if result.counts:lines.append('Успешно прочитанные сообщения и история сохранены.' if result.messages_read else 'Прежние сообщения и история сохранены.')
         else:lines.append('Новые сохранённые сообщения не подтверждены. Прежние данные и история сохраняются.')
         if result.checked:
             parts=[]

@@ -120,7 +120,9 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         for widget in (start,end,update,gap_picker,choose,tools):widget.setEnabled(False)
     def progress(value):
         if not dialog.cancel_event.is_set():dialog.stage.setText(value['stage'])
-        dialog.counts.setText('\n'.join(counter_lines(value['counts'])))
+        lines=counter_lines(value.get('message_counts',value['counts']),value.get('read_errors'))
+        if 'messages_read' in value:lines.insert(0,'Прочитано сообщений: '+str(value['messages_read']))
+        dialog.counts.setText('\n'.join(lines))
         dialog.counts.setVisible(bool(dialog.counts.text()))
     def finish(value,new_runs,new_backup,*,safe=True):
         dialog.busy=False;context['allow']=safe and can_start and source is not None;busy_note.hide()

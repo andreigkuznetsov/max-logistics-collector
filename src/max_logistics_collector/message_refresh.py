@@ -34,6 +34,24 @@ class RefreshResult:
     backup: str | None = None
     read_errors: int | None = None
     backup_failure: str | None = None
+    messages_read: int | None = None
+    message_counts: dict | None = None
+
+
+class MessageTotals:
+    """Current-run unique keys; durable observations remain unchanged."""
+    def __init__(self):self.outcomes={};self.unreadable=set()
+    def observe(self,key,outcome,readable):
+        if not readable:self.unreadable.add(key)
+        priority={'no_change':0,'updated':1,'inserted':2}
+        previous=self.outcomes.get(key)
+        if previous is None or priority[outcome]>priority[previous]:self.outcomes[key]=outcome
+    def counts(self):
+        counts={}
+        for key,outcome in self.outcomes.items():
+            if key not in self.unreadable:counts[outcome]=counts.get(outcome,0)+1
+        return counts
+    def read(self):return len(self.outcomes.keys()-self.unreadable)
 
 
 def run_records(store):
@@ -49,7 +67,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     if period.requested_to>datetime.now(UTC):
         return RefreshResult('error',period,errors=('Период сообщений не может заканчиваться в будущем.',))
     checked, errors, counts = [], [], {}
-    read_error_keys=set()
+    totals=MessageTotals()
     read_errors_known=True
     run_id = None
     backup = None
@@ -59,7 +77,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     def report(stage):
         nonlocal last_stage
         last_stage=stage
-        progress(dict(stage=stage, counts=dict(counts)))
+        progress(dict(stage=stage,counts=dict(counts),messages_read=totals.read(),message_counts=totals.counts(),read_errors=len(totals.unreadable) if read_errors_known else None))
     def cancelled():
         if cancel.is_set():
             raise RefreshCancelled()
@@ -95,8 +113,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                                 raise ValueError('source_scope_changed')
                             # Existing Store transaction preserves versions/decisions and rolls back one observation on failure.
                             result = collection.observe(run_id, str(uuid4()), observation)
-                            if observation.text.state!='complete' or observation.availability.state!='present':
-                                read_error_keys.add(observation.key)
+                            totals.observe(observation.key,result.result,observation.text.state=='complete' and observation.availability.state=='present')
                             counts[result.result] = counts.get(result.result, 0) + 1
                             report('Сохранение сообщений')
                         errors.extend(batch.errors)
@@ -119,8 +136,11 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                 # Only durable public observations count. An unresolved transaction is refused by B5.
                 observations = collection.list_run_observations(run_id)
                 counts = {}
+                totals=MessageTotals()
                 for observation in observations:
                     counts[observation.result] = counts.get(observation.result, 0) + 1
+                    payload=observation.payload
+                    totals.observe(observation.message_id,observation.result,payload['text']['state']=='complete' and payload['availability']['state']=='present')
                 if status!='success' and sum(counts.values()):
                     errors.append('Сохранённая часть: '+str(sum(counts.values()))+' наблюдений. Обновление не объявлено успешно завершённым.')
                 checked = union(checked)
@@ -134,7 +154,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
                     status = 'incomplete'
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
-                                 len(read_error_keys) if read_errors_known else None,backup_failure)
+                                 len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts())
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup)
     except Exception:
