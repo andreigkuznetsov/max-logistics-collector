@@ -332,6 +332,10 @@ class Store:
         from .structure import change_membership
         return change_membership(self,**values)
 
+    def manage_directory(self,**values):
+        from .directory_editor import manage
+        return manage(self,**values)
+
     def terminal_directory_snapshot(self):
         from .directory import snapshot,validate
         with self._read():

@@ -59,15 +59,21 @@ def _country(s,entity):
     code=_code(entity['code']);name=_text(entity['name'],'Укажите название страны.',200)
     if not re.fullmatch('[A-Z]{2}',code):raise CatalogError('Код страны: две латинские буквы, например BY.')
     by_name=next((k for k,v in s['countries'].items() if country_key(v['name'])==country_key(name)),None)
+    if any(s['countries'][key].get('archived',False) for key in {code,by_name} if key in s['countries']):
+        raise CatalogError('Страна в архиве. Сначала выполните явное восстановление.')
     if code in s['countries']:
-        if s['countries'][code]!=dict(code=code,name=name):raise CatalogError('Конфликт кода страны '+code)
+        if any(s['countries'][code][key]!=value for key,value in dict(code=code,name=name).items()):raise CatalogError('Конфликт кода страны '+code)
         return code
+    previous={}
     if by_name:
         if s['countries'][by_name]['code'] is not None:raise CatalogError('Название страны уже связано с другим кодом.')
-        del s['countries'][by_name]
+        previous=s['countries'].pop(by_name)
         for row in (*s['regions'].values(),*s['terminals'].values()):
             if row['country_ref']==by_name:row['country_ref']=code
-    s['countries'][code]=dict(code=code,name=name);return code
+        for terminal in s['terminals'].values():
+            for period in terminal['periods']:
+                if period.get('country_ref')==by_name:period['country_ref']=code
+    s['countries'][code]=dict(previous,code=code,name=name);return code
 
 
 def _entity(s,kind,entity):
@@ -76,17 +82,20 @@ def _entity(s,kind,entity):
     if kind=='region':
         parent=entity['country_ref']
         if parent not in s['countries']:raise CatalogError('Выберите страну региона.')
+        if s['countries'][parent].get('archived',False):raise CatalogError('Страна региона в архиве. Сначала восстановите её.')
         value=dict(code=code,name=name,country_ref=parent);target=s['regions']
     elif kind=='division':
         parent=entity['region_code']
         if parent not in s['regions']:raise CatalogError('Выберите регион дивизиона.')
+        if s['regions'][parent].get('archived',False):raise CatalogError('Регион дивизиона в архиве. Сначала восстановите его.')
         value=dict(code=code,name=name,region_code=parent);target=s['divisions']
     else:raise CatalogError('Неизвестная сущность.')
     if code in target:
         prior=target[code]
+        if prior.get('archived',False):raise CatalogError('Запись '+code+' в архиве. Сначала выполните явное восстановление.')
         # Initial confirmation can fill an absent country, never change a known parent/name.
-        if kind=='region' and prior['name']==name and prior['country_ref'] is None:target[code]=value
-        elif prior!=value:raise CatalogError('Конфликт '+kind+' '+code)
+        if kind=='region' and prior['name']==name and prior['country_ref'] is None:target[code]=dict(prior,**value)
+        elif any(prior[key]!=v for key,v in value.items()):raise CatalogError('Конфликт '+{'region':'региона','division':'дивизиона'}[kind]+' '+code)
     else:target[code]=value
     return code
 
@@ -108,6 +117,10 @@ def _period_at(terminal,day):
     return next((p for p in terminal['periods'] if (p['start'] is None or day>=p['start']) and (p['end'] is None or day<p['end'])),None)
 
 
+def _period_country(terminal, period):
+    return period.get('country_ref', terminal.get('base_country_ref', terminal['country_ref']))
+
+
 def _add(s,req):
     for kind in ('country','region','division'):
         for entity in req.get('drafts',{}).get(kind,[]):_entity(s,kind,entity)
@@ -116,13 +129,22 @@ def _add(s,req):
     country=req['country_ref']
     if country not in s['countries']:raise CatalogError('Выберите страну.')
     a=_assignment(s,country,req['organization_state'],req['region_code'],req['division_code'])
+    from .directory_editor import active_assignment
+    active_assignment(s,country,a)
     s['terminals'][code]=dict(code=code,name=name,country_ref=country,source='manual',legacy_effective_from=None,
         periods=[dict(id=1,start=None,end=None,**a)])
     return dict(code=code,entities_created={k:len(req.get('drafts',{}).get(k,[])) for k in ('country','region','division')})
 
 
 def _change(s,req):
-    t=s['terminals'][req['code']];a=_assignment(s,t['country_ref'],req['organization_state'],req['region_code'],req['division_code'])
+    t=s['terminals'][req['code']]
+    if t.get('archived',False):raise CatalogError('Сначала восстановите терминал из архива.')
+    selected=next((p for p in t['periods'] if p['id']==req.get('period_id')),t['periods'][-1])
+    country=req.get('country_ref',_period_country(t,selected))
+    a=_assignment(s,country,req['organization_state'],req['region_code'],req['division_code'])
+    from .directory_editor import active_assignment
+    active_assignment(s,country,a)
+    if 'country_ref' in req:a['country_ref']=country
     mode=req['mode'];periods=t['periods']
     if mode=='establish':
         if a['organization_state']=='unknown':raise CatalogError('Первая устанавливаемая принадлежность должна быть подтверждена.')
@@ -134,7 +156,7 @@ def _change(s,req):
         target.pop('legacy_basis',None);target.update(a)
     elif mode=='transfer':
         start=_date(req['from_date']);last=periods[-1]
-        if last['organization_state']=='unknown':raise CatalogError('Сначала установите первую принадлежность.')
+        if all(p['organization_state']=='unknown' for p in periods):raise CatalogError('Сначала установите первую принадлежность.')
         if last['start'] is not None and start<=last['start']:raise CatalogError('Дата перевода должна следовать за началом последнего периода.')
         last['end']=start;periods.append(dict(id=max(p['id'] for p in periods)+1,start=start,end=None,**a))
     else:raise CatalogError('Неизвестный режим изменения принадлежности.')
@@ -195,19 +217,24 @@ def _transition(store,before,req):
     if kind=='add_terminal':receipt=_add(s,req)
     elif kind=='membership':
         _text(req['reason'],'Укажите причину изменения.',255);receipt=_change(s,req)
+    elif kind=='directory_edit':
+        from .directory_editor import transition
+        receipt=transition(s,req)
     elif kind=='baseline':
         receipt=_baseline(s,req)
         if receipt['conflicts']:raise CatalogError('; '.join(receipt['conflicts']))
     elif kind=='import_snapshot':
         from .directory import legacy_at
         if type(req['import_id']) is not int or not store._connection.execute('SELECT 1 FROM terminal_imports WHERE id=?',(req['import_id'],)).fetchone():raise CatalogError('Неизвестный импорт структуры.')
+        changed={r[0] for r in store._connection.execute('SELECT code FROM terminal_versions WHERE import_id=?',(req['import_id'],))} if req.get('only_changed') else None
         for row in legacy_at(store,req['import_id']):
+            if changed is not None and row['code'] not in changed:continue
             code=row['code'];r=row['region_code'];div=row['division_code']
             if r in s['regions'] and s['regions'][r]['name']!=row['region']:raise CatalogError('Изменение имени региона требует отдельного исправления.')
             s['regions'].setdefault(r,dict(code=r,name=row['region'],country_ref=None))
             if div:
                 value=dict(code=div,name=row['division'],region_code=r)
-                if div in s['divisions'] and s['divisions'][div]!=value:raise CatalogError('Изменение дивизиона требует явного режима.')
+                if div in s['divisions'] and any(s['divisions'][div][key]!=v for key,v in value.items()):raise CatalogError('Изменение дивизиона требует явного режима.')
                 s['divisions'].setdefault(div,value)
             assignment=_assignment(s,None,'division' if div else 'region_direct',r,div)
             if code not in s['terminals']:
@@ -215,6 +242,7 @@ def _transition(store,before,req):
             else:
                 t=s['terminals'][code]
                 if t['source']!='import':raise CatalogError('Импорт пересекается с ручным/согласованным терминалом '+code)
+                if t.get('name_edited',False) and t['name']!=row['name']:raise CatalogError('Импорт не перезаписывает вручную исправленное название терминала '+code)
                 if any(t['periods'][-1][key]!=value for key,value in assignment.items()):raise CatalogError('Изменение принадлежности требует явного режима и причины.')
                 t['name']=row['name']
         receipt=dict(import_id=req['import_id'])
@@ -224,6 +252,10 @@ def _transition(store,before,req):
 
 def _validate_state(s):
     if set(s)!=set(('countries','regions','divisions','terminals')):raise CatalogError('Неверная структура каталога.')
+    for rows in s.values():
+        for row in rows.values():
+            if 'archived' in row and type(row['archived']) is not bool:raise CatalogError('Неверный признак архива.')
+            if 'name_edited' in row and type(row['name_edited']) is not bool:raise CatalogError('Неверное основание исправления названия.')
     names=set()
     for key,c in s['countries'].items():
         _text(c['name'],'country',200)
@@ -247,7 +279,9 @@ def _validate_state(s):
             if p['start'] is not None and p['end'] is not None and p['start']>=p['end']:raise CatalogError('Пустой исторический период.')
             if 'legacy_basis' in p and type(p['legacy_basis']) is not bool:raise CatalogError('Неверная отметка исторического основания.')
             context=_period_context(s,t,p)
-            _assignment(context,t['country_ref'],p['organization_state'],p['region_code'],p['division_code'])
+            country=_period_country(t,p)
+            if country is not None and country not in s['countries']:raise CatalogError('Неизвестная страна периода.')
+            _assignment(context,country,p['organization_state'],p['region_code'],p['division_code'])
 
 
 def state_at(store,revision=None):
@@ -259,10 +293,11 @@ def state_at(store,revision=None):
         try:
             if oid!=pos or str(UUID(key))!=key or _utc_text(_utc(stamp))!=stamp:raise ValueError()
             _text(actor,'actor',200);req=json.loads(raw);before=json.loads(before_raw)
-            if before!=state:raise ValueError()
+            if _json(before)!=_json(state):raise ValueError()
             after,receipt=_transition(store,state,req)
             _validate_state(after)
-            if after!=json.loads(after_raw) or receipt!=json.loads(receipt_raw):raise ValueError()
+            persisted=json.loads(after_raw);_validate_state(persisted)
+            if _json(after)!=_json(persisted) or _json(receipt)!=_json(json.loads(receipt_raw)):raise ValueError()
         except (ValueError,KeyError,TypeError,AttributeError) as error:
             raise CatalogError('Повреждена история структуры справочника.') from error
         state=after;events.append(dict(id=oid,operation_key=key,recorded_at=stamp,actor=actor,request=req,receipt=receipt))
@@ -271,7 +306,7 @@ def state_at(store,revision=None):
     return state,events
 
 
-def _append(store,req,operation_key,actor='local-user',initial=False):
+def _append(store,req,operation_key,actor='local-user',initial=False,expected_revision=None):
     _text(actor,'actor',200)
     try:
         if not isinstance(operation_key,str) or str(UUID(operation_key))!=operation_key:raise ValueError()
@@ -282,6 +317,9 @@ def _append(store,req,operation_key,actor='local-user',initial=False):
         return dict(json.loads(found[3]),revision=found[0],replayed=True)
     if store._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():raise CatalogError('Сначала завершите активный запуск.')
     before=None if initial else state_at(store)[0]
+    if expected_revision is not None and (type(expected_revision) is not int or
+            expected_revision!=store._connection.execute('SELECT COUNT(*) FROM catalog_structure_events').fetchone()[0]):
+        raise CatalogError('Справочник изменился. Закройте диалог и откройте его заново.')
     after,receipt=_transition(store,before,req);_validate_state(after)
     oid=store._connection.execute('SELECT COALESCE(MAX(id),0)+1 FROM catalog_structure_events').fetchone()[0]
     store._connection.execute('INSERT INTO catalog_structure_events VALUES(?,?,?,?,?,?,?,?)',
@@ -300,12 +338,13 @@ def add_terminal(store,*,operation_key,code,name,country_ref,organization_state=
     with store._write():return _append(store,req,operation_key,actor)
 
 
-def change_membership(store,*,operation_key,code,mode,organization_state,region_code=None,division_code=None,reason,period_id=None,from_date=None,actor='local-user'):
+def change_membership(store,*,operation_key,code,mode,organization_state,region_code=None,division_code=None,reason,period_id=None,from_date=None,actor='local-user',country_ref=None,expected_revision=None):
     req=dict(kind='membership',code=_terminal_code(code),mode=mode,organization_state=organization_state,region_code=region_code,division_code=division_code,reason=_text(reason,'Укажите причину.',255),period_id=period_id,from_date=from_date)
-    with store._write():return _append(store,req,operation_key,actor)
+    if country_ref is not None:req['country_ref']=country_ref
+    with store._write():return _append(store,req,operation_key,actor,expected_revision=expected_revision)
 
 
-def record_import(store,import_id):return _append(store,dict(kind='import_snapshot',import_id=import_id),str(uuid4()))
+def record_import(store,import_id):return _append(store,dict(kind='import_snapshot',import_id=import_id,only_changed=True),str(uuid4()))
 
 
 def baseline_plan(store,bundle):
@@ -336,9 +375,9 @@ def snapshot(store):
     state,events=state_at(store);entries=[]
     for code,t in sorted(state['terminals'].items()):
         p=t['periods'][-1];context=_period_context(state,t,p)
-        r=context['regions'].get(p['region_code']);d=context['divisions'].get(p['division_code']);c=state['countries'].get(t['country_ref'])
-        entries.append(dict(code=code,name=t['name'],country=c['name'] if c else None,country_code=c['code'] if c else None,country_ref=t['country_ref'],
+        r=context['regions'].get(p['region_code']);d=context['divisions'].get(p['division_code']);country=_period_country(t,p);c=state['countries'].get(country)
+        entries.append(dict(code=code,name=t['name'],country=c['name'] if c else None,country_code=c['code'] if c else None,country_ref=country,base_country_ref=t['country_ref'],archived=t.get('archived',False),
             organization_state=p['organization_state'],region_code=p['region_code'],region=r['name'] if r else None,division_code=p['division_code'],division=d['name'] if d else None,effective_from=p['start'],
-            source=t['source'],periods=deepcopy(t['periods']),legacy_effective_from=t['legacy_effective_from'],legacy_basis=deepcopy(t.get('legacy_basis')),history=[e for e in events if e['request'].get('code')==code or e['request']['kind'] in ('initialize','baseline','import_snapshot')]))
+            source=t['source'],periods=deepcopy(t['periods']),legacy_effective_from=t['legacy_effective_from'],legacy_basis=deepcopy(t.get('legacy_basis')),history=[e for e in events if (e['request'].get('code')==code and e['request'].get('entity_kind','terminal')=='terminal') or e['request']['kind'] in ('initialize','baseline','import_snapshot')]))
     return dict(entries=tuple(entries),countries=tuple(dict(ref=k,**v) for k,v in sorted(state['countries'].items())),
         regions=deepcopy(state['regions']),divisions=deepcopy(state['divisions']),operations=events,revision=len(events))

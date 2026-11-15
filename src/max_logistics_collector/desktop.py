@@ -12,6 +12,7 @@ from .desktop_workspace import DesktopSession,create_copy
 from .flight_candidates import parse_candidates
 from .storage import MessageKey
 from .storage.cases import CaseError
+from .desktop_style import CONTROL_STYLE
 
 
 def identity(record):
@@ -78,7 +79,7 @@ def make_window(session,*,display_offset='+03:00'):
             self.status=QLabel();self.status.setTextFormat(Qt.TextFormat.PlainText);self.status.setWordWrap(True);self.status.setObjectName('status');layout.addWidget(self.status)
             footer=QLabel('Счётчики относятся к показанному сохранённому набору, а не к итоговой статистике чата.')
             footer.setWordWrap(True);footer.setObjectName('footer');layout.addWidget(footer)
-            self.setStyleSheet('QMainWindow{background:#f4f7f8;color:#1a3440} QLabel#title{font-size:25px;font-weight:650} QLineEdit,QComboBox{padding:8px;border:1px solid #b8c9d1;border-radius:5px;background:white} QPushButton{padding:9px 13px;border-radius:5px;background:#1b655f;color:white} QPushButton:disabled{background:#c5d0d4;color:#53636c} QTableWidget,QTextEdit{background:white;border:1px solid #d6e0e5;selection-background-color:#d2e9e5;selection-color:#183a37} QHeaderView::section{background:#e6eef1;border:0;padding:8px;text-align:left} QLabel#footer{color:#5c707b;font-size:11px} QLabel#status{padding:8px;background:#e9f1f2}')
+            self.setStyleSheet('QMainWindow{background:#f4f7f8;color:#1a3440} QLabel#title{font-size:25px;font-weight:650} QTableWidget,QTextEdit{background:white;border:1px solid #d6e0e5;selection-background-color:#d2e9e5;selection-color:#183a37} QHeaderView::section{background:#e6eef1;border:0;padding:8px;text-align:left} QLabel#footer{color:#5c707b;font-size:11px} QLabel#status{padding:8px;background:#e9f1f2}'+CONTROL_STYLE)
             self.link_button.clicked.connect(self.link_selected);self.merge_button.clicked.connect(self.merge_selected);self.undo_button.clicked.connect(self.undo_selected)
             self.reload_button.clicked.connect(self.refresh);self.search.textChanged.connect(self.render)
             self.table.itemSelectionChanged.connect(self.selection_changed);self.open_button.clicked.connect(self.open_link)

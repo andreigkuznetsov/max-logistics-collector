@@ -107,6 +107,14 @@ class CorrectionSession(DesktopSession):
         receipt=self.store.add_directory_terminal(**values)
         return self.projection(),receipt
 
+    def manage_directory(self, **values):
+        receipt=self.store.manage_directory(**values)
+        return self.projection(),receipt
+
+    def change_membership(self, **values):
+        receipt=self.store.change_terminal_membership(**values)
+        return self.projection(),receipt
+
     def apply(self, entry, number, reason, operation_key):
         result = self.store.correct_flight(self._key(entry),number,reason=reason,operation_key=operation_key,
             source_revision=entry.record.current_version.revision,

@@ -3,6 +3,7 @@ import argparse
 from html import escape
 import sys
 from .offline_snapshot import read_saved
+from .desktop_style import CONTROL_STYLE
 
 
 def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None):
@@ -121,7 +122,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 self.tabs.addTab(table, f'{name} ({len(rows)})')
             self.correct_button = self.undo_button = self.exclude_button = self.undo_exclusion_button = self.add_terminal_button = None
             if controller is not None:
-                actions = QHBoxLayout()
+                from .directory_widgets import ActionFlow
+                actions = ActionFlow()
                 self.correct_button = QPushButton('Исправить номер рейса')
                 self.correct_button.setObjectName('correctFlight')
                 self.undo_button = QPushButton('Отменить исправление')
@@ -139,7 +141,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 self.add_terminal_button.clicked.connect(self.add_unknown_terminal)
                 actions.addWidget(self.add_terminal_button)
                 actions.addWidget(self.correct_button); actions.addWidget(self.exclude_button)
-                actions.addWidget(self.undo_button); actions.addWidget(self.undo_exclusion_button); actions.addStretch()
+                actions.addWidget(self.undo_button); actions.addWidget(self.undo_exclusion_button)
                 layout.addLayout(actions)
                 for table in self.tables:
                     table.itemSelectionChanged.connect(self.update_actions)
@@ -153,11 +155,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.search.textChanged.connect(self.search_changed)
             self.tabs.currentChanged.connect(self.tab_changed)
             self.setStyleSheet('QMainWindow{background:#f4f7f8;color:#183541} QLabel#title{font-size:25px;font-weight:600} '
-                'QLineEdit{padding:8px;background:white;border:1px solid #b6c8ce;border-radius:5px} '
                 'QTableWidget,QTextEdit{background:white;border:1px solid #d6e0e5;selection-background-color:#d2e9e5;selection-color:#183a37} '
                 'QHeaderView::section{background:#e6eef1;border:0;padding:8px} '
                 'QTabBar::tab{padding:10px 20px} QTabBar::tab:selected{background:#d2e9e5} '
-                'QLabel#footer{color:#526a76} QPushButton{padding:8px 12px}')
+                'QLabel#footer{color:#526a76} '+CONTROL_STYLE)
             for index in range(3):
                 self.render(index)
             self.update_visible()
