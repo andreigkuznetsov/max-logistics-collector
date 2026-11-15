@@ -1,0 +1,409 @@
+"""Opt-in isolated diagnostic reader. It never emits confirmed coverage."""
+from contextlib import contextmanager
+from dataclasses import dataclass, asdict, replace
+from datetime import UTC, datetime
+from pathlib import Path
+import argparse
+import ctypes
+from ctypes import wintypes as w
+import json
+import multiprocessing as mp
+import os
+import time
+
+from .message_refresh import Batch, RefreshCancelled, execute
+from .storage import RunScope, RequestedPeriod, MessageObservation, AuthorReading
+from .max_browser import parse_day
+
+
+class DiagnosticStop(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Limits:
+    seconds: float = 300
+    scrolls: int = 8
+    unique: int = 40
+    copies: int = 50
+
+    def __post_init__(self):
+        if (isinstance(self.seconds,bool) or not 0 < self.seconds <= 300 or
+                any(type(v) is not int or not 1 <= v <= maximum for v,maximum in
+                    ((self.scrolls,8),(self.unique,40),(self.copies,50)))):
+            raise ValueError('diagnostic_limits')
+
+
+class Budget:
+    def __init__(self, limits, deadline, cancel, *, clock=time.monotonic):
+        self.limits=limits; self.deadline=deadline; self.cancel=cancel; self.clock=clock
+        self.scrolls=0; self.copies=0; self.keys=set()
+
+    def check(self, *, counters=True):
+        if self.cancel.is_set():raise RefreshCancelled()
+        if self.clock() >= self.deadline:raise DiagnosticStop('time_limit')
+        if counters:
+            for value,maximum,reason in ((self.scrolls,self.limits.scrolls,'scroll_limit'),
+                    (self.copies,self.limits.copies,'copy_limit'),(len(self.keys),self.limits.unique,'unique_limit')):
+                if value >= maximum:raise DiagnosticStop(reason)
+
+    def ms(self, cap=1500):
+        self.check(counters=False)
+        return max(1,min(cap,int((self.deadline-self.clock())*1000)))
+
+    def reserve(self, kind):
+        self.check()
+        if kind=='scroll':self.scrolls+=1
+        elif kind=='copy':self.copies+=1
+        else:raise ValueError('diagnostic_operation')
+
+    def identify(self, key):
+        if key not in self.keys and len(self.keys)>=self.limits.unique:
+            raise DiagnosticStop('unique_limit')
+        self.keys.add(key)
+
+    def values(self):
+        return dict(scrolls=self.scrolls,copies=self.copies,unique=len(self.keys),
+                    elapsed_limit_s=self.limits.seconds)
+
+
+def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostics, title):
+    from .refresh_sources import make_max_adapter
+    base=make_max_adapter(page,contract,scope,period,offset,cancel=budget.cancel,
+        deadline=budget.deadline,expected_title=title,diagnostics=diagnostics)
+    # Same observed card/own-slot/nonce path, with limits covering preflight too.
+    class Bounded(type(base)):
+        def _timeline(self):
+            value=super()._timeline()
+            header=self.page.locator(self.contract.chat_title)
+            if header.count()!=1 or not header.is_visible() or header.inner_text()!=self.expected_title:
+                raise DiagnosticStop('target_chat_lost')
+            return value
+
+        def _budget(self):
+            value=budget.ms(min(1500,self.contract.timeout_ms))
+            self.page.set_default_timeout(value);return value
+
+        def _copy_key(self,node):
+            def visible():
+                return node.evaluate('''(n,s)=>{
+                    const a=n.getBoundingClientRect(),r=n.closest(s).getBoundingClientRect();
+                    return n.isConnected&&a.width>0&&a.height>0&&a.top>=Math.max(0,r.top)&&a.bottom<=Math.min(innerHeight,r.bottom);
+                }''',self.contract.timeline)
+            budget.check()
+            if not visible():
+                # Account for card positioning explicitly, rather than letting
+                # Playwright silently scroll dozens of offscreen DOM cards.
+                budget.reserve('scroll');node.scroll_into_view_if_needed(timeout=budget.ms())
+                budget.check()
+                if not visible():raise DiagnosticStop('identity_card_not_fully_visible')
+            root=self._timeline()
+            position=root.evaluate('n=>[n.scrollTop,n.scrollLeft,scrollX,scrollY]')
+            budget.reserve('copy')
+            key=super()._copy_key(node);budget.identify(key)
+            after=root.evaluate('n=>[n.scrollTop,n.scrollLeft,scrollX,scrollY]')
+            if position!=after:
+                self.diagnostics.event('unexpected_copy_scroll',before=position,after=after)
+                raise DiagnosticStop('implicit_copy_scroll')
+            return key
+
+        def _scroll(self,timeline,*,newest=False):
+            if newest:raise DiagnosticStop('newest_seek_not_allowed')
+            from .reply_author import ReplyAuthorResolver
+            ReplyAuthorResolver(self).safe()
+            budget.reserve('scroll');self._budget()
+            self.scrolls+=1
+            timeline.evaluate('n=>{n.scrollTop=0}')
+
+    return Bounded(page,contract,scope,period,offset,
+        deadline=budget.deadline,expected_title=title,diagnostics=diagnostics)
+
+
+def read_windows(adapter, budget, *, record=lambda value:None):
+    """Read all identified entries (including boundary anchors) within the cap.
+
+    Shared IDs are only a gap guard. No full-segment authority exists in the DOM
+    contract; even both anchors and overlap never become Batch.checked.
+    """
+    seen={};previous=None;upper=False;lower=False;number=0
+    while True:
+        budget.check();timeline=adapter._timeline();c=adapter.contract
+        shape=timeline.evaluate('''(root,c)=>{
+            const all=[...root.querySelectorAll('.messageWrapper')];
+            return {all:all.length,selected:root.querySelectorAll(c.message).length,
+                unknown:all.filter(n=>!n.matches(c.message)).length,
+                busy:!!root.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'),
+                top:root.scrollTop,height:root.scrollHeight,viewport:root.clientHeight};
+        }''',{'message':c.message})
+        record(dict(stage='window_before',number=number,shape=shape))
+        if shape['unknown'] or shape['all']!=shape['selected']:raise DiagnosticStop('unknown_card')
+        if shape['busy']:raise DiagnosticStop('loading_not_confirmed')
+        if not shape['all']:raise DiagnosticStop('empty_window_unconfirmed')
+        original=timeline.inner_text();nodes=timeline.locator(c.day+', '+c.message).element_handles()
+        day=None;raw=None;keys=[];last_time=None
+        try:
+            for node in nodes:
+                budget.check()
+                if node.evaluate('(n,s)=>n.matches(s)',c.day):
+                    raw=node.inner_text();day=parse_day(raw,adapter.clock().astimezone(adapter.offset),c.calendar_year)
+                    continue
+                if day is None:raise DiagnosticStop('day_unconfirmed')
+                fields=adapter._fields(node,day=day,day_raw=raw)
+                reading,local=adapter._message_time(node,day,fields[2],raw)
+                instant=local.replace(tzinfo=adapter.offset).astimezone(UTC)
+                if last_time is not None and instant<last_time:raise DiagnosticStop('window_order_unconfirmed')
+                last_time=instant
+                key=adapter._copy_key(node)
+                fields=adapter._confirm_message_reading(node,key,fields,day,raw)
+                observation=MessageObservation(key,adapter.clock(),fields[0],
+                    AuthorReading(fields[1],'message_header') if fields[1] else None,reading)
+                payload=observation.payload()
+                if key in seen and seen[key]!=payload:raise DiagnosticStop('card_changed_inside_pass')
+                duplicate=key in seen;seen[key]=payload;keys.append(key)
+                upper=upper or instant>=adapter.period.requested_to
+                lower=lower or instant<adapter.period.requested_from
+                if not duplicate and adapter.period.requested_from<=instant<adapter.period.requested_to:
+                    yield Batch((observation,))
+                budget.check()
+                if lower and not upper:raise DiagnosticStop('upper_boundary_unconfirmed')
+            stable=timeline.evaluate('''(root,v)=>{
+                const now=[...root.querySelectorAll(v.selector)];
+                return now.length===v.nodes.length&&now.every((n,i)=>n===v.nodes[i]);
+            }''',{'selector':c.day+', '+c.message,'nodes':nodes}) and timeline.inner_text()==original
+            if not stable:raise DiagnosticStop('window_changed_during_copy')
+        finally:
+            for node in nodes:node.dispose()
+        shared=set(keys)&set(previous or ())
+        record(dict(stage='window_after',number=number,keys=[asdict(k) for k in keys],
+            upper_anchor_observed=upper,lower_anchor_observed=lower,shared=len(shared),
+            full_segment_proven=False,**budget.values()))
+        if previous is not None and not shared:raise DiagnosticStop('window_gap')
+        if upper and lower:raise DiagnosticStop('bounded_interval_observed_not_exhaustive')
+        previous=tuple(keys);budget.check();adapter._scroll(timeline);budget.check()
+        # Small cooperative waits, never a refreshed operation/session deadline.
+        until=min(budget.deadline,time.monotonic()+5)
+        while timeline.inner_text()==original:
+            budget.check(counters=False)
+            if time.monotonic()>=until:raise DiagnosticStop('no_observable_progress')
+            adapter.page.wait_for_timeout(min(50,budget.ms(50)))
+        number+=1
+
+
+class DiagnosticSource:
+    label='Диагностическое чтение - полнота DOM не подтверждается'
+    def __init__(self, settings, budget, directory):
+        self.settings=settings;self.budget=budget;self.directory=Path(directory)
+        self.scope=RunScope('max','max_link',settings['chat_id'])
+
+    @contextmanager
+    def open(self, period, cancel, progress):
+        from .max_browser import load_contract,parse_offset
+        from .reply_diagnostics import ReplyDiagnostics
+        from .access import session_gate
+        from playwright.sync_api import sync_playwright
+        b=self.budget;cfg=self.settings
+        contract=replace(load_contract(cfg['contract']),timeout_ms=1500)
+        diag=ReplyDiagnostics(self.directory)
+        def batches():
+            context=None
+            try:
+                b.check()
+                if cfg.get('browsers_path'):os.environ['PLAYWRIGHT_BROWSERS_PATH']=cfg['browsers_path']
+                with session_gate(profile_dir=Path(cfg['profile']).parent,mode='maintenance',timeout=0),sync_playwright() as engine:
+                    context=engine.chromium.launch_persistent_context(cfg['profile'],headless=bool(cfg.get('fixture_html')),
+                        accept_downloads=False,permissions=['clipboard-read','clipboard-write'],
+                        timeout=b.ms(10000),executable_path=cfg.get('executable'),
+                        args=['--disable-background-networking'])
+                    try:
+                        context.set_default_timeout(b.ms())
+                        if cfg.get('fixture_html'):
+                            context.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=cfg['fixture_html']))
+                        page=context.new_page();b.check()
+                        page.goto(cfg['url'],wait_until='domcontentloaded',timeout=b.ms(10000))
+                        adapter=bounded_adapter(page,contract,self.scope,period,parse_offset('+03:00'),
+                            budget=b,diagnostics=diag,title=cfg['title'])
+                        # Bind only one fully visible known card; never scroll for preflight.
+                        nodes=adapter._timeline().locator(contract.message).element_handles()
+                        try:
+                            visible=[n for n in nodes if n.evaluate('''(n,s)=>{
+                                const a=n.getBoundingClientRect(),r=n.closest(s).getBoundingClientRect();
+                                return n.isConnected&&a.width>0&&a.height>0&&a.top>=Math.max(0,r.top)&&a.bottom<=Math.min(innerHeight,r.bottom);
+                            }''',contract.timeline)]
+                            if not visible:raise DiagnosticStop('no_visible_identity_card')
+                            adapter.preflight(selected_node=visible[0])
+                        finally:
+                            for n in nodes:n.dispose()
+                        yield from read_windows(adapter,b,record=lambda value:diag.event('diagnostic_window',detail=value))
+                    except BaseException as error:
+                        try:diag.failure('diagnostic',error,page if 'page' in locals() else None)
+                        except BaseException as diagnostic_error:error.add_note('diagnostic_capture_failed: '+type(diagnostic_error).__name__)
+                        raise
+                    finally:
+                        if context is not None:context.close()
+            except RefreshCancelled:raise
+            except Exception as error:
+                code=str(error) if isinstance(error,DiagnosticStop) else type(error).__name__
+                diag.event('diagnostic_stop',code=code,full_segment_proven=False,**b.values())
+                yield Batch(errors=('Диагностика остановлена: '+code+'. Полнота периода не подтверждена.',))
+        yield batches()
+
+
+def _job():
+    """Existing Windows KILL_ON_JOB_CLOSE pattern, only for our newborn worker."""
+    class Basic(ctypes.Structure):
+        _fields_=[('process_time',ctypes.c_int64),('job_time',ctypes.c_int64),('flags',w.DWORD),('min_ws',ctypes.c_size_t),('max_ws',ctypes.c_size_t),('active',w.DWORD),('affinity',ctypes.c_size_t),('priority',w.DWORD),('scheduling',w.DWORD)]
+    class IO(ctypes.Structure):
+        _fields_=[(n,ctypes.c_uint64) for n in ('reads','writes','other','read_bytes','write_bytes','other_bytes')]
+    class Extended(ctypes.Structure):
+        _fields_=[('basic',Basic),('io',IO),('process_memory',ctypes.c_size_t),('job_memory',ctypes.c_size_t),('peak_process',ctypes.c_size_t),('peak_job',ctypes.c_size_t)]
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    for name,args,ret in (
+        ('CreateJobObjectW',[ctypes.c_void_p,w.LPCWSTR],w.HANDLE),
+        ('SetInformationJobObject',[w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD],w.BOOL),
+        ('AssignProcessToJobObject',[w.HANDLE,w.HANDLE],w.BOOL),
+        ('TerminateJobObject',[w.HANDLE,w.UINT],w.BOOL),('CloseHandle',[w.HANDLE],w.BOOL)):
+        fn=getattr(k,name);fn.argtypes=args;fn.restype=ret
+    handle=k.CreateJobObjectW(None,None)
+    if not handle:raise ctypes.WinError(ctypes.get_last_error())
+    info=Extended();info.basic.flags=0x2000
+    if not k.SetInformationJobObject(handle,9,ctypes.byref(info),ctypes.sizeof(info)):
+        k.CloseHandle(handle);raise ctypes.WinError(ctypes.get_last_error())
+    return k,handle
+
+
+def _worker(settings, limits, deadline, go, cancel, result_path):
+    # No browser or writable DB before the parent assigns this process to its job.
+    if not go.wait(max(0,deadline-time.monotonic())):return
+    result_path=Path(result_path)
+    try:
+        validate_settings(settings,Path(result_path))
+        budget=Budget(limits,deadline,cancel)
+        if settings.get('_test_hang'):
+            # Only reachable by direct test API, never an admitted live manifest.
+            while True:time.sleep(1)
+        source=DiagnosticSource(settings,budget,result_path.parent)
+        period=RequestedPeriod(settings['from'],settings['to'])
+        def progress(value):
+            if value['stage']=='Сохранение сообщений':
+                write_json(result_path.parent/'progress.json',dict(saved_count_lower_bound=value['messages_read'],**budget.values()))
+        result=execute(settings['workspace'],source,period,cancel=cancel,progress=progress)
+        value=dict(status=result.status,coverage='unknown',checked=[],messages_read=result.messages_read,
+            counts=result.message_counts,read_errors=result.read_errors,run_id=result.run_id,**budget.values())
+    except BaseException as error:
+        value=dict(status='error',coverage='unknown',checked=[],error_type=type(error).__name__)
+    write_json(result_path,value)
+
+
+def supervise(settings, limits, result_path, *, cancel_file=None):
+    """Whole worker/browser tree is bounded, including stuck protocol/close calls."""
+    start=time.monotonic();deadline=start+limits.seconds
+    ctx=mp.get_context('spawn');go=ctx.Event();cancel=ctx.Event()
+    k,handle=_job();process=None;reason=None;cancel_end=None
+    try:
+        process=ctx.Process(target=_worker,args=(settings,limits,deadline,go,cancel,str(result_path)))
+        process.start()
+        if not k.AssignProcessToJobObject(handle,w.HANDLE(process.sentinel)):
+            # Worker has not passed go, so no browser/DB can have opened.
+            code=ctypes.get_last_error();process.terminate();process.join(max(0,min(1,deadline-time.monotonic())))
+            raise ctypes.WinError(code)
+        go.set()
+        while process.is_alive():
+            try:
+                now=time.monotonic()
+                if cancel_file and Path(cancel_file).exists() and cancel_end is None:
+                    cancel.set();cancel_end=min(deadline,now+2);reason='cancelled'
+                if now>=deadline or cancel_end is not None and now>=cancel_end:
+                    reason=reason or 'time_limit'
+                    k.TerminateJobObject(handle,1);break
+                process.join(min(.02,max(0,deadline-now)))
+            except KeyboardInterrupt:
+                cancel.set();cancel_end=min(deadline,time.monotonic()+2);reason='cancelled'
+        process.join(max(0,min(.2,deadline-time.monotonic())))
+    finally:
+        k.CloseHandle(handle) # Also removes only our surviving browser descendants.
+    path=Path(result_path)
+    value=json.loads(path.read_text(encoding='utf8')) if path.exists() else dict(status='interrupted',coverage='unknown',checked=[])
+    progress=path.parent/'progress.json'
+    if not path.exists() and progress.exists():value.update(json.loads(progress.read_text(encoding='utf8')))
+    if reason:value.update(status=reason,hard_stop=process.exitcode!=0,inspection_required=process.exitcode!=0)
+    value['elapsed_s']=time.monotonic()-start
+    write_json(path,value)
+    return value
+
+
+def write_json(path,value):
+    path=Path(path);pending=path.with_suffix('.pending')
+    with pending.open('w',encoding='utf8') as stream:
+        json.dump(value,stream,ensure_ascii=False,indent=2);stream.flush();os.fsync(stream.fileno())
+    os.replace(pending,path)
+
+
+def validate_settings(settings,result_path=None):
+    from .desktop_workspace import outside
+    from .private_files import check_private
+    if os.environ.get('PWDEBUG') or os.environ.get('DEBUG'):raise ValueError('diagnostic_debug_logging_forbidden')
+    root=outside(settings['root']).resolve(strict=True);check_private(root)
+    workspace=outside(settings['workspace']).resolve(strict=True)
+    profile=outside(settings['profile']).resolve(strict=True)
+    if workspace!=root/'saved' or profile!=root/'browser/browser-profile':raise ValueError('diagnostic_copy_paths')
+    database=workspace/'messages.sqlite3'
+    if database.is_symlink() or database.is_junction() or database.stat().st_nlink!=1:
+        raise ValueError('diagnostic_database_alias')
+    if Path(settings['source_database']).resolve()==workspace/'messages.sqlite3':raise ValueError('diagnostic_source_is_copy')
+    if profile==Path(settings['source_profile']).resolve():raise ValueError('diagnostic_source_profile')
+    for original in (Path(settings['source_database']).parent,Path(settings['source_profile'])):
+        if root.is_relative_to(original.resolve()) or original.resolve().is_relative_to(root):raise ValueError('diagnostic_source_overlap')
+    if result_path is not None and not result_path.resolve().is_relative_to(root/'attempts'):
+        raise ValueError('diagnostic_output_outside_stand')
+    check_private(workspace);check_private(profile)
+    period=RequestedPeriod(settings['from'],settings['to'])
+    if (period.requested_from.isoformat(),period.requested_to.isoformat())!=('2026-11-15T09:00:00+00:00','2026-11-15T10:00:00+00:00'):
+        raise ValueError('diagnostic_period')
+    if settings['title']!='Некачественная загрузка':raise ValueError('diagnostic_title')
+    return root
+
+
+def load_settings(root):
+    from hashlib import sha256
+    root=Path(root).resolve(strict=True)
+    manifest=json.loads((root/'stand.json').read_text(encoding='utf8'))
+    if manifest.get('format')!='refresh-diagnostic-stand/1' or manifest['root']!=str(root):raise ValueError('diagnostic_stand_format')
+    for name,expected in manifest['runtime_files'].items():
+        path=root/'runtime'/name
+        if not path.resolve().is_relative_to(root/'runtime') or sha256(path.read_bytes()).hexdigest()!=expected:
+            raise ValueError('diagnostic_runtime_changed')
+    settings=manifest['settings'];validate_settings(settings)
+    if settings.get('fixture_html') or settings.get('_test_hang'):raise ValueError('diagnostic_live_test_seam')
+    from .history_probe import load_probe_config,workspace_path
+    cfg,contract,scope,offset=load_probe_config(workspace_path(root/'browser'))
+    if (cfg['chat_id'],cfg['chat_title'],cfg['ui_offset'],cfg['chat_url'])!=(settings['chat_id'],settings['title'],'+03:00',settings['url']):
+        raise ValueError('diagnostic_profile_config_changed')
+    if settings['contract']!=str(root/'browser/dom-contract.json'):raise ValueError('diagnostic_contract_path')
+    # Settings cannot raise any hard maximum; manifests use the approved defaults.
+    if manifest['limits']!=asdict(Limits()):raise ValueError('diagnostic_manifest_limits')
+    return settings,manifest
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description='Изолированный стенд; inspect не открывает MAX.')
+    parser.add_argument('command',choices=('inspect','run','cancel'))
+    parser.add_argument('--root',required=True,type=Path)
+    parser.add_argument('--allow-live-read',action='store_true')
+    args=parser.parse_args(argv)
+    settings,manifest=load_settings(args.root);root=Path(settings['root'])
+    if args.command=='inspect':
+        print(json.dumps(dict(source_commit=manifest['source_commit'],period=[settings['from'],settings['to']],
+            limits=manifest['limits'],workspace=settings['workspace'],profile=settings['profile'],live_started=False),ensure_ascii=False));return 0
+    if args.command=='cancel':
+        (root/'cancel.request').touch(exist_ok=False);print('Отмена запрошена.');return 0
+    if not args.allow_live_read:raise ValueError('Для будущего запуска нужен явный --allow-live-read; сейчас MAX не запускался.')
+    # Exclusive, one attempt only. No automatic restart after any failure.
+    with (root/'live-attempt.json').open('x',encoding='utf8') as stream:
+        json.dump(dict(started=datetime.now(UTC).isoformat(),source_commit=manifest['source_commit']),stream)
+    from .private_files import private_directory
+    attempt=root/'attempts/live-01';private_directory(attempt,exclusive=True)
+    value=supervise(settings,Limits(),attempt/'result.json',cancel_file=root/'cancel.request')
+    print(json.dumps(value,ensure_ascii=False));return 0
+
+
+if __name__=='__main__':raise SystemExit(main())
