@@ -1,3 +1,47 @@
+# Последовательное GUI-обновление PR119/122 - результат 17.11.2026
+
+Исполняемый кандидат **225a1c08f9bec6eae8dcda0516914dc3747a6379** прошёл
+независимое code-review и досрочный общий аудит из-за интеграции process source,
+proof/checkpoint/recovery и управления GUI. Проверяющие с собственным контекстом:
+**/root/gui_refresh_code_review** и **/root/gui_refresh_system_audit**; в реализации
+не участвовали, код не меняли, завершённые раунды имеют статус completed.
+[Code-review exact225](https://github.com/andreigkuznetsov/max-logistics-collector/pull/122#issuecomment-6931239213),
+[системный аудит exact225](https://github.com/andreigkuznetsov/max-logistics-collector/pull/122#issuecomment-6931239750).
+Охват общего аудита: inventory128 source/control/tools, прежний проверенный
+core/Store/decisions/DDL/B1-B5, общий reader и безопасность собственного текста,
+группового автора, свежего полного ID; atomic proof, IPC/owned processes,
+deadline/cancel/auth/cap3, receipt/freshness/GUI/delivery. Последующие раунды
+сверяли применимость этого охвата по байтам и новые точечные исправления,
+а не выдавались за повторный полный regression128. Отрицательные раунды и
+исправления сохранены в комментариях PR, замечания перепроверены на новых SHA.
+
+Отдельно проверены сохранённые доказательства реального обычного Windows Qt GUI
+с headless MAX, run97: **13.11.2026 [10:00,12:00) Москва**, три прочитанных,
+три без изменений, ошибок0, категории **3 = 0 + 1 + 0 + 2**. Receipt success,
+coverage complete в согласованном смысле available_ui_history; B5 опубликован
+для run97. Одна принятая непрерывная window:59 индексов/15 fresh ID, свежие
+границы по обе стороны часа; terminal=false. Живое межоконное recovery этим
+одним успешным проходом не подтверждается: оно проверялось отдельно локально.
+[Независимый review результатов](https://github.com/andreigkuznetsov/max-logistics-collector/pull/122#issuecomment-6931438421),
+[системная сверка результатов/БД/B5](https://github.com/andreigkuznetsov/max-logistics-collector/pull/122#issuecomment-6931439047).
+Оба проверяющих MAX повторно не запускали; собственные RO-проверки тестовых копий
+отделены от авторских хеш-проверок защищённых исходников/профилей.
+
+Fresh main **d8d56010450cb51d3febd580227e16a885e6e6c4**. Достижимая точка
+завершённого общего аудита main:111/**2f879527f7cb45cf0b029ad42ca7ff81c561e4fc**.
+Фактические рабочие diff после неё:112/0bd550d,114/ac8c3c4,116/d8d5601,
+**счётчик3**. Checked118/**a67f17982a98d3d40a581dd2c4a98907b41cd306** и новый
+положительный225 остаются кандидатами зависимых веток: main не обнуляют.
+Перед отдельно разрешённым merge нужны свежие main/count/Development и
+применимость exact final head/merge tree. Это не release audit будущего merge.
+
+Пользовательская ручная приёмка нового GUI остаётся pending. Историческая native
+AV live06 имеет неустановленную причину; известный cross-thread QWidget дефект
+исправлен, но причинная связь не доказана. Run96 штатно interrupted/unknown.
+Две постоянно проверенные резервные копии и восстановление БД не объявлены
+завершёнными. Подробности и пределы: [контракт](observed-refresh.md).
+Ниже сохранены исторические записи, включая прежние отрицательные/unknown срезы.
+
 # Последовательное GUI-обновление и восстановление PR119/122 - 16.11.2026
 
 Продолжение от 1f95ac6 по новому разрешению пользователя: доступная UI-история
