@@ -73,6 +73,19 @@ def test_compound_item_day_card_and_observed_auxiliary_branches(page,tmp_path):
     }''')
     assert any(batch.checked for batch in read_observed(a,b))
 
+
+def test_unknown_branch_captures_its_own_item_not_truncated_page_prefix(page,tmp_path):
+    import json
+    from max_logistics_collector.observed_history import HistoryGap
+    a,b=prepare(page,tmp_path);page.set_content(full_html())
+    page.locator('[data-index="102"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized">Synthetic unknown branch</div>`)')
+    with pytest.raises(HistoryGap,match='unknown_history_item'):list(read_observed(a,b))
+    captures=[json.loads(p.read_text(encoding='utf8')) for p in (tmp_path/'diagnostics').glob('history-state-*.json')]
+    own=next(v for v in captures if v['stage']=='unknown_history_branch')
+    assert own['count_at_failure']==own['count']==1
+    assert 'data-index="102"' in own['selector']
+    assert 'Synthetic unknown branch' in own['matches'][0]['dom']['html']
+
 def test_virtual_overlap_enriches_unknown_group_once_owner_is_loaded(page,tmp_path,monkeypatch):
     a,b=prepare(page,tmp_path);a.contract=replace(a.contract,max_scrolls=3)
     page.set_content(full_html())

@@ -36,6 +36,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const facts={indices:items.map(n=>n.getAttribute('data-index')),
         unknown_children:sequence?[...sequence.children].filter(n=>!n.matches('.item')&&!aux(n)).length:0,
         unknown_branches:items.filter(n=>!branch(n)).length,
+        unknown_indices:items.filter(n=>!branch(n)).map(n=>n.getAttribute('data-index')),
         misplaced_days:[...root.querySelectorAll(c.day)].filter(n=>n.closest('.messageWrapper')).length,
         unplaced:[...root.querySelectorAll(c.message+','+c.day)].filter(n=>{const i=n.closest('.item');return !i||i.parentElement!==sequence}).length,
         kinds:items.map(n=>({cards:n.querySelectorAll(c.message).length,
@@ -216,7 +217,16 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     def before_window(timeline):
         while True:
             facts=window_facts(timeline,adapter.contract)
-            if any(facts[k] for k in ('unknown_children','unknown_branches','misplaced_days')):raise HistoryGap('unknown_history_item')
+            if any(facts[k] for k in ('unknown_children','unknown_branches','misplaced_days')):
+                error=HistoryGap('unknown_history_item')
+                # Reuse the bounded, sanitized private capture for the EXACT
+                # rejected item; a whole-page prefix can omit a virtual tail.
+                from .diagnostic_trace import failure_scope
+                with failure_scope(adapter.diagnostics,error):
+                    indices=[raw for raw in facts['unknown_indices'] if isinstance(raw,str) and raw.isdecimal() and str(int(raw))==raw]
+                    selector=','.join(adapter.contract.timeline+' .scrollListContent > .item[data-index="'+raw+'"]' for raw in indices[:8])
+                    if selector:adapter.diagnostics.history_state('unknown_history_branch',adapter.page,selector,count_at_failure=facts['unknown_branches'])
+                raise error
             if not facts['busy']:break
             budget.check(counters=False)
             adapter.page.wait_for_timeout(budget.ms(50))
