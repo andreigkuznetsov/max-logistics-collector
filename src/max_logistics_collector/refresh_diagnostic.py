@@ -222,8 +222,12 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
             key=super()._copy_key(node);budget.identify(key)
             after=root.evaluate('n=>[n.scrollTop,n.scrollLeft,scrollX,scrollY]')
             if position!=after:
-                self.diagnostics.event('unexpected_copy_scroll',before=position,after=after)
-                raise DiagnosticStop('implicit_copy_scroll')
+                self.diagnostics.event('copy_history_position_change',before=position,after=after)
+                if position[1:]!=after[1:]:raise DiagnosticStop('copy_page_position_changed')
+                budget.reserve('scroll')
+                # The shipped caller rechecks the same card's fields/day after
+                # fresh key extraction. History scrollTop can change on loading;
+                # geometry alone is not evidence of a changed message identity.
             return key
 
         def _scroll(self,timeline,*,newest=False):

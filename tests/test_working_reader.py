@@ -247,6 +247,36 @@ def test_unknown_edited_meta_topology_still_fails(page,tmp_path,markup):
     assert b.copies==0 and not b.keys
 
 
+@pytest.mark.parametrize('change_text',[False,True])
+def test_native_copy_history_reflow_still_requires_same_card_fields(page,tmp_path,change_text):
+    page.evaluate('''change=>{
+        const original=navigator.clipboard.writeText;
+        navigator.clipboard.writeText=async value=>{
+            await original(value);
+            if(!value.startsWith('https://max.ru/c/'))return;
+            const root=document.querySelector('.history');
+            const spacer=document.createElement('div');spacer.style.height='1000px';root.prepend(spacer);
+            root.scrollTop=800;
+            if(change)root.querySelector('.bubbleContent > .text').textContent='Changed synthetic own text';
+        };
+    }''',change_text)
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100))
+    node=page.locator('.messageWrapper').first.element_handle()
+    day=PERIOD.requested_from.date()
+    try:
+        fields=a._fields(node,day=day,day_raw='2026-11-15')
+        key=a._copy_key(node)
+        if change_text:
+            from max_logistics_collector.ui_recovery import UITargetLost
+            with pytest.raises(UITargetLost,match='copy_link_reading_changed'):
+                a._confirm_message_reading(node,key,fields,day,'2026-11-15')
+        else:assert a._confirm_message_reading(node,key,fields,day,'2026-11-15')==fields
+    finally:node.dispose()
+    assert b.copies==1 and b.scrolls==1
+    events=[json.loads(line) for line in (tmp_path/'diagnostics/events.jsonl').read_text(encoding='utf8').splitlines()]
+    assert any(e['stage']=='copy_history_position_change' for e in events)
+
+
 def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
     from max_logistics_collector import max_browser
     from tests.test_refresh_diagnostic import contract
