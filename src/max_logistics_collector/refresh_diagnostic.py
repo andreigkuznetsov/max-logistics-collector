@@ -90,14 +90,14 @@ def wait_for_history(page, contract, budget, diagnostics, title):
                 title_matches:titles.length===1&&titles[0].innerText===c.expected,
                 message_count:roots.length===1?roots[0].querySelectorAll(c.message).length:0};
         }''',dict(timeline=contract.timeline,title=contract.chat_title,expected=title,message=contract.message))
-        if state!=previous:
+        structural={k:v for k,v in state.items() if k!='message_count'}
+        structural['has_messages']=bool(state['message_count'])
+        if structural!=previous:
             diagnostics.event('readiness_state',state=state,remaining_s=max(0,budget.deadline-budget.clock()))
-            if previous is None and state['history_count']==0:
-                diagnostics.history_state('readiness_initial_zero',page,contract.timeline,count_at_failure=0)
-            previous=state
-        if state['history_count']>1 or state['title_count']>1:
-            diagnostics.history_state('readiness_ambiguous',page,contract.timeline,
+            diagnostics.history_state('readiness_transition',page,contract.timeline,
                                       count_at_failure=state['history_count'])
+            previous=structural
+        if state['history_count']>1 or state['title_count']>1:
             raise DiagnosticStop('readiness_ambiguous')
         if state['title_count']==1 and state['title_visible'] and not state['title_matches']:
             raise DiagnosticStop('target_chat_mismatch')

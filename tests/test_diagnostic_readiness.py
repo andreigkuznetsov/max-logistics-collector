@@ -35,6 +35,17 @@ def test_permanent_startup_shell_exhausts_same_deadline_without_logout_claim(pag
     assert b.copies==b.scrolls==len(b.keys)==0
 
 
+def test_history_without_title_keeps_current_dom_evidence(page,tmp_path):
+    page.locator('#title').evaluate('n=>n.remove()')
+    a,b=adapter(page,tmp_path,Limits(seconds=.35))
+    with pytest.raises(DiagnosticStop,match='time_limit'):wait_for_history(page,a.contract,b,a.diagnostics,a.expected_title)
+    snapshots=list((tmp_path/'diagnostics').glob('history-state-*.json'))
+    assert len(snapshots)==1
+    capture=json.loads(snapshots[0].read_text(encoding='utf8'))
+    assert capture['count']==1 and capture['matches'][0]['message_count']==2
+    assert b.copies==b.scrolls==0
+
+
 def test_ambiguous_history_stops_before_native_input(page,tmp_path):
     page.locator('.history').evaluate('n=>n.after(n.cloneNode(true))')
     a,b=adapter(page,tmp_path)
