@@ -9,6 +9,71 @@ def full_html():
         '<div class="item" data-index="104"><div class="capsuleSeparator"><div class="capsule">2026-11-14</div></div></div></div></div>\n<div data-testid="composer">')
 
 
+@pytest.mark.parametrize('inside',[False,True])
+def test_unsupported_quote_on_another_day_is_not_a_selected_message_failure(page,tmp_path,inside):
+    from max_logistics_collector.refresh_diagnostic import DiagnosticStop
+    from max_logistics_collector.ui_recovery import UIExhausted
+    a,b=prepare(page,tmp_path);page.set_content(full_html())
+    if inside:target=page.locator('[data-id="GROUP-B1"]')
+    else:
+        card=page.locator('[data-id="GROUP-B1"]').evaluate('n=>n.outerHTML')
+        page.locator('[data-index="104"]').evaluate('(n,html)=>n.insertAdjacentHTML("beforeend",`<div class="block">${html.replace("GROUP-B1","REMOTE-BAD")}</div>`)',card)
+        target=page.locator('[data-id="REMOTE-BAD"]')
+    target.locator('.bubbleContent').evaluate('n=>n.insertAdjacentHTML("afterbegin",`<div class="link"><div>Unsupported synthetic quotation</div></div>`)')
+    copied=[];original=a._copy_key
+    def copy(node):
+        key=original(node);copied.append(key.source_message_id);return key
+    a._copy_key=copy;batches=[]
+    try:batches=list(read_observed(a,b))
+    except UIExhausted:assert inside
+    assert any(v.checked for v in batches)==(not inside)
+    assert 'REMOTE-BAD' not in copied
+    assert not hasattr(a,'window_selection') and not hasattr(a,'observation_author_needed')
+
+
+def test_empty_day_without_separator_has_fresh_neighbouring_identity_anchors(page,tmp_path):
+    from max_logistics_collector.storage import RequestedPeriod
+    a,b=prepare(page,tmp_path)
+    a.period=RequestedPeriod('2026-11-13T00:00+03:00','2026-11-14T00:00+03:00')
+    page.locator('[data-index="99"]').evaluate('n=>n.remove()')
+    page.locator('[data-id="GROUP-A2"], [data-id="GROUP-A3"]').evaluate_all('ns=>ns.forEach(n=>n.closest(".item").remove())')
+    page.locator('[data-id="GROUP-A1"]').evaluate('n=>n.classList.add("messageWrapper--last")')
+    page.locator('[data-index="103"]').evaluate('''n=>{n.insertAdjacentHTML('beforebegin','<div class="item" data-index="100"><div class="capsuleSeparator"><span class="capsule">2026-11-14</span></div></div>');n.dataset.index='101'}''')
+    page.locator('[data-index="98"]').evaluate('n=>n.dataset.index="98"')
+    page.locator('[data-id="GROUP-A1"]').evaluate('n=>n.closest(".item").dataset.index="99"')
+    batches=list(read_observed(a,b))
+    assert not any(v.observations for v in batches) and any(v.checked for v in batches)
+    snapshot=next(v.checkpoint['proof'] for v in batches if v.checkpoint)
+    assert snapshot['chain']==['GROUP-A1','GROUP-B1']
+
+
+def test_selected_continuations_keep_owner_context_outside_hour(page,tmp_path):
+    a,b=prepare(page,tmp_path);page.set_content(full_html())
+    page.locator('[data-id="GROUP-A1"] .meta--text > .text').evaluate('n=>n.innerHTML="09:58"')
+    batches=list(read_observed(a,b));values=[o for v in batches for o in v.observations]
+    assert 'GROUP-A1' not in {o.key.source_message_id for o in values}
+    assert [o.author.name for o in values if o.key.source_message_id in ('GROUP-A2','GROUP-A3')]==['AUTHOR-A']*2
+    assert any(v.checked for v in batches)
+
+
+@pytest.mark.parametrize('prepared',[True,False])
+def test_empty_current_day_needs_fresh_prior_anchor_and_observed_ui_end(page,tmp_path,monkeypatch,prepared):
+    from datetime import datetime,timezone,timedelta
+    from max_logistics_collector.refresh_diagnostic import DiagnosticStop
+    a,b=prepare(page,tmp_path);a.latest_prepared=prepared
+    a.clock=lambda:datetime(2026,11,13,13,tzinfo=timezone(timedelta(hours=3)))
+    page.locator('[data-index="99"]').evaluate('n=>n.remove()')
+    page.locator('.item').evaluate_all('ns=>ns.forEach((n,i)=>n.dataset.index=String(i))')
+    page.locator('.scrollListContent').evaluate('n=>n.classList.add("scrollListContent--bottom")')
+    def stop(*args,**kwargs):raise DiagnosticStop('synthetic_no_more_history')
+    monkeypatch.setattr(a,'_scroll_window',stop);batches=[]
+    try:
+        for value in read_observed(a,b):batches.append(value)
+    except DiagnosticStop:assert not prepared
+    assert not any(v.observations for v in batches)
+    assert any(v.checked for v in batches)==prepared
+
+
 @pytest.mark.parametrize('case',['unknown_sibling','unknown_branch','late_boundary','late_empty_sibling','late_service_role','classification_revert'])
 def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypatch,case):
     from contextlib import contextmanager

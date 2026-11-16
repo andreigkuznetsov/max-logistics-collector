@@ -952,7 +952,9 @@ class BrowserAdapter:
                 finally:root.dispose()
                 if not nodes:raise ExperimentError('empty_timeline_or_dom_changed')
                 try:
-                    for node in nodes:
+                    select_window=getattr(self,'window_selection',None)
+                    selection=select_window(nodes) if select_window is not None else None
+                    for ordinal,node in enumerate(nodes):
                         self._budget()
                         if node.evaluate('(node, selector) => node.matches(selector)',c.day):
                             day_raw=node.inner_text()
@@ -961,6 +963,8 @@ class BrowserAdapter:
                             continue
                         if day is None:raise ExperimentError('day_separator_required')
                         card_count+=1
+                        if selection is not None and ordinal not in selection:
+                            outside+=1;continue
                         if not prepare_newest and (day<self.period.requested_from.astimezone(self.offset).date()
                                 or day>self.period.requested_to.astimezone(self.offset).date()):
                             outside+=1;continue  # Cached remote days are not an addressed extraction target.
@@ -1002,7 +1006,10 @@ class BrowserAdapter:
                                 raise ExperimentError('author_changed_inside_pass')
                             if old_name is not None or not isinstance(self.author_contract,GroupAuthorContract):continue
                         author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
-                        if resolver is not None and isinstance(self.author_contract,GroupAuthorContract):
+                        needs_author=getattr(self,'observation_author_needed',lambda instant:True)(instant)
+                        if resolver is not None and not needs_author:
+                            if author is not None:resolver.record(key,'message_header')
+                        elif resolver is not None and isinstance(self.author_contract,GroupAuthorContract):
                             author=resolver.resolve_group(node,key,fingerprint,author)
                         elif resolver is not None and (author is None or self.author_contract.verify_headers):
                             # Dispose ALL old-window handles before any profile

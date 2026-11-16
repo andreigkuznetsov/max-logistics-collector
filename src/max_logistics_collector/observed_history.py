@@ -169,6 +169,10 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     wanted=adapter.period
     proof=PeriodProof(wanted,adapter.offset,(checkpoint or {}).get('proof'))
     original_period=adapter.period
+    missing=object()
+    hook_names=('period_evidence','window_facts','window_selection','observation_author_needed',
+        'window_observer','window_validator','window_committer','before_window','identity_observer')
+    previous_hooks={name:getattr(adapter,name,missing) for name in hook_names}
     adapter.period=RequestedPeriod('1970-01-01T00:00:00Z','2100-01-01T00:00:00Z')
     adapter.period_evidence=True
     adapter.window_facts=lambda timeline:window_facts(timeline,adapter.contract)
@@ -176,6 +180,43 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     candidate=[None]
     resume_key=(checkpoint or {}).get('position',{}).get('key')
     first_window=[True]
+    start_day=wanted.requested_from.astimezone(adapter.offset).date()
+    from datetime import timedelta
+    end_day=(wanted.requested_to-timedelta(microseconds=1)).astimezone(adapter.offset).date()
+    adapter.observation_author_needed=lambda instant:wanted.requested_from<=instant<wanted.requested_to
+    def select_window(nodes):
+        """Reuse the reader on requested days and two supported date anchors.
+
+        Unrelated mounted days must not make their text/quote parser a
+        prerequisite of the selected interval. Dates come from real separators;
+        outside candidates never become successful selected observations.
+        """
+        from .own_text_check import own_reading
+        from .ui_recovery import UIFieldUnavailable
+        from .experiment import ExperimentError
+        day=None;raw=None;cards=[]
+        for i,node in enumerate(nodes):
+            adapter._budget()
+            if node.evaluate('(n,s)=>n.matches(s)',adapter.contract.day):
+                raw=node.inner_text();day=parse_day(raw,adapter.clock().astimezone(adapter.offset),adapter.contract.calendar_year)
+            else:
+                if day is None:raise HistoryGap('day_separator_required')
+                cards.append((i,node,day,raw))
+        selected={i for i,n,d,r in cards if start_day<=d<=end_day}
+        before=[v for v in cards if v[2]<start_day];after=[v for v in cards if v[2]>end_day]
+        # Navigation outside the selected days is not claimed as covered history.
+        current_empty_end=(before and end_day==adapter.clock().astimezone(adapter.offset).date() and
+            getattr(adapter,'latest_prepared',False) and window_facts(adapter._timeline(),adapter.contract)['terminal'])
+        if not selected and not (before and after) and not current_empty_end:return set()
+        for candidates in (reversed(before),iter(after)):
+            for i,node,day,raw in candidates:
+                try:
+                    own_reading(node)
+                    adapter._message_time(node,day,adapter._clock_text(node,day,raw),raw)
+                except (UIFieldUnavailable,ExperimentError):continue
+                selected.add(i);break
+        return selected
+    adapter.window_selection=select_window
     def window(value):
         candidate[0]=None
         shape=history_window_shape(adapter._timeline(),adapter.contract)
@@ -189,6 +230,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         entries=value['entries']
         if not value['stable']:return None  # Existing read_pass rescans a moving window.
         if facts['busy']:return 'rescan_window'
+        if not entries:return None  # Navigation/no usable anchors is never complete.
         if first_window[0] and resume_key is not None and resume_key not in {e['key'] for e in entries}:
             raise HistoryGap('checkpoint_not_found_in_return_window')
         days=[parse_day(raw,adapter.clock().astimezone(adapter.offset),adapter.contract.calendar_year) for raw in facts['days']]
@@ -201,7 +243,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     def commit(value,facts):
         nonlocal proof
         data=candidate[0]
-        if data is None:raise HistoryGap('window_candidate_missing')
+        if data is None:return None
         end_at=adapter.clock() if facts['terminal'] and getattr(adapter,'latest_prepared',False) else None
         draft,complete=proof.prepare(data['entries'],data['days'],stable=True,
             busy=facts['busy'],indices=facts['indices'],known_items=data['known'],end_at=end_at)
@@ -261,3 +303,6 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         else:raise DiagnosticStop('period_boundary_not_observed')
     finally:
         adapter.period=original_period
+        for name,value in previous_hooks.items():
+            if value is missing:delattr(adapter,name)
+            else:setattr(adapter,name,value)
