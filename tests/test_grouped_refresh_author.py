@@ -138,6 +138,9 @@ def test_gui_max_source_open_uses_group_resolver_without_profile(page,tmp_path,m
     from max_logistics_collector.message_refresh import execute
     import sqlite3
     workspace=prepare_workspace(tmp_path/'synthetic-data')
+    # This legacy local-page case checks the inline shared reader. The new
+    # process/GUI transport is exercised in test_refresh_process without MAX.
+    source.open=source.open_in_process
     result=execute(workspace,source,PERIOD)
     assert result.status=='incomplete' and result.counts=={'inserted':3 if missing_first else 4}
     # Reopen the newly created synthetic database, never a user's live-12 copy.

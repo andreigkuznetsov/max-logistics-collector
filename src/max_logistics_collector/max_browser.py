@@ -937,8 +937,12 @@ class BrowserAdapter:
                 self._budget()
                 self._event('read_window',pass_number=number,window=step)
                 timeline=self._timeline()
+                before_window=getattr(self,'before_window',None)
+                if before_window:before_window(timeline)
                 batch_text=timeline.inner_text()
-                day=None;day_raw=None;oldest=None;window_keys=[];card_count=0;outside=0;window_stable=False;stop=None
+                day=None;day_raw=None;oldest=None;window_keys=[];window_entries=[];card_count=0;outside=0;window_stable=False;stop=None
+                facts_reader=getattr(self,'window_facts',None)
+                facts_before=facts_reader(timeline) if facts_reader else None
                 root=timeline.element_handle()
                 try:nodes=root.query_selector_all(f'{c.day}, {c.message}')
                 finally:root.dispose()
@@ -983,13 +987,16 @@ class BrowserAdapter:
                             continue
                         if self.link_handler is not None:self.link_handler.accepted(node,key)
                         window_keys.append(key)
+                        window_entries.append(dict(key=key.source_message_id,instant=instant.isoformat()))
+                        identity_observer=getattr(self,'identity_observer',None)
+                        if identity_observer:identity_observer(key)
                         fingerprint=(fields[0],fields[2],day)
                         if resolver is not None and key in seen:
                             if fingerprint!=seen_fields[key]:raise ExperimentError('message_changed_inside_pass')
                             old_name=json.loads(seen[key]).get('author')
                             if fields[1] and old_name and fields[1]!=old_name['name']:
                                 raise ExperimentError('author_changed_inside_pass')
-                            continue
+                            if old_name is not None or not isinstance(self.author_contract,GroupAuthorContract):continue
                         author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
                         if resolver is not None and isinstance(self.author_contract,GroupAuthorContract):
                             author=resolver.resolve_group(node,key,fingerprint,author)
@@ -1005,8 +1012,14 @@ class BrowserAdapter:
                             resolver.record(key,'message_header')
                         observation=MessageObservation(key,self.clock(),fields[0],author,reading)
                         if key in seen:
-                            if seen[key]!=observation.payload():raise ExperimentError('message_changed_inside_pass')
-                            continue
+                            if seen[key]==observation.payload():continue
+                            old=json.loads(seen[key]);new=json.loads(observation.payload())
+                            # A later overlapping window may finally contain the
+                            # owner header. Only proven unknown -> known author
+                            # enrichment is allowed; all other fields stay exact.
+                            if (not isinstance(self.author_contract,GroupAuthorContract) or old['author'] is not None or
+                                    new['author'] is None or {k:v for k,v in old.items() if k!='author'}!={k:v for k,v in new.items() if k!='author'}):
+                                raise ExperimentError('message_changed_inside_pass')
                         seen[key]=observation.payload();seen_fields[key]=fingerprint
                         self.keys.add(key)
                         if author is not None:author_evidence[key]=(author,fingerprint)
@@ -1019,7 +1032,9 @@ class BrowserAdapter:
                                 return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i]);
                             }''',{'selector':f'{c.day}, {c.message}','nodes':nodes}) and timeline.inner_text()==batch_text
                         window_stable=stable()
-                        stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable})
+                        stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable,
+                            'entries':window_entries,'facts_before':facts_before,'facts_after':facts_reader(timeline) if facts_reader else None})
+                        if stop=='rescan_window':window_stable=False
                         window_stable=window_stable and stable()
                 finally:
                     for node in nodes:node.dispose()

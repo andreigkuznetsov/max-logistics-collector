@@ -21,6 +21,7 @@ class Batch:
     observations: tuple = ()
     checked: tuple = ()
     errors: tuple[str, ...] = ()
+    checkpoint: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,10 @@ class RefreshResult:
     messages_read: int | None = None
     message_counts: dict | None = None
     categories: dict | None = None
+    coverage_basis: str | None = None
+    source_notice: str | None = None
+    observed_end_at: str | None = None
+    diagnostics_saved: bool | None = None
 
 
 class MessageTotals:
@@ -167,7 +172,8 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                 checked = union(checked)
                 coverage = 'complete' if status == 'success' else 'partial' if checked else 'unknown'
                 reason = json.dumps(dict(format=MARKER, mode=mode, zone=ZONE_NAME, result=status,
-                    checked=[(a.isoformat(), b.isoformat()) for a, b in checked], counts=counts, errors=errors), ensure_ascii=False)
+                    checked=[(a.isoformat(), b.isoformat()) for a, b in checked], counts=counts, errors=errors,
+                    coverage_basis=getattr(source,'coverage_basis',None),observed_end_at=getattr(source,'observed_end_at',None)), ensure_ascii=False)
                 report('Завершение и проверка сохранённого результата')
                 finished = collection.finish_run(run_id, 'succeeded' if status in ('success', 'incomplete') else 'failed',
                     coverage, reason, None if status in ('success', 'incomplete') else 'refresh_' + status)
@@ -175,7 +181,9 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
                     status = 'incomplete'
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
-                                 len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts(),categories)
+                                 len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts(),categories,
+                                 getattr(source,'coverage_basis',None),getattr(source,'notice',None),getattr(source,'observed_end_at',None),
+                                 getattr(source,'diagnostics_saved',None))
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup)
     except Exception:

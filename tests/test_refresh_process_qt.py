@@ -1,0 +1,46 @@
+import time
+import pytest
+pytest.importorskip('PySide6')
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QWidget,QApplication
+from tests.test_refresh_process import source,fault,PERIOD
+from max_logistics_collector.synthetic_demo import prepare_workspace
+from max_logistics_collector.refresh_dialog import request_dialog,start_job
+from max_logistics_collector.message_refresh import execute
+
+def test_windows_qt_stays_responsive_during_worker_hang_and_recovery(tmp_path):
+    app=QApplication.instance() or QApplication([])
+    assert app.platformName()=='windows'
+    s=source(tmp_path,fault('after'));w=prepare_workspace(tmp_path/'data')
+    parent=QWidget();parent.show();dialog=request_dialog(parent,(),s)
+    ticks=[];stages=[];done=[]
+    timer=QTimer(parent);timer.setInterval(20);timer.timeout.connect(lambda:ticks.append(time.monotonic()));timer.start()
+    original=dialog.progress
+    def progress(value):stages.append(value['stage']);original(value)
+    dialog.progress=progress
+    def finish(r):done.append(r);dialog.finish(r,(),None)
+    start_job(parent,lambda cancel,callback:execute(w,s,PERIOD,cancel=cancel,progress=callback),finish,dialog=dialog)
+    deadline=time.monotonic()+40
+    while not done and time.monotonic()<deadline:app.processEvents();time.sleep(.005)
+    if not done:
+        parent._refresh_job[3].set()
+        until=time.monotonic()+8
+        while not done and time.monotonic()<until:app.processEvents();time.sleep(.005)
+    assert done and done[0].status=='success'
+    assert len(ticks)>20 and max(b-a for a,b in zip(ticks,ticks[1:]))<1
+    assert any('Восстанавливаем соединение с MAX. Попытка 1 из 3'==stage for stage in stages)
+    dialog.grab().save(str(tmp_path/'qt-recovery-result.png'))
+    dialog.reject();parent.close();app.processEvents()
+
+
+def test_diagnostic_interval_is_visible_and_selected_without_hidden_override(tmp_path):
+    from PySide6.QtWidgets import QLabel,QPushButton,QDateEdit
+    app=QApplication.instance() or QApplication([])
+    s=source(tmp_path,fault('after'));s.diagnostic_period=PERIOD
+    d=request_dialog(None,(),s);d.show();app.processEvents()
+    assert '10:00 - 12:00' in d.findChild(QLabel,'refreshDiagnosticInterval').text()
+    assert '10:00' in d.findChild(QLabel,'refreshInterval').text() and '12:00' in d.findChild(QLabel,'refreshInterval').text()
+    assert all(e.minimumDate()==e.maximumDate() for e in d.findChildren(QDateEdit))
+    d.findChild(QPushButton,'startMessageRefresh').click()
+    assert d.period==PERIOD
+    d.close();app.processEvents()

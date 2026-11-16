@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 
-def configure(workspace,browser_workspace):
+def configure(workspace,browser_workspace,*,diagnostic_period=None):
     from .desktop_workspace import outside
     from .history_probe import workspace_path,load_probe_config
     from .private_files import check_private
@@ -13,6 +13,10 @@ def configure(workspace,browser_workspace):
     config,contract,scope,offset=load_probe_config(root)
     if config['ui_offset']!='+03:00':raise ValueError('Требуется подтверждённый пояс проекта Москва UTC+03:00.')
     value=dict(format=1,kind='max',chat_id=scope.chat_id,browser_workspace=str(root))
+    if diagnostic_period is not None:
+        from .storage import RequestedPeriod
+        p=RequestedPeriod(*diagnostic_period)
+        value['diagnostic_period']=[p.requested_from.isoformat(),p.requested_to.isoformat()]
     with (workspace/'refresh-source.json').open('x',encoding='utf8') as stream:
         json.dump(value,stream,ensure_ascii=False,indent=2)
     return value

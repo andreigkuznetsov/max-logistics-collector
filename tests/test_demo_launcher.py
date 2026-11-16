@@ -48,6 +48,18 @@ def test_old_cwd_overrides_original_module_route_but_isolated_bootstrap_pins_run
     assert Path(actual['python']).samefile(sys.executable)
 
 
+def test_live_demo_requires_explicit_manifest_opt_in(tmp_path):
+    root,shadow=fixture(tmp_path)
+    initial=run(root,shadow,os.environ.copy());assert initial.returncode==0
+    actual=json.loads((root/'observed.json').read_text('utf-8'))
+    assert '--synthetic-refresh-only' in actual['argv']
+    path=root/'runtime-manifest.json';value=json.loads(path.read_text('utf-8'))
+    value['max_refresh_enabled']=True;path.write_text(json.dumps(value),encoding='utf-8')
+    live=run(root,shadow,os.environ.copy());assert live.returncode==0
+    actual=json.loads((root/'observed.json').read_text('utf-8'))
+    assert '--synthetic-refresh-only' not in actual['argv']
+
+
 @pytest.mark.parametrize('fault',['changed','extra'])
 def test_wrong_runtime_stops_before_app_and_preserves_workspace(tmp_path,fault):
     root,shadow=fixture(tmp_path);saved=root/'saved';saved.mkdir();source=saved/'messages.sqlite3';source.write_bytes(b'source')

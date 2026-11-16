@@ -50,8 +50,10 @@ def main(root=None):
             sys_path=sys.path,window_label=label)
         diag=root/'diagnostics';diag.mkdir(exist_ok=True)
         (diag/'last-launch.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
-        return modules['offline_desktop'].main(['--workspace',str(root/'saved'),
-            '--ui-offset','+03:00','--edit-flights','--synthetic-refresh-only','--demo-label',label])
+        options=['--workspace',str(root/'saved'),'--ui-offset','+03:00','--edit-flights']
+        if not manifest.get('max_refresh_enabled',False):options.append('--synthetic-refresh-only')
+        options.extend(['--demo-label',label])
+        return modules['offline_desktop'].main(options)
     except Exception as error:
         print('Демо не запущено: '+str(error),file=sys.stderr)
         return 1

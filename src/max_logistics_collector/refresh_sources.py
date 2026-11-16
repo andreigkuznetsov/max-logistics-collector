@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 from .message_refresh import Batch, RefreshCancelled
-from .storage import RunScope, MessageKey, MessageObservation, TextReading, AuthorReading, MessageTimeReading
+from .storage import RunScope, MessageKey, MessageObservation, TextReading, AuthorReading, MessageTimeReading, RequestedPeriod
 from .storage.models import _utc
 from .refresh_state import ZONE
 
@@ -114,16 +114,31 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
 
 
 class MaxSource:
-    label = 'MAX - настроенный профиль, полнота DOM-обхода не подтверждена'
+    label = 'MAX - проверяется доступная через интерфейс история'
+    coverage_basis = 'available_ui_history'
     def __init__(self, config):
         self.scope = RunScope('max', 'max_link', config['chat_id'])
         raw = config.get('browser_workspace')
         if not isinstance(raw, str) or not Path(raw).is_absolute():
             raise ValueError('Нужен явно выбранный существующий профиль MAX.')
         self.root = Path(raw)
+        self.diagnostic_period=None
+        if config.get('diagnostic_period') is not None:
+            value=config['diagnostic_period']
+            if not isinstance(value,list) or len(value)!=2:raise ValueError('invalid_diagnostic_period')
+            self.diagnostic_period=RequestedPeriod(*value)
+            if self.diagnostic_period.requested_from.astimezone(ZONE).date()!=self.diagnostic_period.requested_to.astimezone(ZONE).date():
+                raise ValueError('Диагностический интервал должен находиться внутри одного дня')
 
     @contextmanager
     def open(self, period, cancel, progress):
+        from .refresh_process import supervised_open
+        with supervised_open(self,period,cancel,progress) as batches:
+            yield batches
+
+    @contextmanager
+    def open_in_process(self, period, cancel, progress):
+        """Legacy inline reader test seam; ordinary GUI always uses open()."""
         # All imports/startup are lazy. No browser is opened by UI creation or Excel.
         from .history_probe import workspace_path, load_probe_config
         from .max_browser import browser_session

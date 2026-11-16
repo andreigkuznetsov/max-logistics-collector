@@ -116,6 +116,9 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
     if result.requested is not None and result.backup_failure and result.run_id is None:
         return [backup_notice(backup_state,stage=result.backup_failure,saved=saved),*stats,'Обновление сообщений не запускалось.']
     lines=[OUTCOMES[result.status]]
+    if result.source_notice:lines.append(result.source_notice)
+    if result.coverage_basis=='available_ui_history':
+        lines.append('Проверяется доступная через интерфейс история MAX. Сообщения, которые MAX не предоставил интерфейсу, не гарантируются.')
     lines.extend(stats)
     if result.requested is None:
         lines.append('Служебная операция завершена. Сведения о сохранённых проверках обновлены.' if result.status=='success'
@@ -140,6 +143,8 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
         elif result.status=='incomplete':lines.append('Проверенные сообщения сохранены. Завершение операции не подтверждено.')
         if result.read_errors is None and result.errors:
             lines.append('Точное число сообщений с ошибкой чтения не установлено. Отсутствие сообщений не подтверждено.')
-        lines.append('Подробная диагностика сохранена в материалах операции. Автоматического повтора нет.')
+        if result.diagnostics_saved is not False:
+            lines.append('Подробная диагностика сохранена в материалах операции. '+
+                ('Дальнейшие автоматические попытки не выполняются.' if result.coverage_basis=='available_ui_history' else 'Автоматического повтора нет.'))
     if notice:lines.append(notice)
     return lines

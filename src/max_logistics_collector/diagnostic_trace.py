@@ -16,7 +16,7 @@ STATE_KEYS={'history_count','history_visible','title_count','title_visible','tit
             'copies','scrolls','unique','saved_count_lower_bound',
             'console_errors','page_errors','request_failures','resource_type',
             'chat_rows_visible','matching_chat_rows','selection_started','chat_selected',
-            'chat_already_open','chat_confirmed','target_history_ready'}
+            'chat_already_open','chat_confirmed','target_history_ready','traversal_count','retryable'}
 ENUMS={'loading','interactive','complete','visible','hidden','unknown',
        'document','script','stylesheet','image','media','font','xhr','fetch','websocket','other'}
 
@@ -162,6 +162,9 @@ class Collector:
         self.supervisor_events=[]
         self.signals={}
         self.saved_count_lower_bound=None
+        self.last_traversal=None
+        self.traversal_count=0
+        self.outcome=None
 
     def local(self,event,name):
         now=time.monotonic()
@@ -181,7 +184,12 @@ class Collector:
                 if value['event']=='begin':self.last_started_call=value
                 elif value['event'] in ('end','error'):self.last_completed_call=value
             if value['category']=='heartbeat':self.last_heartbeat=value
+            if value['category']=='progress' and value['name']=='history_traversal':
+                count=value.get('state',{}).get('traversal_count')
+                if type(count) is int and count>self.traversal_count:
+                    self.last_traversal=value;self.traversal_count=count
             if value['category']=='state' and value.get('state') is not None:self.last_state=value
+            if value['category']=='outcome':self.outcome=value
             if value['category']=='signal' and value.get('state') is not None:self.signals.update(value['state'])
             if value['category']=='progress' and value['name']=='committed_messages':
                 count=value.get('state',{}).get('saved_count_lower_bound')
