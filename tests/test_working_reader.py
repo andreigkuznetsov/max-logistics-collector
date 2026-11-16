@@ -148,6 +148,43 @@ def test_clock_event_reports_successful_fields_without_counting_a_boundary_as_me
     assert b.copies==0 and not b.keys
 
 
+@pytest.mark.parametrize('case,reason',[('unknown','unknown_card'),('busy','loading_not_confirmed')])
+def test_restored_reader_keeps_previous_raw_and_loading_guard(page,tmp_path,case,reason):
+    marker='<div class="messageWrapper">Synthetic unknown</div>' if case=='unknown' else '<div class="loader"></div>'
+    page.locator('.history').evaluate('(n,html)=>n.insertAdjacentHTML("beforeend",html)',marker)
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100));records=[]
+    from max_logistics_collector.refresh_diagnostic import DiagnosticStop
+    with pytest.raises(DiagnosticStop,match=reason):list(read_existing(a,b,record=records.append))
+    shape=next(r['shape'] for r in records if r['stage']=='existing_reader_shape')
+    assert shape['unknown']==(1 if case=='unknown' else 0)
+    assert shape['busy']==(case=='busy') and b.copies==0 and not b.keys
+    if case=='unknown':
+        evidence=[json.loads(p.read_text(encoding='utf8')) for p in (tmp_path/'diagnostics').glob('history-state*.json')]
+        assert next(v for v in evidence if v['stage']=='existing_reader_unknown_card')['count']==1
+
+
+def test_wrapper_outside_history_does_not_become_a_missing_history_card(page,tmp_path):
+    page.locator('body').evaluate('n=>n.insertAdjacentHTML("beforeend","<div class=messageWrapper>Outside history</div>")')
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100));a.contract=replace(a.contract,max_scrolls=2)
+    records=[];values=[]
+    try:
+        for batch in read_existing(a,b,record=records.append):values.extend(batch.observations)
+    except UIUnsafe as error:assert str(error)=='history_traversal_progress_unconfirmed'
+    assert len(values)==2
+    shapes=[r['shape'] for r in records if r['stage']=='existing_reader_shape']
+    assert shapes and all((s['all'],s['selected'],s['unknown'],s['outside_history'])==(2,2,0,1) for s in shapes)
+
+
+def test_only_explicit_old_and_new_user_periods_are_admitted(tmp_path):
+    from max_logistics_collector.refresh_diagnostic import validate_settings
+    root,source,settings=make_stand(tmp_path)
+    assert validate_settings(settings)==root
+    settings.update({'from':'2026-11-13T10:00:00+03:00','to':'2026-11-13T12:00:00+03:00'})
+    assert validate_settings(settings)==root
+    settings['to']='2026-11-13T12:01:00+03:00'
+    with pytest.raises(ValueError,match='diagnostic_period'):validate_settings(settings)
+
+
 def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
     from max_logistics_collector import max_browser
     from tests.test_refresh_diagnostic import contract

@@ -245,9 +245,33 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
     return value
 
 
+def history_window_shape(timeline,contract):
+    """Same raw/configured check as the previous diagnostic traversal, one DOM read."""
+    return timeline.evaluate('''(root,c)=>{
+        const all=[...root.querySelectorAll('.messageWrapper')];
+        return {all:all.length,selected:root.querySelectorAll(c.message).length,
+            unknown:all.filter(n=>!n.matches(c.message)).length,
+            outside_history:[...root.ownerDocument.querySelectorAll('.messageWrapper')].filter(n=>!root.contains(n)).length,
+            busy:!!root.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'),
+            top:root.scrollTop,height:root.scrollHeight,viewport:root.clientHeight};
+    }''',{'message':contract.message})
+
+
 def read_existing(adapter,budget,*,record=lambda value:None):
     """Use the shipped BrowserAdapter.read_pass, without a second collector."""
+    def guard(stage):
+        budget.check(counters=False)
+        shape=history_window_shape(adapter._timeline(),adapter.contract)
+        record(dict(stage='existing_reader_shape',at=stage,shape=shape,**budget.values()))
+        if shape['unknown'] or shape['all']!=shape['selected']:
+            if adapter.diagnostics is not None:
+                adapter.diagnostics.history_state('existing_reader_unknown_card',adapter.page,
+                    adapter.contract.timeline+' .messageWrapper:not('+adapter.contract.message+')')
+            raise DiagnosticStop('unknown_card')
+        if shape['busy']:raise DiagnosticStop('loading_not_confirmed')
+        if not shape['all']:raise DiagnosticStop('empty_window_unconfirmed')
     def window(value):
+        guard('window_after')
         budget.check(counters=False)
         record(dict(stage='existing_reader_window',number=value['number'],cards=value['cards'],
             outside_period=value['outside_period'],stable=value['stable'],keys=[asdict(k) for k in value['keys']],
@@ -256,6 +280,7 @@ def read_existing(adapter,budget,*,record=lambda value:None):
     adapter._seek_newest(adapter._timeline())
     if adapter.diagnostics is not None:
         adapter.diagnostics.history_state('existing_reader_day_context',adapter.page,adapter.contract.day)
+    guard('before_read')
     # Existing addressed mode avoids parsing unrelated days; newest preparation
     # still uses the shipped traversal before narrowing to the requested day.
     for observation in adapter.read_pass(1,prepare_newest=False):
@@ -273,13 +298,7 @@ def read_windows(adapter, budget, *, record=lambda value:None):
     seen={};previous=None;upper=False;lower=False;number=0
     while True:
         budget.check();timeline=adapter._timeline();c=adapter.contract
-        shape=timeline.evaluate('''(root,c)=>{
-            const all=[...root.querySelectorAll('.messageWrapper')];
-            return {all:all.length,selected:root.querySelectorAll(c.message).length,
-                unknown:all.filter(n=>!n.matches(c.message)).length,
-                busy:!!root.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'),
-                top:root.scrollTop,height:root.scrollHeight,viewport:root.clientHeight};
-        }''',{'message':c.message})
+        shape=history_window_shape(timeline,c)
         record(dict(stage='window_before',number=number,shape=shape))
         if shape['unknown'] or shape['all']!=shape['selected']:raise DiagnosticStop('unknown_card')
         if shape['busy']:raise DiagnosticStop('loading_not_confirmed')
@@ -607,7 +626,11 @@ def validate_settings(settings,result_path=None):
         raise ValueError('diagnostic_output_outside_stand')
     check_private(workspace);check_private(profile)
     period=RequestedPeriod(settings['from'],settings['to'])
-    if (period.requested_from.isoformat(),period.requested_to.isoformat())!=('2026-11-15T09:00:00+00:00','2026-11-15T10:00:00+00:00'):
+    # Original diagnostic hour is retained for archived attempts. The second
+    # interval was selected by the user after confirming the original hour empty.
+    allowed_periods={('2026-11-15T09:00:00+00:00','2026-11-15T10:00:00+00:00'),
+        ('2026-11-13T07:00:00+00:00','2026-11-13T09:00:00+00:00')}
+    if (period.requested_from.isoformat(),period.requested_to.isoformat()) not in allowed_periods:
         raise ValueError('diagnostic_period')
     if settings['title']!='Некачественная загрузка':raise ValueError('diagnostic_title')
     return root
