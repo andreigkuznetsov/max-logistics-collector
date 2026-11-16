@@ -90,7 +90,18 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
             return super()._budget()
         def _fields(self,node,*,day=None,day_raw=None):
             # Reuse observed direct-own-slot evidence, including captions; quoted/technical branches are never own text.
-            text,_=own_reading(node)
+            from .ui_recovery import UIFieldUnavailable
+            try:text,_=own_reading(node)
+            except UIFieldUnavailable as error:
+                if self.diagnostics is not None:
+                    try:
+                        # Reuse the bounded private fragment helper. No parser
+                        # relaxation without the actual unsupported structure.
+                        selector='.bubble > .bubbleContent > .meta' if str(error)=='unsupported_meta_structure' else '.bubble > .bubbleContent'
+                        self.diagnostics.clock_failure(stage='own_structure',selector=selector,raw=None,count=None,
+                            context={'day':None if day is None else day.isoformat()},rule=str(error),node=node)
+                    except BaseException as diagnostic:error.add_note('own_structure_capture_failed: '+type(diagnostic).__name__)
+                raise
             author=ReplyAuthorResolver(self).own_header(node)
             return TextReading('complete',text),author,self._clock_text(node,day,day_raw)
     return RefreshAdapter(page,contract,scope,period,offset,**kwargs)

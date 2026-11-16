@@ -240,7 +240,10 @@ def read_existing(adapter,budget,*,record=lambda value:None):
             outside_period=value['outside_period'],stable=value['stable'],keys=[asdict(k) for k in value['keys']],
             full_segment_proven=False,**budget.values()))
     adapter.window_observer=window
-    for observation in adapter.read_pass(1):
+    adapter._seek_newest(adapter._timeline())
+    # Existing addressed mode avoids parsing unrelated days; newest preparation
+    # still uses the shipped traversal before narrowing to the requested day.
+    for observation in adapter.read_pass(1,prepare_newest=False):
         yield Batch((observation,))
     record(dict(stage='existing_reader_stop',reason=adapter.pass_stops.get(1),full_segment_proven=False,**budget.values()))
     # execute() reports unconfirmed coverage separately; it is not a read error.

@@ -102,6 +102,35 @@ def test_restored_worker_saves_through_existing_update_transaction(tmp_path):
     assert (source/'messages.sqlite3').read_bytes()==original
 
 
+def test_existing_addressed_mode_ignores_unsupported_metadata_on_an_unselected_day(page,tmp_path):
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100))
+    a.contract=replace(a.contract,timeout_ms=30000,max_scrolls=2)
+    page.locator('.history').evaluate('''n=>{
+        const day=n.querySelector('.day').cloneNode(true);day.textContent='2026-11-16';
+        const other=n.querySelector('.messageWrapper').cloneNode(true);other.dataset.id='UNSELECTED';
+        other.querySelector('.meta.meta--text').append(document.createElement('span'));
+        n.append(day,other);
+    }''')
+    values=[]
+    try:
+        for batch in read_existing(a,b):values.extend(batch.observations)
+    except UIUnsafe as error:assert str(error)=='history_traversal_progress_unconfirmed'
+    assert len(values)==2 and all(v.key.source_message_id!='UNSELECTED' for v in values)
+
+
+def test_selected_day_unsupported_meta_is_not_silently_skipped_and_has_private_evidence(page,tmp_path):
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100))
+    page.locator('.messageWrapper').first.locator('.meta.meta--text').evaluate('n=>n.append(document.createElement("span"))')
+    from max_logistics_collector.ui_recovery import UIFieldUnavailable
+    node=page.locator('.messageWrapper').first.element_handle()
+    try:
+        with pytest.raises(UIFieldUnavailable,match='unsupported_meta_structure'):a._fields(node,day=PERIOD.requested_from.date())
+    finally:node.dispose()
+    evidence=json.loads(next((tmp_path/'diagnostics').glob('clock-*.json')).read_text(encoding='utf8'))
+    assert evidence['stage']=='own_structure' and evidence['dom']['match_count_at_capture']==1
+    assert not b.keys and b.copies==0
+
+
 def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
     from max_logistics_collector import max_browser
     from tests.test_refresh_diagnostic import contract
