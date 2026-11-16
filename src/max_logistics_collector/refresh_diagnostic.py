@@ -38,6 +38,7 @@ class Budget:
     def __init__(self, limits, deadline, cancel, *, clock=time.monotonic):
         self.limits=limits; self.deadline=deadline; self.cancel=cancel; self.clock=clock
         self.scrolls=0; self.copies=0; self.keys=set()
+        self.stop_reason=None
 
     def check(self, *, counters=True):
         if self.cancel.is_set():raise RefreshCancelled()
@@ -65,6 +66,47 @@ class Budget:
     def values(self):
         return dict(scrolls=self.scrolls,copies=self.copies,unique=len(self.keys),
                     elapsed_limit_s=self.limits.seconds)
+
+
+def wait_for_history(page, contract, budget, diagnostics, title):
+    """Observe readiness, never equate DOMContentLoaded/zero roots with logout.
+
+    Uses the unchanged contract and existing auth guard. No native input, seek,
+    fixed long pause or new phase deadline. The parent also bounds stuck calls.
+    """
+    from .history_reply_probe import require_authenticated
+    previous=None
+    while True:
+        budget.check(counters=False)
+        page.set_default_timeout(budget.ms())
+        require_authenticated(page)
+        state=page.evaluate('''c=>{
+            const visible=n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);
+                return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
+            const roots=[...document.querySelectorAll(c.timeline)];
+            const titles=[...document.querySelectorAll(c.title)];
+            return {history_count:roots.length,history_visible:roots.length===1&&visible(roots[0]),
+                title_count:titles.length,title_visible:titles.length===1&&visible(titles[0]),
+                title_matches:titles.length===1&&titles[0].innerText===c.expected,
+                message_count:roots.length===1?roots[0].querySelectorAll(c.message).length:0};
+        }''',dict(timeline=contract.timeline,title=contract.chat_title,expected=title,message=contract.message))
+        if state!=previous:
+            diagnostics.event('readiness_state',state=state,remaining_s=max(0,budget.deadline-budget.clock()))
+            if previous is None and state['history_count']==0:
+                diagnostics.history_state('readiness_initial_zero',page,contract.timeline,count_at_failure=0)
+            previous=state
+        if state['history_count']>1 or state['title_count']>1:
+            diagnostics.history_state('readiness_ambiguous',page,contract.timeline,
+                                      count_at_failure=state['history_count'])
+            raise DiagnosticStop('readiness_ambiguous')
+        if state['title_count']==1 and state['title_visible'] and not state['title_matches']:
+            raise DiagnosticStop('target_chat_mismatch')
+        if (state['history_count']==1 and state['history_visible'] and state['message_count'] and
+                state['title_visible'] and state['title_matches']):
+            budget.check(counters=False)
+            diagnostics.event('readiness_candidate',remaining_s=max(0,budget.deadline-budget.clock()))
+            return state
+        page.wait_for_timeout(budget.ms(100))
 
 
 def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostics, title):
@@ -220,6 +262,8 @@ class DiagnosticSource:
                             context.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=cfg['fixture_html']))
                         page=context.new_page();b.check()
                         page.goto(cfg['url'],wait_until='domcontentloaded',timeout=b.ms(10000))
+                        wait_for_history(page,contract,b,diag,cfg['title'])
+                        diag.event('preflight_begin',**b.values())
                         adapter=bounded_adapter(page,contract,self.scope,period,parse_offset('+03:00'),
                             budget=b,diagnostics=diag,title=cfg['title'])
                         # Bind only one fully visible known card; never scroll for preflight.
@@ -243,6 +287,7 @@ class DiagnosticSource:
             except RefreshCancelled:raise
             except Exception as error:
                 code=str(error) if isinstance(error,DiagnosticStop) else type(error).__name__
+                b.stop_reason=code
                 diag.event('diagnostic_stop',code=code,full_segment_proven=False,**b.values())
                 yield Batch(errors=('Диагностика остановлена: '+code+'. Полнота периода не подтверждена.',))
         yield batches()
@@ -288,7 +333,8 @@ def _worker(settings, limits, deadline, go, cancel, result_path):
                 write_json(result_path.parent/'progress.json',dict(saved_count_lower_bound=value['messages_read'],**budget.values()))
         result=execute(settings['workspace'],source,period,cancel=cancel,progress=progress)
         value=dict(status=result.status,coverage='unknown',checked=[],messages_read=result.messages_read,
-            counts=result.message_counts,read_errors=result.read_errors,run_id=result.run_id,**budget.values())
+            counts=result.message_counts,read_errors=result.read_errors,run_id=result.run_id,
+            stop_reason=budget.stop_reason or ('cancelled' if result.status=='cancelled' else 'unconfirmed'),**budget.values())
     except BaseException as error:
         value=dict(status='error',coverage='unknown',checked=[],error_type=type(error).__name__)
     write_json(result_path,value)
@@ -325,7 +371,7 @@ def supervise(settings, limits, result_path, *, cancel_file=None):
     value=json.loads(path.read_text(encoding='utf8')) if path.exists() else dict(status='interrupted',coverage='unknown',checked=[])
     progress=path.parent/'progress.json'
     if not path.exists() and progress.exists():value.update(json.loads(progress.read_text(encoding='utf8')))
-    if reason:value.update(status=reason,hard_stop=process.exitcode!=0,inspection_required=process.exitcode!=0)
+    if reason:value.update(status=reason,stop_reason=reason,hard_stop=process.exitcode!=0,inspection_required=process.exitcode!=0)
     value['elapsed_s']=time.monotonic()-start
     write_json(path,value)
     return value
@@ -393,18 +439,21 @@ def main(argv=None):
     parser.add_argument('--allow-live-read',action='store_true')
     args=parser.parse_args(argv)
     settings,manifest=load_settings(args.root);root=Path(settings['root'])
+    from .diagnostic_attempts import attempt_state,registered_attempt,finish_attempt
     if args.command=='inspect':
         print(json.dumps(dict(source_commit=manifest['source_commit'],period=[settings['from'],settings['to']],
-            limits=manifest['limits'],workspace=settings['workspace'],profile=settings['profile'],live_started=False),ensure_ascii=False));return 0
+            limits=manifest['limits'],workspace=settings['workspace'],profile=settings['profile'],
+            **attempt_state(root)),ensure_ascii=False));return 0
     if args.command=='cancel':
-        (root/'cancel.request').touch(exist_ok=False);print('Отмена запрошена.');return 0
+        state=attempt_state(root,strict=True)
+        if not state['attempts'] or state['attempts'][-1]['state']!='registered_without_completion':
+            raise ValueError('Нет зарегистрированной незавершённой попытки.')
+        (root/'attempts'/state['attempts'][-1]['name']/'cancel.request').touch(exist_ok=False)
+        print('Отмена запрошена.');return 0
     if not args.allow_live_read:raise ValueError('Для будущего запуска нужен явный --allow-live-read; сейчас MAX не запускался.')
-    # Exclusive, one attempt only. No automatic restart after any failure.
-    with (root/'live-attempt.json').open('x',encoding='utf8') as stream:
-        json.dump(dict(started=datetime.now(UTC).isoformat(),source_commit=manifest['source_commit']),stream)
-    from .private_files import private_directory
-    attempt=root/'attempts/live-01';private_directory(attempt,exclusive=True)
-    value=supervise(settings,Limits(),attempt/'result.json',cancel_file=root/'cancel.request')
+    with registered_attempt(root,manifest['source_commit']) as attempt:
+        value=supervise(settings,Limits(),attempt/'result.json',cancel_file=attempt/'cancel.request')
+        finish_attempt(attempt,manifest['source_commit'])
     print(json.dumps(value,ensure_ascii=False));return 0
 
 
