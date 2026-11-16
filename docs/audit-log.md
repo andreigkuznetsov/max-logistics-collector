@@ -1,5 +1,13 @@
 # Наблюдаемость protocol и штатное прерывание #121 - 16.11.2026
 
+По independently checked live03/f4a установлено исчерпание первой500ms copy
+slice при734ms остатка общего1500ms. Адресный navigation-only8:1:1 не меняет
+operation/session caps, числоattempts или safety guards; defaults других
+операций прежние. Перед последней04 нужны native latency cases и новое
+exact-head review. Фактическая стендовая БД после03 сохраняет806/1471 и все
+старые строки, добавленrun81 с
+receipt=incomplete/coverageunknown. Сведения SQLsucceeded/CMD0 не приёмкаMAX.
+
 Продолжение от6074: по отдельному разрешению пользователя добавляется явный
 выбор существующим ChatNavigator и pinned допускlive03 после прежнегоtime_limit,
 с сохранением всех лимитов/истории/диагностики122. Новые навигационные counters,

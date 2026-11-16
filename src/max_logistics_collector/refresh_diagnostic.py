@@ -148,11 +148,19 @@ def select_chat(adapter,budget,diagnostics):
     state=adapter.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)
     assert_empty(state,configured=bool(state['global_editor_count']))
     previous=getattr(adapter,'recovery_enabled',False)
+    had_weights=hasattr(adapter,'copy_attempt_weights')
+    previous_weights=getattr(adapter,'copy_attempt_weights',None)
+    # Live-03: first 500ms slice expired while ~734ms remained in the SAME
+    # 1500ms operation. Give the confirming attempt 80%, without a new budget.
+    adapter.copy_attempt_weights=(8,1,1)
     adapter.recovery_enabled=True
     try:
         nav=Navigator(adapter,deadline=budget.deadline,save=lambda value:diagnostics.event('chat_navigation',report=value))
         return nav.select_chat()
-    finally:adapter.recovery_enabled=previous
+    finally:
+        adapter.recovery_enabled=previous
+        if had_weights:adapter.copy_attempt_weights=previous_weights
+        else:del adapter.copy_attempt_weights
 
 
 def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostics, title):
