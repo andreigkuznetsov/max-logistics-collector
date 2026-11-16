@@ -99,6 +99,31 @@ def test_unknown_branch_capture_timeout_does_not_change_source_retry_policy(page
     assert not outcome(captured.value)['retryable']
     assert captured.value.__notes__==['history_branch_capture_failed: TimeoutError']
 
+
+@pytest.mark.parametrize('case',['empty_terminal','text','nested_card','middle','following_sibling'])
+def test_observed_terminal_spacer_is_only_empty_layout_not_a_history_card(page,tmp_path,case):
+    from max_logistics_collector.observed_history import window_facts
+    a,b=prepare(page,tmp_path)
+    selector='[data-index="102"]' if case=='middle' else '[data-index="103"]'
+    content='Unrecognized content' if case=='text' else '<div class="messageWrapper"></div>' if case=='nested_card' else ''
+    page.locator(selector).evaluate('(n,html)=>n.insertAdjacentHTML("beforeend",html)','<div class="spacer">'+content+'</div>')
+    if case=='following_sibling':page.locator(selector).evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="messageControls"></div>`)')
+    facts=window_facts(a._timeline(),a.contract)
+    assert bool(facts['unknown_branches'])==(case!='empty_terminal')
+
+
+def test_known_empty_spacer_does_not_block_reading_or_make_invisible_tail_terminal(page,tmp_path):
+    from datetime import datetime,timezone,timedelta
+    from max_logistics_collector.observed_history import window_facts
+    a,b=prepare(page,tmp_path);a.latest_prepared=True
+    a.clock=lambda:datetime(2026,11,13,13,tzinfo=timezone(timedelta(hours=3)))
+    page.locator('[data-index="103"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="spacer" style="height:20px"></div>`)')
+    page.locator('.scrollListContent').evaluate('n=>n.classList.add("scrollListContent--bottom")')
+    assert any(v.checked for v in read_observed(a,b))
+    page.locator('.spacer').evaluate('n=>n.style.height="900px"')
+    page.locator('.history').evaluate('n=>n.scrollTop=n.scrollHeight')
+    assert not window_facts(a._timeline(),a.contract)['terminal']
+
 def test_virtual_overlap_enriches_unknown_group_once_owner_is_loaded(page,tmp_path,monkeypatch):
     a,b=prepare(page,tmp_path);a.contract=replace(a.contract,max_scrolls=3)
     page.set_content(full_html())

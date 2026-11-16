@@ -24,14 +24,18 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const sequence=content.length===1?content[0]:null;
       const items=sequence?[...sequence.children].filter(n=>n.matches('.item')):[];
       const isData=n=>n.matches('.messageWrapper')||n.matches(c.day);
-      const aux=n=>(n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
-        !n.querySelector('.messageWrapper,'+c.day+',.bubbleContent,img,video,audio');
-      const branch=n=>isData(n)||aux(n)||(
+      const spacer=n=>n.matches('div.spacer')&&n.children.length===0&&!n.textContent.trim()&&
+        n.parentElement===items.at(-1)&&n===n.parentElement.lastElementChild&&
+        n.previousElementSibling?.matches('.block')&&n.previousElementSibling.querySelectorAll('.messageWrapper').length===1;
+      const aux=n=>spacer(n)||((n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
+        !n.querySelector('.messageWrapper,'+c.day+',.bubbleContent,img,video,audio'));
+      const branch=n=>isData(n)||aux(n)||(!n.matches('.spacer')&&
         ![...n.childNodes].some(x=>x.nodeType===3&&x.textContent.trim())&&n.children.length>0&&[...n.children].every(branch));
       const first=[...(sequence?.querySelectorAll('.messageWrapper,'+c.day)||[])][0];
       const loading=[...root.querySelectorAll('[aria-busy="true"],.loader,.spinner,.skeleton')].filter(n=>!n.closest('.messageWrapper')&&visible(n));
       const older=n=>!!(first&&n.closest('.loader')&&aux(n.closest('.loader'))&&(n.compareDocumentPosition(first)&Node.DOCUMENT_POSITION_FOLLOWING));
       const last=items.at(-1),r=root.getBoundingClientRect(),q=last?.getBoundingClientRect();
+      const messageRect=last?.querySelector('.messageWrapper')?.getBoundingClientRect();
       const endGap=sequence&&last?sequence.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom:null;
       const facts={indices:items.map(n=>n.getAttribute('data-index')),
         unknown_children:sequence?[...sequence.children].filter(n=>!n.matches('.item')&&!aux(n)).length:0,
@@ -53,6 +57,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
         bottom_aligned:!!sequence?.matches('.scrollListContent--bottom'),
         terminal:!!(sequence?.matches('.scrollListContent--bottom')&&last&&q&&
           last.querySelectorAll('.messageWrapper').length===1&&Math.abs(endGap)<2&&
+          messageRect&&messageRect.bottom>=r.top&&messageRect.top<=Math.min(innerHeight,r.bottom)&&
           q.bottom<=Math.min(innerHeight,r.bottom)+2&&q.bottom>=r.top&&
           root.scrollHeight-root.clientHeight-Math.max(0,root.scrollTop)<2)};
       if(c.check){
