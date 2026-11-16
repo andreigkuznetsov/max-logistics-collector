@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 import multiprocessing as mp
+import sys
 import time
 
 from .message_refresh import Batch, RefreshCancelled
@@ -26,6 +27,34 @@ def outcome(error):
         'checkpoint_not_found_in_return_window','period_boundary_not_observed',
         'history_traversal_progress_unconfirmed','target_chat_lost'}
     return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else text if text in codes else kind)
+
+
+def exception_scope(trace):
+    """Preserve active failure BEFORE nested captures/protocol teardown can hang.
+
+    A successfully returned helper clears its provisional outcome, so a handled
+    transient error does not poison a later independent browser call. Fatal outer
+    outcomes are separate. Authorization is always terminal and never captured.
+    """
+    stack=[]
+    def publish(result):
+        trace.emit('point','capture_outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']))
+    @contextmanager
+    def scope(name,details=None):
+        error=(details or {}).get('error') or sys.exception()
+        if error is None:
+            yield;return
+        result=outcome(error);stack.append(result);publish(result)
+        try:
+            if result['auth']:
+                trace.emit('point','outcome','authorization_required',state=dict(auth_detected=True,retryable=False))
+                raise error
+            yield
+        finally:
+            stack.pop()
+            if stack:publish(stack[-1])
+            else:trace.emit('clear','capture_outcome','capture_finished')
+    return scope
 
 
 def encode(batch):
@@ -141,6 +170,7 @@ def _worker(settings,period,cancel,deadline,go,ready,buffer,length,crc,channel,c
     from .diagnostic_trace import Trace
     from .diagnostic_result_io import put
     trace=Trace(channel,deadline)
+    trace.exception_scope=exception_scope(trace)
     def send(value):
         if cancel.is_set():raise RefreshCancelled()
         put(buffer,length,crc,value);ready.set()
@@ -227,6 +257,9 @@ def supervised_open(source,period,cancel,progress):
                 while True:
                     if cancel.is_set():raise RefreshCancelled()
                     now=time.monotonic();collector.poll()
+                    known_outcome=collector.outcome or collector.capture_outcome
+                    if known_outcome is not None and known_outcome.get('state',{}).get('auth_detected'):
+                        reason='authorization_required';break
                     if collector.last_state is not None and collector.last_state.get('state',{}).get('auth_detected'):
                         reason='authorization_required';break
                     if collector.last_traversal is not None:
@@ -246,29 +279,29 @@ def supervised_open(source,period,cancel,progress):
                         elif packet['kind']=='done':done=packet
                         else:
                             reason='authorization_required' if packet['auth'] else packet['code'];retryable=packet['retryable']
-                            if collector.outcome is not None:
-                                reason=collector.outcome['name'];retryable=collector.outcome.get('state',{}).get('retryable',False)
+                            if known_outcome is not None:
+                                reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         ready.clear()
                         if done is not None or reason is not None:break
                     if not process.is_alive():
                         if ready.is_set():continue
                         reason='browser_worker_interrupted';retryable=True
-                        if collector.outcome is not None:reason=collector.outcome['name'];retryable=collector.outcome.get('state',{}).get('retryable',False)
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         break
                     call=collector.last_started_call
                     completed=collector.last_completed_call
                     call_pending=call is not None and (completed is None or completed['seq']<call['seq'])
                     if collector.guard_deadline is not None and now>=collector.guard_deadline:
                         reason='diagnostic_timeout';retryable=True
-                        if collector.outcome is not None:reason=collector.outcome['name'];retryable=collector.outcome.get('state',{}).get('retryable',False)
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         break
                     if call_pending and now-call['monotonic']>settings.get('call_watchdog_s',35):
                         reason='browser_call_stalled';retryable=True
-                        if collector.outcome is not None:reason=collector.outcome['name'];retryable=collector.outcome.get('state',{}).get('retryable',False)
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         break
                     if now-last_traversal>settings.get('progress_watchdog_s',180):
                         reason='reading_not_advancing';retryable=True
-                        if collector.outcome is not None:reason=collector.outcome['name'];retryable=collector.outcome.get('state',{}).get('retryable',False)
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         break
                     if now>=deadline-2:reason='refresh_deadline';break
                     process.join(.02)

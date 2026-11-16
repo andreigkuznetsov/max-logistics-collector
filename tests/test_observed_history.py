@@ -68,3 +68,17 @@ def test_two_unshared_prefixes_cannot_be_silently_merged():
     p=PeriodProof(PERIOD,ZONE);accept(p,entries(('P','13T10:05'),('A','13T11:08'),('B','13T12:03')))
     with pytest.raises(HistoryGap,match='overlap_changed'):
         accept(p,entries(('X','13T09:00'),('A','13T11:08'),('B','13T12:03')))
+
+def test_successful_failure_capture_clears_provisional_but_preserves_nested_scope():
+    import multiprocessing as mp,time
+    from max_logistics_collector.diagnostic_trace import Trace,Channel,Collector
+    from max_logistics_collector.refresh_process import exception_scope
+    from max_logistics_collector.experiment import ExperimentError
+    channel=Channel(mp.get_context('spawn'));trace=Trace(channel,time.monotonic()+10)
+    observe=exception_scope(trace);collector=Collector(channel,trace.deadline)
+    with observe('source_failure',{'error':ExperimentError('unconfirmed_clock')}):
+        collector.poll();assert collector.capture_outcome['name']=='ExperimentError'
+        with observe('source_failure',{'error':ValueError('synthetic')}):
+            collector.poll();assert collector.capture_outcome['name']=='ValueError'
+        collector.poll();assert collector.capture_outcome['name']=='ExperimentError'
+    collector.poll();assert collector.capture_outcome is None and collector.outcome is None

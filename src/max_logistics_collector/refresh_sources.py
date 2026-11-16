@@ -104,8 +104,10 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
                         # Reuse the bounded private fragment helper. No parser
                         # relaxation without the actual unsupported structure.
                         selector='.bubble > .bubbleContent > .meta' if str(error)=='unsupported_meta_structure' else '.bubble > .bubbleContent'
-                        self.diagnostics.clock_failure(stage='own_structure',selector=selector,raw=None,count=None,
-                            context={'day':None if day is None else day.isoformat()},rule=str(error),node=node)
+                        from .diagnostic_trace import failure_scope
+                        with failure_scope(self.diagnostics,error):
+                            self.diagnostics.clock_failure(stage='own_structure',selector=selector,raw=None,count=None,
+                                context={'day':None if day is None else day.isoformat()},rule=str(error),node=node)
                     except BaseException as diagnostic:error.add_note('own_structure_capture_failed: '+type(diagnostic).__name__)
                 raise
             author=ReplyAuthorResolver(self).own_header(node)

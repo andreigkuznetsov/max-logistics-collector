@@ -5,7 +5,7 @@ channel. Supervisor owns collection and persistence. Torn/overwritten frames are
 reported as gaps; neither a missing frame nor a killed worker means success.
 """
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager,nullcontext
 from functools import wraps
 import json,math,re,time,zlib
 
@@ -33,6 +33,17 @@ def safe_state(state):
         elif type(value) is float and math.isfinite(value):result[key]=value
         elif isinstance(value,str) and value in ENUMS:result[key]=value
     return result
+
+
+@contextmanager
+def failure_scope(diagnostics,error):
+    """Enter before calling an auxiliary sink, including an injected raw sink."""
+    trace=getattr(diagnostics,'telemetry',None)
+    observer=getattr(trace,'exception_scope',None)
+    if not observer:
+        yield;return
+    with observer('source_failure',{'error':error}):
+        with trace.span('diagnostic','failure_capture',max_s=1):yield
 
 
 class Channel:
@@ -146,9 +157,11 @@ class Proxy:
         value=getattr(self.raw,name)
         if not callable(value):return self.trace.wrap(value)
         def call(*args,**kwargs):
-            with self.trace.span('call',type(self.raw).__name__+'.'+name):
-                result=value(*(self.trace.unwrap(a) for a in args),**{k:self.trace.unwrap(v) for k,v in kwargs.items()})
-                return self.trace.wrap(result)
+            observer=getattr(self.trace,'exception_scope',None)
+            with observer(name) if observer else nullcontext():
+                with self.trace.span('call',type(self.raw).__name__+'.'+name):
+                    result=value(*(self.trace.unwrap(a) for a in args),**{k:self.trace.unwrap(v) for k,v in kwargs.items()})
+                    return self.trace.wrap(result)
         return call
 
 
@@ -165,6 +178,7 @@ class Collector:
         self.last_traversal=None
         self.traversal_count=0
         self.outcome=None
+        self.capture_outcome=None
 
     def local(self,event,name):
         now=time.monotonic()
@@ -190,6 +204,7 @@ class Collector:
                     self.last_traversal=value;self.traversal_count=count
             if value['category']=='state' and value.get('state') is not None:self.last_state=value
             if value['category']=='outcome':self.outcome=value
+            if value['category']=='capture_outcome':self.capture_outcome=None if value['event']=='clear' else value
             if value['category']=='signal' and value.get('state') is not None:self.signals.update(value['state'])
             if value['category']=='progress' and value['name']=='committed_messages':
                 count=value.get('state',{}).get('saved_count_lower_bound')
@@ -206,7 +221,7 @@ class Collector:
             last_observed_state=self.last_state,last_worker_heartbeat=self.last_heartbeat,
             last_worker_event=self.last_event,worker_event_age_s=None if self.last_event is None else max(0,now-self.last_event['monotonic']),
             remaining_s=max(0,self.deadline-now),phase_events=list(self.phase_events),supervisor_events=self.supervisor_events,
-            signals=self.signals,summary_monotonic=now)
+            signals=self.signals,failure_outcome=self.outcome or self.capture_outcome,summary_monotonic=now)
 
 
 def attach_signals(page,trace):
@@ -234,6 +249,8 @@ def observed_diagnostics(directory,trace):
     for name in ('event','history_state','clock_failure','copy_state','copy_input_state','failure','flush'):
         original=getattr(ReplyDiagnostics,name)
         def bounded(self,*args,_name=name,_method=original,**kwargs):
-            with trace.span('diagnostic',_name,max_s=1):return _method(self,*args,**kwargs)
+            observer=getattr(trace,'exception_scope',None)
+            with observer(_name,kwargs) if observer else nullcontext():
+                with trace.span('diagnostic',_name,max_s=1):return _method(self,*args,**kwargs)
         setattr(Observed,name,bounded)
     with trace.span('diagnostic','diagnostics_init',max_s=1):return Observed(directory)

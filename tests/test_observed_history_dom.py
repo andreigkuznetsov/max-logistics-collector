@@ -44,3 +44,22 @@ def test_available_ui_end_requires_preparation_geometry_and_finished_load(page,t
     except DiagnosticStop:
         assert terminal in ('not_prepared','tail_gap')
     assert bool(checked)==(terminal in ('confirmed','loading_then_ready'))
+
+@pytest.mark.parametrize('known',[True,False])
+def test_known_service_tail_can_end_ui_but_unknown_tail_cannot(page,tmp_path,monkeypatch,known):
+    from datetime import datetime,timezone,timedelta
+    from pathlib import Path
+    import json
+    from max_logistics_collector.observed_history import HistoryGap
+    a,b=prepare(page,tmp_path);a.latest_prepared=True
+    a.clock=lambda:datetime(2026,11,13,13,tzinfo=timezone(timedelta(hours=3)))
+    service=json.loads((Path(__file__).parent/'fixtures/service_events.json').read_text(encoding='utf8'))['call_finished']
+    if not known:service='<div class="messageWrapper"><div class="unknown">Unsupported synthetic card</div></div>'
+    page.locator('.scrollListContent').evaluate('''(n,html)=>{n.classList.add('scrollListContent--bottom');
+      n.insertAdjacentHTML('beforeend',`<div class="item" data-index="104">${html}</div>`)}''',service)
+    page.locator('.history').evaluate('n=>n.scrollTop=n.scrollHeight')
+    batches=[]
+    try:
+        for batch in read_observed(a,b):batches.append(batch)
+    except HistoryGap:assert not known
+    assert any(batch.checked for batch in batches)==known

@@ -87,6 +87,24 @@ def test_limit_then_stuck_capture_does_not_restart_with_fresh_counters(tmp_path)
     assert r.status=='incomplete' and len(attempts(s))==1
     assert json.loads(attempts(s)[0].read_text())['reason']=='copy_limit'
 
+@pytest.mark.parametrize('case,reason',[
+    ('clock','ExperimentError'),('clock_count','ExperimentError'),
+    ('structure','UIFieldUnavailable'),('copy_limit','copy_limit'),('auth','authorization_required')])
+def test_actual_source_failure_survives_raw_hung_inner_capture(tmp_path,monkeypatch,case,reason):
+    monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH','D:/git/max-logistics-collector/.playwright/browsers')
+    html=HTML
+    if case=='clock':html=html.replace('10:02','99:99')
+    if case=='structure':html=html.replace('<div class="text">1311', '<div class="unknown">Unsupported synthetic node</div><div class="text">1311',1)
+    s=source(tmp_path,dict(_fault_worker=['tests.refresh_worker_fakes','actual_browser_fault'],
+        _actual_case=case,_fixture_html=html,seconds=60,transition_ms=100))
+    if case=='clock_count':
+        p=s.root/'dom-contract.json';c=json.loads(p.read_text())
+        c['clock']+=', .bubbleContent > .header .name > .text';p.write_text(json.dumps(c))
+    r=execute(prepare_workspace(tmp_path/'data'),s,PERIOD)
+    assert r.status=='incomplete' and r.messages_read==0 and not r.checked and len(attempts(s))==1
+    value=json.loads(attempts(s)[0].read_text())
+    assert value['reason']==reason and value['worker_reaped']
+
 @pytest.mark.parametrize('fault_phase',['job','spawn'])
 def test_browser_admission_failure_reaps_owned_io(tmp_path,monkeypatch,fault_phase):
     import multiprocessing as mp

@@ -30,10 +30,12 @@ def window_facts(timeline, contract):
         busy:root.getAttribute('aria-busy')==='true'||[...root.querySelectorAll('[aria-busy="true"],.loader,.spinner,.skeleton')].some(n=>!n.closest('.messageWrapper')&&visible(n)),
         sequence_count:content.length,
         top:root.scrollTop,height:root.scrollHeight,viewport:root.clientHeight,
+        end_gap:endGap,last_bottom:q?.bottom??null,view_bottom:Math.min(innerHeight,r.bottom),
+        end_distance:root.scrollHeight-root.clientHeight-Math.max(0,root.scrollTop),
         direction:getComputedStyle(root).flexDirection,
         bottom_aligned:!!sequence?.matches('.scrollListContent--bottom'),
         terminal:!!(sequence?.matches('.scrollListContent--bottom')&&last&&q&&
-          last.querySelectorAll(c.message).length===1&&Math.abs(endGap)<2&&
+          last.querySelectorAll('.messageWrapper').length===1&&Math.abs(endGap)<2&&
           q.bottom<=Math.min(innerHeight,r.bottom)+2&&q.bottom>=r.top&&
           root.scrollHeight-root.clientHeight-Math.max(0,root.scrollTop)<2)};
     }''',dict(message=contract.message,day=contract.day))
@@ -141,7 +143,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
             raise HistoryGap('checkpoint_not_found_in_return_window')
         first_window[0]=False
         days=[parse_day(raw,adapter.clock().astimezone(adapter.offset),adapter.contract.calendar_year) for raw in facts['days']]
-        relevant=lambda f:{k:v for k,v in f.items() if k not in ('top','height','viewport','direction','bottom_aligned','terminal')}
+        relevant=lambda f:{k:f[k] for k in ('indices','kinds','days','busy','sequence_count','unplaced')}
         if relevant(value['facts_before'])!=relevant(facts):return 'rescan_window'
         end_at=adapter.clock() if facts['terminal'] and getattr(adapter,'latest_prepared',False) else None
         complete=proof.accept(entries,days,stable=relevant(value['facts_before'])==relevant(facts),

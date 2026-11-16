@@ -314,9 +314,11 @@ class BrowserAdapter:
     def _clock_failure(self,node,error,*,stage,raw,count,day=None,day_raw=None,rule):
         if self.diagnostics is None:return
         try:
-            self.diagnostics.clock_failure(stage=stage,selector=self.contract.clock,raw=raw,count=count,
-                context={'day':day.isoformat() if day else None,'day_raw':day_raw,
-                         'ui_offset':str(self.offset),'ui_zone':self.ui_zone},rule=rule,node=node)
+            from .diagnostic_trace import failure_scope
+            with failure_scope(self.diagnostics,error):
+                self.diagnostics.clock_failure(stage=stage,selector=self.contract.clock,raw=raw,count=count,
+                    context={'day':day.isoformat() if day else None,'day_raw':day_raw,
+                             'ui_offset':str(self.offset),'ui_zone':self.ui_zone},rule=rule,node=node)
         except BaseException as diagnostic_error:
             # Preserve the parser/source exception even if the disk or DOM fails.
             error.add_note('private_clock_diagnostics_failed: '+type(diagnostic_error).__name__)
@@ -807,17 +809,19 @@ class BrowserAdapter:
             if self.link_handler is not None:self.link_handler.copied(node,key)
             return key
         except BaseException as error:
-            error.copy_failure_stage=stage
-            if self.recovery_enabled:
-                error.copy_owned_input=False
-                error.copy_input_completed=False
-                if interaction is not None:
-                    try:
-                        error.copy_owned_input=interaction.evaluate('s=>s.inputStarted')
-                        error.copy_input_completed=interaction.evaluate('s=>s.inputCompleted')
-                    except BaseException as auxiliary:error.add_note('input_state_unavailable: '+type(auxiliary).__name__)
-            if self.diagnostics is not None:
-                self.diagnostics.failure(stage, error, self.page, timeline, node)
+            from .diagnostic_trace import failure_scope
+            with failure_scope(self.diagnostics,error):
+                error.copy_failure_stage=stage
+                if self.recovery_enabled:
+                    error.copy_owned_input=False
+                    error.copy_input_completed=False
+                    if interaction is not None:
+                        try:
+                            error.copy_owned_input=interaction.evaluate('s=>s.inputStarted')
+                            error.copy_input_completed=interaction.evaluate('s=>s.inputCompleted')
+                        except BaseException as auxiliary:error.add_note('input_state_unavailable: '+type(auxiliary).__name__)
+                if self.diagnostics is not None:
+                    self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
         finally:
             original=sys.exception();cleanup_errors=[]
