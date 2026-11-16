@@ -131,6 +131,23 @@ def test_selected_day_unsupported_meta_is_not_silently_skipped_and_has_private_e
     assert not b.keys and b.copies==0
 
 
+def test_clock_event_reports_successful_fields_without_counting_a_boundary_as_message(page,tmp_path):
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100))
+    card=page.locator('.messageWrapper').first
+    node=card.element_handle()
+    try:
+        a._read_card_recovering(node,PERIOD.requested_from.date(),'2026-11-15')
+        card.locator('.meta.meta--text .text').evaluate('n=>n.textContent="11:59"')
+        a._read_card_recovering(node,PERIOD.requested_from.date(),'2026-11-15')
+    finally:node.dispose()
+    events=[json.loads(line) for line in (tmp_path/'diagnostics/events.jsonl').read_text(encoding='utf8').splitlines()]
+    clocks=[e for e in events if e['stage']=='existing_reader_clock']
+    assert [e['in_period'] for e in clocks]==[True,False]
+    assert all(set(e)=={'monotonic','stage','day','local','in_period'} for e in clocks)
+    assert clocks[-1]['local']=='2026-11-15T11:59:00'
+    assert b.copies==0 and not b.keys
+
+
 def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
     from max_logistics_collector import max_browser
     from tests.test_refresh_diagnostic import contract

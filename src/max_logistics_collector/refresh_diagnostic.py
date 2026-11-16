@@ -196,6 +196,13 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
             budget.check(counters=False)
             return super()._budget() # Existing operation/slice/session deadlines.
 
+        def _read_card_recovering(self,node,day,day_raw):
+            value=super()._read_card_recovering(node,day,day_raw)
+            instant=value[2].replace(tzinfo=self.offset).astimezone(UTC)
+            self._event('existing_reader_clock',day=day.isoformat(),local=value[2].isoformat(),
+                in_period=self.period.requested_from<=instant<self.period.requested_to)
+            return value
+
         def _copy_key(self,node):
             def visible():
                 return node.evaluate('''(n,s)=>{
