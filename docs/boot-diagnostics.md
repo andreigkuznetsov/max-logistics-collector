@@ -2,6 +2,14 @@
 
 ## Действующие условия после отдельного изменения задания 16.11.2026
 
+Последний явно выбранный пользователем период - 13.11.2026, 10:00–12:00 Москва.
+Live-12 на коде 2a8b74dccedb655ab09c6af3a56cf6e600cf7481 подтвердила нужный чат,
+прочитала и сохранила 3 уникальных сообщения, inserted=3, ошибок чтения=0.
+Reader завершился на older_day_guide_reached; исчерпывающая полнота DOM не
+подтверждена, receipt=incomplete/coverage=unknown. После результата новые
+MAX-прогоны остановлены. Пустоту прежнего часа 15.11, 12:00–13:00 пользователь
+подтвердил отдельно вручную; это не автоматическое подтверждение покрытия.
+
 Прежний cap4 отменён пользователем. Старые политики/попытки/отчёты сохраняются,
 новая format2 directed_recovery policy не задаёт заранее общий счётчик попыток.
 Каждая попытка требует pinned source/config, backup и конкретный fix либо новую
@@ -20,7 +28,7 @@ Python worker. Main start-desktop/start-offline сами MAX не собираю
 Переиспользуются текущие SafeReplyAdapter/BrowserAdapter.read_pass, ChatNavigator,
 native copy/fresh-link и run_ui. Убран навязанный adapter cap1500ms и временный
 workaround8:1:1. Восстановлены подтверждённые рабочие30s operation,90s navigation,
-15s history transition,3 recovery attempts. Конечный бюджет выбранного часа1800s
+15s history transition,3 recovery attempts. Конечный бюджет выбранного периода1800s
 вместо старых7200s полного обхода/обогащения. Scroll200 вместо8 нужен для достижения
 предыдущего дня; unique40/copy50 пока сохраняются. Все ожидания clipped одним
 исходным session deadline, watchdog/reap остаются. Будущие изменения counters
