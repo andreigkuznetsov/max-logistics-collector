@@ -116,15 +116,16 @@ def _permit(root,number,source_commit,previous):
                 renewed.get('restart_from_chat_entry') is not True or
                 not isinstance(renewed.get('user_instruction'),str) or not renewed['user_instruction'].strip()):
             raise ValueError('attempt_cannot_continue_after_limit_or_cancel')
-    if number>=3 and previous['source_commit']==source_commit:
+    if number>=3 and not directed and previous['source_commit']==source_commit:
+        raise ValueError('attempt_requires_verified_new_fix')
+    if directed:
         experiment=permit.get('experiment')
-        if (not directed or not isinstance(experiment,dict) or not isinstance(experiment.get('hypothesis'),str)
-                or not experiment['hypothesis'].strip() or not isinstance(experiment.get('changed_conditions'),dict)
-                or not experiment['changed_conditions']):
-            raise ValueError('attempt_requires_verified_new_fix')
         for n in range(2,number):
             record=read(root/'attempt-records'/f'live-{n:02}.json')
             if record['source_commit']!=source_commit:continue
+            if (not isinstance(experiment,dict) or not isinstance(experiment.get('hypothesis'),str)
+                    or not experiment['hypothesis'].strip() or not isinstance(experiment.get('changed_conditions'),dict)
+                    or not experiment['changed_conditions']):raise ValueError('attempt_requires_verified_new_fix')
             old_path=root/'attempt-permits'/f'live-{n:02}.json'
             old=read(old_path)
             if digest(old_path)!=record.get('permit_sha256'):raise ValueError('attempt_history_permit_changed')
