@@ -920,7 +920,7 @@ class BrowserAdapter:
 
     def read_pass(self, number, *, prepare_newest=True):
         from playwright.sync_api import TimeoutError as BrowserTimeout
-        from .author_resolution import AuthorResolver
+        from .author_resolution import AuthorResolver,GroupAuthorContract
         c = self.contract
         self.page.set_default_timeout(c.timeout_ms)
         timeline = self._timeline()
@@ -991,7 +991,9 @@ class BrowserAdapter:
                                 raise ExperimentError('author_changed_inside_pass')
                             continue
                         author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
-                        if resolver is not None and (author is None or self.author_contract.verify_headers):
+                        if resolver is not None and isinstance(self.author_contract,GroupAuthorContract):
+                            author=resolver.resolve_group(node,key,fingerprint,author)
+                        elif resolver is not None and (author is None or self.author_contract.verify_headers):
                             # Dispose ALL old-window handles before any profile
                             # input, including the current one. Only plain key /
                             # field/date values cross that UI boundary.

@@ -85,6 +85,12 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
     from .own_text_check import own_reading
     from .reply_author import ReplyAuthorResolver
     class RefreshAdapter(SafeReplyAdapter):
+        def __init__(self,*args,**options):
+            from .author_resolution import GroupAuthorContract
+            options.setdefault('author_contract',GroupAuthorContract(
+                group_sequence='.scrollListContent',group_item='.item',group_card='.messageWrapper',
+                group_first='.messageWrapper--first',group_last='.messageWrapper--last'))
+            super().__init__(*args,**options)
         def _budget(self):
             if cancel.is_set():raise RefreshCancelled()
             return super()._budget()

@@ -9,6 +9,16 @@ from .private_diagnostics import _AUTH_UI_JS
 from .message_text import read_message_text
 
 
+OWN_HEADER_JS='''n=>{
+  const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>!b.parentElement.closest('.bubbleContent'));
+  if(bodies.length!==1)return {name:null,reason:'own_body_not_unique',count:bodies.length};
+  const headers=[...bodies[0].querySelectorAll(':scope > .header')];
+  const names=headers.flatMap(h=>[...h.querySelectorAll('.name')].filter(x=>!x.parentElement.closest('.name')));
+  return {name:names.length===1?names[0].innerText.trim():null,count:names.length,
+    reason:names.length>1?'own_header_ambiguous':'own_header_absent',
+    matches:names.slice(0,8).map(x=>({html:x.outerHTML.slice(0,2000)}))};}'''
+
+
 @dataclass(frozen=True)
 class AuthorResult:
     author: AuthorReading | None
@@ -254,14 +264,7 @@ class ReplyAuthorResolver:
 
     def own_header(self,node):
         # Nested .name wrappers count once; quote bubble headers never qualify.
-        value=node.evaluate('''n=>{
-          const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>!b.parentElement.closest('.bubbleContent'));
-          if(bodies.length!==1)return {name:null,reason:'own_body_not_unique',count:bodies.length};
-          const headers=[...bodies[0].querySelectorAll(':scope > .header')];
-          const names=headers.flatMap(h=>[...h.querySelectorAll('.name')].filter(x=>!x.parentElement.closest('.name')));
-          return {name:names.length===1?names[0].innerText.trim():null,count:names.length,
-            reason:names.length>1?'own_header_ambiguous':'own_header_absent',
-            matches:names.slice(0,8).map(x=>({html:x.outerHTML.slice(0,2000)}))};}''')
+        value=node.evaluate(OWN_HEADER_JS)
         self.save('own-header.json',value)
         return value['name'] or None
 

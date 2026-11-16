@@ -1637,7 +1637,8 @@ def test_sequence_unconfirmed_bounds_never_guess_neighbor_author(page,missing):
         else document.querySelector('[data-id=B]').closest('.slot').dataset.index='3';};render();}''',missing)
     observations=list(a.read_pass(1));target=observations[1]
     assert target.key.source_message_id=='B' and json.loads(target.payload())['author'] is None
-    assert a.author_outcomes[(1,target.key)]['unknown_reason']=='group_sequence_not_confirmed'
+    assert a.author_outcomes[(1,target.key)]['unknown_reason']=={
+        'first':'group_beginning_not_loaded','last':'group_end_not_loaded','index':'group_index_gap'}[missing]
     assert page.evaluate('opens')==['A']
 
 
