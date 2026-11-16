@@ -35,7 +35,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const loading=[...root.querySelectorAll('[aria-busy="true"],.loader,.spinner,.skeleton')].filter(n=>!n.closest('.messageWrapper')&&visible(n));
       const older=n=>!!(first&&n.closest('.loader')&&aux(n.closest('.loader'))&&(n.compareDocumentPosition(first)&Node.DOCUMENT_POSITION_FOLLOWING));
       const last=items.at(-1),r=root.getBoundingClientRect(),q=last?.getBoundingClientRect();
-      const messageRect=last?.querySelector('.messageWrapper')?.getBoundingClientRect();
+      const lastMessage=last?.querySelector('.messageWrapper'),messageRect=lastMessage?.getBoundingClientRect();
       const endGap=sequence&&last?sequence.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom:null;
       const facts={indices:items.map(n=>n.getAttribute('data-index')),
         unknown_children:sequence?[...sequence.children].filter(n=>!n.matches('.item')&&!aux(n)).length:0,
@@ -57,7 +57,8 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
         bottom_aligned:!!sequence?.matches('.scrollListContent--bottom'),
         terminal:!!(sequence?.matches('.scrollListContent--bottom')&&last&&q&&
           last.querySelectorAll('.messageWrapper').length===1&&Math.abs(endGap)<2&&
-          messageRect&&messageRect.bottom>=r.top&&messageRect.top<=Math.min(innerHeight,r.bottom)&&
+          lastMessage&&visible(lastMessage)&&messageRect.bottom>Math.max(0,r.top)&&messageRect.top<Math.min(innerHeight,r.bottom)&&
+          messageRect.right>Math.max(0,r.left)&&messageRect.left<Math.min(innerWidth,r.right)&&
           q.bottom<=Math.min(innerHeight,r.bottom)+2&&q.bottom>=r.top&&
           root.scrollHeight-root.clientHeight-Math.max(0,root.scrollTop)<2)};
       if(c.check){

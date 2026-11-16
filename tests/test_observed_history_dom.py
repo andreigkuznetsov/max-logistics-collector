@@ -124,6 +124,21 @@ def test_known_empty_spacer_does_not_block_reading_or_make_invisible_tail_termin
     page.locator('.history').evaluate('n=>n.scrollTop=n.scrollHeight')
     assert not window_facts(a._timeline(),a.contract)['terminal']
 
+
+@pytest.mark.parametrize('hidden',['zero','edge','visibility'])
+def test_terminal_requires_positive_visible_message_area_not_spacer_only(page,tmp_path,hidden):
+    from max_logistics_collector.observed_history import window_facts
+    a,b=prepare(page,tmp_path)
+    page.locator('.scrollListContent').evaluate('n=>n.classList.add("scrollListContent--bottom")')
+    page.locator('[data-index="103"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="spacer"></div>`)')
+    if hidden=='edge':
+        height=page.locator('.history').evaluate('n=>n.clientHeight')
+        page.locator('.spacer').evaluate('(n,h)=>n.style.height=h+"px"',height)
+    else:
+        page.locator('[data-id="GROUP-B1"]').evaluate('(n,kind)=>{if(kind==="zero")n.style.transform="scale(0)";else n.style.visibility="hidden"}',hidden)
+    page.locator('.history').evaluate('n=>n.scrollTop=n.scrollHeight')
+    assert not window_facts(a._timeline(),a.contract)['terminal']
+
 def test_virtual_overlap_enriches_unknown_group_once_owner_is_loaded(page,tmp_path,monkeypatch):
     a,b=prepare(page,tmp_path);a.contract=replace(a.contract,max_scrolls=3)
     page.set_content(full_html())
