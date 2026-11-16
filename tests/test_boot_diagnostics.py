@@ -194,3 +194,61 @@ def test_unconfirmed_worker_cleanup_cannot_seal_attempt(tmp_path):
     write_json(directory/'result.json',dict(status='worker_terminated',coverage='unknown',checked=[],worker_reaped=False))
     with pytest.raises(ValueError,match='cleanup_unconfirmed'):finish_attempt(directory,'a'*40)
     assert not (directory/'completion.json').exists()
+
+
+@pytest.mark.parametrize('stage',['progress','worker_result'])
+def test_worker_file_logger_has_short_guard_and_keeps_committed_lower_bound(tmp_path,stage):
+    root,source,settings=make_stand(tmp_path)
+    settings['_test_'+stage+'_hang']=True
+    value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
+    assert value['status']=='diagnostic_timeout' and value['worker_reaped'] and value['io_worker_reaped']
+    assert value['coverage']=='unknown' and value['checked']==[] and value['persistence_state']=='written'
+    assert value['saved_count_lower_bound']>=1 and not value['worker_json_received']
+    assert value['elapsed_s']<15
+    assert any(v['category']=='diagnostic' and v['name']==stage+'_persistence' for v in value['telemetry']['pending_spans'])
+
+
+@pytest.mark.parametrize('stage',['read_worker_result','write_telemetry','write_completion'])
+def test_parent_io_is_bounded_and_unconfirmed_io_never_seals(tmp_path,stage):
+    root,source,settings=make_stand(tmp_path);settings['_test_hang']=True;settings['_test_io_hang']=stage
+    threads=[]
+    def started(process):
+        def stop():time.sleep(.2);process.terminate()
+        thread=Thread(target=stop);thread.start();threads.append(thread)
+    value=supervise(settings,Limits(seconds=4),root/'attempts/test/result.json',_worker_started=started,_completion_source_commit='a'*40)
+    for thread in threads:thread.join(1)
+    assert value['coverage']=='unknown' and value['inspection_required'] and value['worker_reaped'] and value['io_worker_reaped']
+    assert value['elapsed_s']<4.5 and value['elapsed_s']-value['execution_elapsed_s']>=1.5
+    assert not (root/'attempts/test/completion.json').exists()
+    if stage=='write_completion':
+        assert value['persistence_state']=='written' and value['completion_state']=='unconfirmed'
+        assert (root/'attempts/test/io-receipt.json').exists()
+    else:
+        assert value['persistence_state']=='unconfirmed'
+        assert not (root/'attempts/test/result.json').exists()
+    assert any(v['name']=='file.'+stage for v in value['io_telemetry']['pending_spans'])
+
+
+def test_io_timeout_does_not_reset_short_overall_deadline(tmp_path):
+    root,source,settings=make_stand(tmp_path);settings['_test_hang']=True;settings['_test_io_hang']='write_telemetry'
+    value=supervise(settings,Limits(seconds=1),root/'attempts/test/result.json',_completion_source_commit='a'*40)
+    assert value['elapsed_s']<1.7 and value['persistence_state']=='unconfirmed' and value['inspection_required']
+    assert not (root/'attempts/test/completion.json').exists()
+
+
+def test_confirmed_result_receipt_and_completion_have_matching_hashes(tmp_path):
+    from hashlib import sha256
+    root,source,settings=make_stand(tmp_path)
+    path=root/'attempts/test/result.json'
+    value=supervise(settings,Limits(seconds=20,unique=2),path,_completion_source_commit='a'*40)
+    result=json.loads(path.read_text(encoding='utf8'))
+    receipt=json.loads((path.parent/'io-receipt.json').read_text(encoding='utf8'))
+    completion=json.loads((path.parent/'completion.json').read_text(encoding='utf8'))
+    assert value['persistence_state']==value['completion_state']=='written'
+    assert value['worker_reaped'] and value['io_worker_reaped'] and value['messages_read']==2
+    assert result['coverage']=='unknown' and result['status']=='incomplete'
+    assert completion['source_commit']=='a'*40
+    assert completion['result_sha256']==receipt['result_sha256']==sha256(path.read_bytes()).hexdigest()
+    assert completion['io_receipt_sha256']==sha256((path.parent/'io-receipt.json').read_bytes()).hexdigest()
+    assert result['elapsed_measurement']=='before_result_commit'
+    assert value['elapsed_s']>=receipt['elapsed_after_result_commit_s']>=result['elapsed_s']

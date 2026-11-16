@@ -56,21 +56,30 @@ helper: diagnostic_timeout/unknown/inspection_required. Невозможно б�
 «продолжить» после принудительно оборванного sync protocol-вызова, поэтому
 останавливается вся попытка. Диагностика не ждёт в таком вызове весь300s.
 
-После остановки Job/reap supervisor записывает собранный bounded journal и
-результат на локальный приватный NTFS. Это обычное файловое сохранение после
-остановки browser, не новый browser budget или сброс deadline. Parent power loss,
-убийство самого supervisor и зависание хранилища не подтверждались fault-тестами;
-RAM-события при потере самого parent не являются durable журналом. Нет обещания
-точности Windows до1ms. Расход и известные gaps публикуются честно.
+Progress и финальный worker JSON также имеют короткий diagnostic guard.
+Committed lower bound сначала передаётся через память и поэтому сохраняется
+при зависании progress.json. Все filesystem probes/reads/persistence supervisor
+выполняет отдельный owned IO process с собственным Job и bounded memory reply.
+Управляющий parent не делает синхронных stat/read/write/fsync в цикле или
+финализации. Cancel-file проверяется IO process с коротким guard.
+
+Из исходного общего бюджета резервируется min(2s,25%) для остановки и сохранения:
+это уменьшает время browser, а не добавляет время к300s. Preflight и финализация
+IO ограничены2s, clipped тем же исходным deadline; filesystem hang приводит к
+остановке IO Job, unknown/inspection_required и persistence_state=unconfirmed.
+Если хранилище недоступно, durable результат не обещается: возвращаются сведения
+из RAM, последний начатый IO call и факт неподтверждённого сохранения. RAM-события
+при потере самого parent не являются durable журналом. Нет обещания точности
+Windows до1ms; стоимость reap и финализации входит в elapsed_s возврата parent.
 
 ## Доверие к итоговому результату
 
 worker-result.json и result.json имеют разных владельцев. Worker JSON не
-переписывается supervisor; частичный/повреждённый файл сохраняется. Parent читает
+переписывается supervisor; частичный/повреждённый файл сохраняется. IO process читает
 его ограниченным размером, проверяет форму и запрещает complete/success в
 диагностическом результате. Отсутствие/ошибка JSON, нештатный exit, diagnostic
 timeout или общий deadline не мешают parent создать собственный unknown result
-и telemetry.json. Подтверждённый progress переносится только как нижняя оценка
+и telemetry.json при доступном хранилище. Подтверждённый progress переносится только как нижняя оценка
 committed данных, не как окончательный счётчик всех операций.
 
 У результата есть worker_result_state, worker_exitcode, worker_started/reaped,
@@ -78,6 +87,16 @@ termination_api_ok, inspection_required, last started/completed call, pending
 spans и ages. Pending call после kill не помечается завершённым. Незавершённая
 уборка worker не может получить completion attempt. Старые attempt/result/policy
 не переписываются, limit-stop guard и общий cap4 сохраняются.
+
+IO process сначала сохраняет telemetry и result (persistence_state=candidate),
+затем io-receipt с hash результата и elapsed_after_result_commit_s. Только после
+получения проверенного RAM acknowledgement parent разрешает completion seal.
+Неподтверждённый результат не получает seal, а при зависании самого seal состояние
+completion остаётся unconfirmed. Возврат parent содержит persistence_state=written
+только при подтверждении fsync/rename результата и receipt; это не successful reading.
+Elapsed в файле явно помечен before_result_commit, receipt отмечает время после
+commit, возвращаемый elapsed_s включает IO/reap до supervisor_return. Pending IO
+и его возраст доступны отдельно от последнего browser call.
 
 Следующая отдельно разрешённая попытка сможет показать, например:
 

@@ -208,9 +208,11 @@ def test_full_worker_copies_only_unknown_and_original_unchanged(tmp_path):
 def test_watchdog_bounds_stuck_dom_wait_and_preserves_committed_part(tmp_path):
     root,source,settings=make_stand(tmp_path,hang=True)
     before=sha256((source/'messages.sqlite3').read_bytes()).hexdigest()
-    value=supervise(settings,Limits(seconds=5),root/'attempts/test/result.json')
+    # Owned IO startup and the finalization reserve consume the same budget;
+    # leave enough synthetic time to commit before the intentional second-card hang.
+    value=supervise(settings,Limits(seconds=8),root/'attempts/test/result.json')
     assert value['status']=='time_limit' and value['coverage']=='unknown' and value['inspection_required']
-    assert value['elapsed_s']<6.5 and value['saved_count_lower_bound']==1
+    assert value['elapsed_s']<9.5 and value['saved_count_lower_bound']==1
     with sqlite3.connect((root/'saved/messages.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
         assert db.execute("SELECT COUNT(*) FROM messages WHERE source_message_id LIKE 'DIAG-%'").fetchone()==(1,)
         assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)

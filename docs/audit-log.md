@@ -3,6 +3,10 @@
 Отдельная зависимая ветка от PR119/a9c1ea0: worker telemetry через bounded
 shared memory, proxy границ browser API, короткий deadline вспомогательной
 диагностики, supervisor result без worker JSON и fault tests. Новая IPC/обвязка
+включает bounded owned IO process и подтверждение persistence до completion;
+синхронное файловое IO не оставляется в критическом parent. Это исправление
+двух P1 независимого ревью4690010, с отдельными fault-тестами logger/IO/seal.
+Новая IPC/обвязка
 получает самостоятельное exact-head ревью; прежние executions118 не считаются
 её проверкой. Core storage/managed/B5/DDL, модель ручных решений, авторизация MAX
 и scheduler не меняются. Разбор run80 использует существующий recover API,

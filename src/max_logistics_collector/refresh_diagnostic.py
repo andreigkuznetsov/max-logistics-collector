@@ -363,9 +363,13 @@ def _worker(settings, limits, deadline, go, cancel, result_path,channel):
         source=DiagnosticSource(settings,budget,result_path.parent)
         period=RequestedPeriod(settings['from'],settings['to'])
         def progress(value):
-            trace.emit('point','progress','collection_progress',state=dict(budget.values(),saved_count_lower_bound=value.get('messages_read',0)))
+            trace.emit('point','progress','collection_progress',state=budget.values())
             if value['stage']=='Сохранение сообщений':
-                write_json(result_path.parent/'progress.json',dict(saved_count_lower_bound=value['messages_read'],**budget.values()))
+                trace.emit('point','progress','committed_messages',state=dict(budget.values(),saved_count_lower_bound=value['messages_read']))
+                with trace.span('diagnostic','progress_persistence',max_s=1):
+                    if settings.get('_test_progress_hang'):
+                        while True:time.sleep(1)
+                    write_json(result_path.parent/'progress.json',dict(saved_count_lower_bound=value['messages_read'],**budget.values()))
         with trace.span('phase','collection_execute'):
             result=execute(settings['workspace'],source,period,cancel=cancel,progress=progress)
         value=dict(status=result.status,coverage='unknown',checked=[],messages_read=result.messages_read,
@@ -373,21 +377,30 @@ def _worker(settings, limits, deadline, go, cancel, result_path,channel):
             stop_reason=budget.stop_reason or ('cancelled' if result.status=='cancelled' else 'unconfirmed'),**budget.values())
     except BaseException as error:
         value=dict(status='error',coverage='unknown',checked=[],error_type=type(error).__name__)
-    write_json(result_path,value)
+    with trace.span('diagnostic','worker_result_persistence',max_s=1):
+        if settings.get('_test_worker_result_hang'):
+            while True:time.sleep(1)
+        write_json(result_path,value)
 
 
-def supervise(settings, limits, result_path, *, cancel_file=None,_worker_started=None):
+def supervise(settings, limits, result_path, *, cancel_file=None,_worker_started=None,_completion_source_commit=None):
     """Whole worker/browser tree is bounded, including stuck protocol/close calls."""
     start=time.monotonic();deadline=start+limits.seconds
     result_path=Path(result_path);worker_path=result_path.parent/'worker-result.json'
-    if any(p.exists() for p in (result_path,worker_path,result_path.parent/'telemetry.json',result_path.parent/'progress.json')):
-        raise ValueError('fresh_attempt_result_required')
+    reserve_s=min(2,limits.seconds*.25);operation_deadline=deadline-reserve_s
     ctx=mp.get_context('spawn');go=ctx.Event();cancel=ctx.Event()
     from .diagnostic_trace import Channel,Collector
+    from .diagnostic_result_io import ResultIO
     channel=Channel(ctx);collector=Collector(channel,deadline)
     k=None;handle=None;process=None;reason=None;cancel_end=None;supervisor_error=None
-    termination_api_ok=None
+    termination_api_ok=None;io=None;io_ready=False
     try:
+        collector.local('begin','io_preflight')
+        io=ResultIO(ctx,deadline,start,result_path,_job,test_hang=settings.get('_test_io_hang'),cancel_file=cancel_file,cancel=cancel)
+        io_ready=io.begin()
+        if not io_ready:
+            reason='diagnostic_io_timeout';raise RuntimeError('result_io_preflight_failed')
+        collector.local('end','io_preflight')
         collector.local('begin','job_setup');k,handle=_job();collector.local('end','job_setup')
         collector.local('begin','worker_spawn')
         process=ctx.Process(target=_worker,args=(settings,limits,deadline,go,cancel,str(worker_path),channel))
@@ -404,24 +417,27 @@ def supervise(settings, limits, result_path, *, cancel_file=None,_worker_started
             try:
                 now=time.monotonic()
                 collector.poll()
+                io.collector.poll()
+                if io.state.value<0 or not io.process.is_alive() or (io.collector.guard_deadline is not None and now>=io.collector.guard_deadline):
+                    reason='diagnostic_io_timeout';termination_api_ok=bool(k.TerminateJobObject(handle,1));break
                 if collector.guard_deadline is not None and now>=collector.guard_deadline:
                     collector.local('begin','diagnostic_timeout_stop')
                     reason='diagnostic_timeout';termination_api_ok=bool(k.TerminateJobObject(handle,1))
                     collector.local('end' if termination_api_ok else 'error','diagnostic_timeout_stop');break
-                if cancel_file and Path(cancel_file).exists() and cancel_end is None:
-                    cancel.set();cancel_end=min(deadline,now+2);reason='cancelled'
-                if now>=deadline or cancel_end is not None and now>=cancel_end:
+                if cancel.is_set() and cancel_end is None:
+                    cancel_end=min(operation_deadline,now+2);reason='cancelled'
+                if now>=operation_deadline or cancel_end is not None and now>=cancel_end:
                     reason=reason or 'time_limit'
                     collector.local('begin','deadline_or_cancel_stop')
                     termination_api_ok=bool(k.TerminateJobObject(handle,1))
                     collector.local('end' if termination_api_ok else 'error','deadline_or_cancel_stop');break
-                process.join(min(.02,max(0,deadline-now)))
+                process.join(min(.02,max(0,operation_deadline-now)))
             except KeyboardInterrupt:
-                cancel.set();cancel_end=min(deadline,time.monotonic()+2);reason='cancelled'
+                cancel.set();cancel_end=min(operation_deadline,time.monotonic()+2);reason='cancelled'
         process.join(max(0,min(.2,deadline-time.monotonic())))
         collector.local('end','supervision')
     except BaseException as error:
-        supervisor_error=type(error).__name__;reason='supervisor_error'
+        supervisor_error=type(error).__name__;reason=reason or 'supervisor_error'
         collector.local('error','supervisor_failure')
         if handle is not None and process is not None and process.pid is not None:
             termination_api_ok=bool(k.TerminateJobObject(handle,1))
@@ -432,39 +448,38 @@ def supervise(settings, limits, result_path, *, cancel_file=None,_worker_started
         if process is not None and process.pid is not None:
             collector.local('begin','worker_reap');process.join(.2);collector.local('end','worker_reap')
     collector.poll()
-    path=Path(result_path)
-    worker_json=False;worker_result_state='missing' if not worker_path.exists() else 'invalid'
-    try:
-        if worker_path.stat().st_size>65536:raise ValueError('worker_result_too_large')
-        value=json.loads(worker_path.read_text(encoding='utf8'))
-        if not isinstance(value,dict) or value.get('status') not in ('incomplete','error','cancelled') or value.get('coverage')!='unknown' or value.get('checked')!=[]:
-            raise ValueError('untrusted_worker_result')
-        worker_json=True;worker_result_state='valid'
-    except (OSError,ValueError,TypeError):value=dict(status='worker_result_missing',coverage='unknown',checked=[])
-    progress=path.parent/'progress.json'
-    if not worker_json and progress.exists():
-        try:
-            if progress.stat().st_size>8192:raise ValueError('progress_too_large')
-            saved=json.loads(progress.read_text(encoding='utf8'))
-            if isinstance(saved,dict) and type(saved.get('saved_count_lower_bound')) is int and saved['saved_count_lower_bound']>=0:
-                value.update(saved_count_lower_bound=saved['saved_count_lower_bound'])
-        except (OSError,ValueError,TypeError):pass
     exitcode=process.exitcode if process is not None and process.pid is not None else None
-    if reason is None and (exitcode!=0 or not worker_json):reason='worker_terminated' if exitcode!=0 else 'worker_result_missing'
+    if reason is None and exitcode!=0:reason='worker_terminated'
     started=process is not None and process.pid is not None
-    if reason:value.update(status=reason,stop_reason=reason,hard_stop=started and exitcode!=0,inspection_required=True)
-    value['elapsed_s']=time.monotonic()-start
-    value['worker_json_received']=worker_json
-    value['worker_result_state']=worker_result_state
-    value['worker_exitcode']=exitcode
-    value['worker_started']=started
-    value['worker_reaped']=process is None or process.pid is None or not process.is_alive()
+    value=dict(status=reason or 'worker_result_unavailable',coverage='unknown',checked=[],stop_reason=reason or 'unconfirmed',
+        worker_json_received=False,worker_result_state='unread',worker_exitcode=exitcode,worker_started=started,
+        worker_reaped=process is None or process.pid is None or not process.is_alive(),hard_stop=started and exitcode!=0,
+        inspection_required=True,termination_api_ok=termination_api_ok,execution_elapsed_s=time.monotonic()-start,
+        io_reserve_s=reserve_s,persistence_state='unconfirmed',completion_state='not_requested')
     if supervisor_error:value['supervisor_error_type']=supervisor_error
-    value['termination_api_ok']=termination_api_ok
+    if collector.saved_count_lower_bound is not None:value['saved_count_lower_bound']=collector.saved_count_lower_bound
     value['telemetry']=collector.summary()
-    if not worker_json:value['inspection_required']=True
-    write_json(path.parent/'telemetry.json',dict(summary=value['telemetry'],events=list(collector.events)))
-    write_json(path,value)
+    response=None
+    try:
+        if io_ready and time.monotonic()<deadline:
+            collector.local('begin','result_io')
+            response=io.finish(value,reason,dict(summary=value['telemetry'],events=list(collector.events)),reserve_s,
+                _completion_source_commit if value['worker_reaped'] else None)
+            collector.local('end' if response is not None else 'error','result_io')
+        if response is not None:
+            value=response['result'];value['persistence_state']='written'
+            value['persistence_receipt']=response['receipt'];value['persisted_elapsed_s']=value['elapsed_s']
+            if _completion_source_commit:value['completion_state']='written' if io.state.value==3 else 'unconfirmed'
+        else:
+            value['persistence_state']='unconfirmed';value['inspection_required']=True
+            if reason is None:value.update(status='result_io_unconfirmed',stop_reason='result_io_unconfirmed')
+    except BaseException as error:
+        value.update(persistence_state='unconfirmed',inspection_required=True,result_io_error_type=type(error).__name__)
+    finally:
+        if io is not None:io.close()
+    value['io_worker_reaped']=True if io is None else io.reaped
+    value['io_telemetry']=None if io is None else io.collector.summary()
+    value['elapsed_s']=time.monotonic()-start;value['elapsed_measurement']='supervisor_return'
     return value
 
 
@@ -530,7 +545,7 @@ def main(argv=None):
     parser.add_argument('--allow-live-read',action='store_true')
     args=parser.parse_args(argv)
     settings,manifest=load_settings(args.root);root=Path(settings['root'])
-    from .diagnostic_attempts import attempt_state,registered_attempt,finish_attempt
+    from .diagnostic_attempts import attempt_state,registered_attempt
     if args.command=='inspect':
         print(json.dumps(dict(source_commit=manifest['source_commit'],period=[settings['from'],settings['to']],
             limits=manifest['limits'],workspace=settings['workspace'],profile=settings['profile'],
@@ -543,8 +558,10 @@ def main(argv=None):
         print('Отмена запрошена.');return 0
     if not args.allow_live_read:raise ValueError('Для будущего запуска нужен явный --allow-live-read; сейчас MAX не запускался.')
     with registered_attempt(root,manifest['source_commit']) as attempt:
-        value=supervise(settings,Limits(),attempt/'result.json',cancel_file=attempt/'cancel.request')
-        finish_attempt(attempt,manifest['source_commit'])
+        value=supervise(settings,Limits(),attempt/'result.json',cancel_file=attempt/'cancel.request',
+            _completion_source_commit=manifest['source_commit'])
+        if value['persistence_state']!='written' or value['completion_state']!='written':
+            print(json.dumps(value,ensure_ascii=False));return 2
     print(json.dumps(value,ensure_ascii=False));return 0
 
 

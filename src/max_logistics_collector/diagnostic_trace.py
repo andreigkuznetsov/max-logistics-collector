@@ -159,6 +159,7 @@ class Collector:
         self.event_count=0
         self.supervisor_events=[]
         self.signals={}
+        self.saved_count_lower_bound=None
 
     def local(self,event,name):
         now=time.monotonic()
@@ -180,6 +181,9 @@ class Collector:
             if value['category']=='heartbeat':self.last_heartbeat=value
             if value['category']=='state' and value.get('state') is not None:self.last_state=value
             if value['category']=='signal' and value.get('state') is not None:self.signals.update(value['state'])
+            if value['category']=='progress' and value['name']=='committed_messages':
+                count=value.get('state',{}).get('saved_count_lower_bound')
+                if type(count) is int and count>=0:self.saved_count_lower_bound=max(self.saved_count_lower_bound or 0,count)
         if len(self.active)>128:
             self.gaps+=1
             self.active=dict(sorted(self.active.items(),key=lambda item:item[1]['seq'])[-128:])
@@ -192,7 +196,7 @@ class Collector:
             last_observed_state=self.last_state,last_worker_heartbeat=self.last_heartbeat,
             last_worker_event=self.last_event,worker_event_age_s=None if self.last_event is None else max(0,now-self.last_event['monotonic']),
             remaining_s=max(0,self.deadline-now),phase_events=list(self.phase_events),supervisor_events=self.supervisor_events,
-            signals=self.signals)
+            signals=self.signals,summary_monotonic=now)
 
 
 def attach_signals(page,trace):
