@@ -39,6 +39,7 @@ class Budget:
         self.limits=limits; self.deadline=deadline; self.cancel=cancel; self.clock=clock
         self.scrolls=0; self.copies=0; self.keys=set()
         self.stop_reason=None
+        self.telemetry=None
 
     def check(self, *, counters=True):
         if self.cancel.is_set():raise RefreshCancelled()
@@ -75,12 +76,14 @@ def wait_for_history(page, contract, budget, diagnostics, title):
     fixed long pause or new phase deadline. The parent also bounds stuck calls.
     """
     from .history_reply_probe import require_authenticated
-    previous=None
+    from contextlib import nullcontext
+    trace=getattr(diagnostics,'telemetry',None);previous=None;iteration=0
     while True:
         budget.check(counters=False)
         page.set_default_timeout(budget.ms())
-        require_authenticated(page)
-        state=page.evaluate('''c=>{
+        with trace.purpose('readiness_auth') if trace else nullcontext():require_authenticated(page)
+        with trace.purpose('readiness_observe') if trace else nullcontext():
+            state=page.evaluate('''c=>{
             const visible=n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);
                 return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';};
             const roots=[...document.querySelectorAll(c.timeline)];
@@ -88,8 +91,13 @@ def wait_for_history(page, contract, budget, diagnostics, title):
             return {history_count:roots.length,history_visible:roots.length===1&&visible(roots[0]),
                 title_count:titles.length,title_visible:titles.length===1&&visible(titles[0]),
                 title_matches:titles.length===1&&titles[0].innerText===c.expected,
-                message_count:roots.length===1?roots[0].querySelectorAll(c.message).length:0};
+                message_count:roots.length===1?roots[0].querySelectorAll(c.message).length:0,
+                ready_state:document.readyState,visibility:document.visibilityState};
         }''',dict(timeline=contract.timeline,title=contract.chat_title,expected=title,message=contract.message))
+        iteration+=1
+        if trace:
+            trace.emit('point','state','readiness_observation',state=state)
+            trace.heartbeat(dict(state,iteration=iteration))
         structural={k:v for k,v in state.items() if k!='message_count'}
         structural['has_messages']=bool(state['message_count'])
         if structural!=previous:
@@ -106,7 +114,7 @@ def wait_for_history(page, contract, budget, diagnostics, title):
             budget.check(counters=False)
             diagnostics.event('readiness_candidate',remaining_s=max(0,budget.deadline-budget.clock()))
             return state
-        page.wait_for_timeout(budget.ms(100))
+        with trace.purpose('readiness_poll_pause') if trace else nullcontext():page.wait_for_timeout(budget.ms(100))
 
 
 def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostics, title):
@@ -223,11 +231,15 @@ def read_windows(adapter, budget, *, record=lambda value:None):
         if upper and lower:raise DiagnosticStop('bounded_interval_observed_not_exhaustive')
         previous=tuple(keys);budget.check();adapter._scroll(timeline);budget.check()
         # Small cooperative waits, never a refreshed operation/session deadline.
-        until=min(budget.deadline,time.monotonic()+5)
-        while timeline.inner_text()==original:
-            budget.check(counters=False)
-            if time.monotonic()>=until:raise DiagnosticStop('no_observable_progress')
-            adapter.page.wait_for_timeout(min(50,budget.ms(50)))
+        from contextlib import nullcontext
+        trace=budget.telemetry
+        with trace.span('phase','history_transition_wait') if trace else nullcontext():
+            until=min(budget.deadline,time.monotonic()+5)
+            while timeline.inner_text()==original:
+                budget.check(counters=False)
+                if trace:trace.heartbeat(budget.values())
+                if time.monotonic()>=until:raise DiagnosticStop('no_observable_progress')
+                adapter.page.wait_for_timeout(min(50,budget.ms(50)))
         number+=1
 
 
@@ -240,50 +252,67 @@ class DiagnosticSource:
     @contextmanager
     def open(self, period, cancel, progress):
         from .max_browser import load_contract,parse_offset
-        from .reply_diagnostics import ReplyDiagnostics
+        from .diagnostic_trace import observed_diagnostics,attach_signals
         from .access import session_gate
         from playwright.sync_api import sync_playwright
         b=self.budget;cfg=self.settings
+        trace=b.telemetry
+        if trace is None:raise ValueError('diagnostic_supervisor_required')
         contract=replace(load_contract(cfg['contract']),timeout_ms=1500)
-        diag=ReplyDiagnostics(self.directory)
+        diag=observed_diagnostics(self.directory,trace)
         def batches():
-            context=None
+            context=None;engine=None
             try:
                 b.check()
                 if cfg.get('browsers_path'):os.environ['PLAYWRIGHT_BROWSERS_PATH']=cfg['browsers_path']
-                with session_gate(profile_dir=Path(cfg['profile']).parent,mode='maintenance',timeout=0),sync_playwright() as engine:
-                    context=engine.chromium.launch_persistent_context(cfg['profile'],headless=bool(cfg.get('fixture_html')),
-                        accept_downloads=False,permissions=['clipboard-read','clipboard-write'],
-                        timeout=b.ms(10000),executable_path=cfg.get('executable'),
-                        args=['--disable-background-networking'])
+                with session_gate(profile_dir=Path(cfg['profile']).parent,mode='maintenance',timeout=0):
                     try:
-                        context.set_default_timeout(b.ms())
-                        if cfg.get('fixture_html'):
-                            context.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=cfg['fixture_html']))
-                        page=context.new_page();b.check()
-                        page.goto(cfg['url'],wait_until='domcontentloaded',timeout=b.ms(10000))
-                        wait_for_history(page,contract,b,diag,cfg['title'])
-                        diag.event('preflight_begin',**b.values())
-                        adapter=bounded_adapter(page,contract,self.scope,period,parse_offset('+03:00'),
-                            budget=b,diagnostics=diag,title=cfg['title'])
-                        # Bind only one fully visible known card; never scroll for preflight.
-                        nodes=adapter._timeline().locator(contract.message).element_handles()
+                        with trace.span('phase','driver_start'):
+                            with trace.span('call','PlaywrightManager.start'):engine=trace.wrap(sync_playwright().start())
+                        with trace.span('phase','browser_launch'):
+                            context=engine.chromium.launch_persistent_context(cfg['profile'],headless=bool(cfg.get('fixture_html')),
+                                accept_downloads=False,permissions=['clipboard-read','clipboard-write'],
+                                timeout=b.ms(10000),executable_path=cfg.get('executable'),args=['--disable-background-networking'])
                         try:
-                            visible=[n for n in nodes if n.evaluate('''(n,s)=>{
-                                const a=n.getBoundingClientRect(),r=n.closest(s).getBoundingClientRect();
-                                return n.isConnected&&a.width>0&&a.height>0&&a.top>=Math.max(0,r.top)&&a.bottom<=Math.min(innerHeight,r.bottom);
-                            }''',contract.timeline)]
-                            if not visible:raise DiagnosticStop('no_visible_identity_card')
-                            adapter.preflight(selected_node=visible[0])
+                            with trace.span('phase','context_setup'):
+                                context.set_default_timeout(b.ms())
+                                if cfg.get('fixture_html'):
+                                    context.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=cfg['fixture_html']))
+                            with trace.span('phase','page_create'):page=context.new_page();b.check()
+                            with trace.span('phase','signal_observers'):attach_signals(page,trace)
+                            with trace.span('phase','navigation'):
+                                page.goto(cfg['url'],wait_until='domcontentloaded',timeout=b.ms(10000))
+                            if cfg.get('_test_protocol_hang'):
+                                with trace.purpose('fault_protocol'):page.evaluate('()=>{while(true){}}')
+                            if cfg.get('_test_diagnostic_hang'):
+                                with trace.span('diagnostic','fault_capture',max_s=1):page.evaluate('()=>{while(true){}}')
+                            with trace.span('phase','readiness_wait'):wait_for_history(page,contract,b,diag,cfg['title'])
+                            diag.event('preflight_begin',**b.values())
+                            with trace.span('phase','preflight'):
+                                adapter=bounded_adapter(page,contract,self.scope,period,parse_offset('+03:00'),
+                                    budget=b,diagnostics=diag,title=cfg['title'])
+                                nodes=adapter._timeline().locator(contract.message).element_handles()
+                                try:
+                                    visible=[n for n in nodes if n.evaluate('''(n,s)=>{
+                                        const a=n.getBoundingClientRect(),r=n.closest(s).getBoundingClientRect();
+                                        return n.isConnected&&a.width>0&&a.height>0&&a.top>=Math.max(0,r.top)&&a.bottom<=Math.min(innerHeight,r.bottom);
+                                    }''',contract.timeline)]
+                                    if not visible:raise DiagnosticStop('no_visible_identity_card')
+                                    adapter.preflight(selected_node=visible[0])
+                                finally:
+                                    for n in nodes:n.dispose()
+                            with trace.span('phase','message_reading'):
+                                yield from read_windows(adapter,b,record=lambda value:diag.event('diagnostic_window',detail=value))
+                        except BaseException as error:
+                            try:diag.failure('diagnostic',error,page if 'page' in locals() else None)
+                            except BaseException as diagnostic_error:error.add_note('diagnostic_capture_failed: '+type(diagnostic_error).__name__)
+                            raise
                         finally:
-                            for n in nodes:n.dispose()
-                        yield from read_windows(adapter,b,record=lambda value:diag.event('diagnostic_window',detail=value))
-                    except BaseException as error:
-                        try:diag.failure('diagnostic',error,page if 'page' in locals() else None)
-                        except BaseException as diagnostic_error:error.add_note('diagnostic_capture_failed: '+type(diagnostic_error).__name__)
-                        raise
+                            if context is not None:
+                                with trace.span('phase','browser_close'):context.close()
                     finally:
-                        if context is not None:context.close()
+                        if engine is not None:
+                            with trace.span('phase','driver_stop'):engine.stop()
             except RefreshCancelled:raise
             except Exception as error:
                 code=str(error) if isinstance(error,DiagnosticStop) else type(error).__name__
@@ -316,22 +345,29 @@ def _job():
     return k,handle
 
 
-def _worker(settings, limits, deadline, go, cancel, result_path):
+def _worker(settings, limits, deadline, go, cancel, result_path,channel):
     # No browser or writable DB before the parent assigns this process to its job.
-    if not go.wait(max(0,deadline-time.monotonic())):return
+    from .diagnostic_trace import Trace
+    trace=Trace(channel,deadline)
+    with trace.span('phase','worker_admission'):
+        if not go.wait(max(0,deadline-time.monotonic())):return
     result_path=Path(result_path)
     try:
-        validate_settings(settings,Path(result_path))
+        with trace.span('phase','settings_validation'):validate_settings(settings,Path(result_path))
         budget=Budget(limits,deadline,cancel)
+        budget.telemetry=trace
         if settings.get('_test_hang'):
             # Only reachable by direct test API, never an admitted live manifest.
-            while True:time.sleep(1)
+            with trace.span('phase','fault_worker_loop'):
+                while True:time.sleep(1)
         source=DiagnosticSource(settings,budget,result_path.parent)
         period=RequestedPeriod(settings['from'],settings['to'])
         def progress(value):
+            trace.emit('point','progress','collection_progress',state=dict(budget.values(),saved_count_lower_bound=value.get('messages_read',0)))
             if value['stage']=='Сохранение сообщений':
                 write_json(result_path.parent/'progress.json',dict(saved_count_lower_bound=value['messages_read'],**budget.values()))
-        result=execute(settings['workspace'],source,period,cancel=cancel,progress=progress)
+        with trace.span('phase','collection_execute'):
+            result=execute(settings['workspace'],source,period,cancel=cancel,progress=progress)
         value=dict(status=result.status,coverage='unknown',checked=[],messages_read=result.messages_read,
             counts=result.message_counts,read_errors=result.read_errors,run_id=result.run_id,
             stop_reason=budget.stop_reason or ('cancelled' if result.status=='cancelled' else 'unconfirmed'),**budget.values())
@@ -340,39 +376,94 @@ def _worker(settings, limits, deadline, go, cancel, result_path):
     write_json(result_path,value)
 
 
-def supervise(settings, limits, result_path, *, cancel_file=None):
+def supervise(settings, limits, result_path, *, cancel_file=None,_worker_started=None):
     """Whole worker/browser tree is bounded, including stuck protocol/close calls."""
     start=time.monotonic();deadline=start+limits.seconds
+    result_path=Path(result_path);worker_path=result_path.parent/'worker-result.json'
+    if any(p.exists() for p in (result_path,worker_path,result_path.parent/'telemetry.json',result_path.parent/'progress.json')):
+        raise ValueError('fresh_attempt_result_required')
     ctx=mp.get_context('spawn');go=ctx.Event();cancel=ctx.Event()
-    k,handle=_job();process=None;reason=None;cancel_end=None
+    from .diagnostic_trace import Channel,Collector
+    channel=Channel(ctx);collector=Collector(channel,deadline)
+    k=None;handle=None;process=None;reason=None;cancel_end=None;supervisor_error=None
+    termination_api_ok=None
     try:
-        process=ctx.Process(target=_worker,args=(settings,limits,deadline,go,cancel,str(result_path)))
+        collector.local('begin','job_setup');k,handle=_job();collector.local('end','job_setup')
+        collector.local('begin','worker_spawn')
+        process=ctx.Process(target=_worker,args=(settings,limits,deadline,go,cancel,str(worker_path),channel))
         process.start()
+        collector.local('end','worker_spawn');collector.local('begin','job_admission')
         if not k.AssignProcessToJobObject(handle,w.HANDLE(process.sentinel)):
             # Worker has not passed go, so no browser/DB can have opened.
             code=ctypes.get_last_error();process.terminate();process.join(max(0,min(1,deadline-time.monotonic())))
             raise ctypes.WinError(code)
+        if _worker_started is not None:_worker_started(process)
         go.set()
+        collector.local('end','job_admission');collector.local('begin','supervision')
         while process.is_alive():
             try:
                 now=time.monotonic()
+                collector.poll()
+                if collector.guard_deadline is not None and now>=collector.guard_deadline:
+                    collector.local('begin','diagnostic_timeout_stop')
+                    reason='diagnostic_timeout';termination_api_ok=bool(k.TerminateJobObject(handle,1))
+                    collector.local('end' if termination_api_ok else 'error','diagnostic_timeout_stop');break
                 if cancel_file and Path(cancel_file).exists() and cancel_end is None:
                     cancel.set();cancel_end=min(deadline,now+2);reason='cancelled'
                 if now>=deadline or cancel_end is not None and now>=cancel_end:
                     reason=reason or 'time_limit'
-                    k.TerminateJobObject(handle,1);break
+                    collector.local('begin','deadline_or_cancel_stop')
+                    termination_api_ok=bool(k.TerminateJobObject(handle,1))
+                    collector.local('end' if termination_api_ok else 'error','deadline_or_cancel_stop');break
                 process.join(min(.02,max(0,deadline-now)))
             except KeyboardInterrupt:
                 cancel.set();cancel_end=min(deadline,time.monotonic()+2);reason='cancelled'
         process.join(max(0,min(.2,deadline-time.monotonic())))
+        collector.local('end','supervision')
+    except BaseException as error:
+        supervisor_error=type(error).__name__;reason='supervisor_error'
+        collector.local('error','supervisor_failure')
+        if handle is not None and process is not None and process.pid is not None:
+            termination_api_ok=bool(k.TerminateJobObject(handle,1))
     finally:
-        k.CloseHandle(handle) # Also removes only our surviving browser descendants.
+        collector.local('begin','job_close')
+        if handle is not None:k.CloseHandle(handle) # Only our surviving browser descendants.
+        collector.local('end','job_close')
+        if process is not None and process.pid is not None:
+            collector.local('begin','worker_reap');process.join(.2);collector.local('end','worker_reap')
+    collector.poll()
     path=Path(result_path)
-    value=json.loads(path.read_text(encoding='utf8')) if path.exists() else dict(status='interrupted',coverage='unknown',checked=[])
+    worker_json=False;worker_result_state='missing' if not worker_path.exists() else 'invalid'
+    try:
+        if worker_path.stat().st_size>65536:raise ValueError('worker_result_too_large')
+        value=json.loads(worker_path.read_text(encoding='utf8'))
+        if not isinstance(value,dict) or value.get('status') not in ('incomplete','error','cancelled') or value.get('coverage')!='unknown' or value.get('checked')!=[]:
+            raise ValueError('untrusted_worker_result')
+        worker_json=True;worker_result_state='valid'
+    except (OSError,ValueError,TypeError):value=dict(status='worker_result_missing',coverage='unknown',checked=[])
     progress=path.parent/'progress.json'
-    if not path.exists() and progress.exists():value.update(json.loads(progress.read_text(encoding='utf8')))
-    if reason:value.update(status=reason,stop_reason=reason,hard_stop=process.exitcode!=0,inspection_required=process.exitcode!=0)
+    if not worker_json and progress.exists():
+        try:
+            if progress.stat().st_size>8192:raise ValueError('progress_too_large')
+            saved=json.loads(progress.read_text(encoding='utf8'))
+            if isinstance(saved,dict) and type(saved.get('saved_count_lower_bound')) is int and saved['saved_count_lower_bound']>=0:
+                value.update(saved_count_lower_bound=saved['saved_count_lower_bound'])
+        except (OSError,ValueError,TypeError):pass
+    exitcode=process.exitcode if process is not None and process.pid is not None else None
+    if reason is None and (exitcode!=0 or not worker_json):reason='worker_terminated' if exitcode!=0 else 'worker_result_missing'
+    started=process is not None and process.pid is not None
+    if reason:value.update(status=reason,stop_reason=reason,hard_stop=started and exitcode!=0,inspection_required=True)
     value['elapsed_s']=time.monotonic()-start
+    value['worker_json_received']=worker_json
+    value['worker_result_state']=worker_result_state
+    value['worker_exitcode']=exitcode
+    value['worker_started']=started
+    value['worker_reaped']=process is None or process.pid is None or not process.is_alive()
+    if supervisor_error:value['supervisor_error_type']=supervisor_error
+    value['termination_api_ok']=termination_api_ok
+    value['telemetry']=collector.summary()
+    if not worker_json:value['inspection_required']=True
+    write_json(path.parent/'telemetry.json',dict(summary=value['telemetry'],events=list(collector.events)))
     write_json(path,value)
     return value
 
@@ -421,7 +512,7 @@ def load_settings(root):
         if not path.resolve().is_relative_to(root/'runtime') or sha256(path.read_bytes()).hexdigest()!=expected:
             raise ValueError('diagnostic_runtime_changed')
     settings=manifest['settings'];validate_settings(settings)
-    if settings.get('fixture_html') or settings.get('_test_hang'):raise ValueError('diagnostic_live_test_seam')
+    if settings.get('fixture_html') or any(k.startswith('_test_') for k in settings):raise ValueError('diagnostic_live_test_seam')
     from .history_probe import load_probe_config,workspace_path
     cfg,contract,scope,offset=load_probe_config(workspace_path(root/'browser'))
     if (cfg['chat_id'],cfg['chat_title'],cfg['ui_offset'],cfg['chat_url'])!=(settings['chat_id'],settings['title'],'+03:00',settings['url']):

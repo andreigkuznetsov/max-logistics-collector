@@ -136,5 +136,6 @@ def registered_attempt(root,source_commit):
 
 def finish_attempt(attempt,source_commit):
     from .refresh_diagnostic import write_json
-    attempt=Path(attempt);_result(attempt/'result.json')
+    attempt=Path(attempt);result=_result(attempt/'result.json')
+    if result.get('worker_reaped') is False:raise ValueError('worker_cleanup_unconfirmed')
     write_json(attempt/'completion.json',dict(source_commit=source_commit,result_sha256=digest(attempt/'result.json')))

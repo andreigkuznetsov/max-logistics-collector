@@ -1,0 +1,116 @@
+# Диагностика остановки загрузки и protocol-вызовов (#121)
+
+Это отдельное зависимое изменение от PR119/a9c1ea0. Оно не запускает MAX,
+не выдаёт новых разрешений на попытки и не меняет 300s/8scroll/40unique/50copy.
+Покрытие диагностического источника остаётся unknown. #121 не является
+подтверждением готовности реального чата или полноты периода.
+
+## Что записывается
+
+Worker сообщает begin/end/error фаз admission, проверки настроек, collection,
+driver start, browser launch, context setup, page create, регистрации observers,
+navigation, readiness wait, preflight, чтения, ожидания перехода истории,
+browser close и driver stop. Supervisor отдельно отмечает setup/spawn/admission,
+supervision, запрос остановки, закрытие собственного Job и bounded reap.
+
+Прокси публичных синхронных объектов Playwright пишет начало и завершение SDK
+операции (например Page.evaluate, Page.goto, ElementHandle.click), статическое
+назначение вызова, monotonic time, длительность и остаток **одного исходного**
+deadline. Аргументы, результаты и текст исключения не записываются. JSHandles
+обратно разворачиваются перед передачей SDK; существующие проверки принадлежности
+карточки, composer и fresh full chat key сохранены. Cached SDK properties не
+являются новыми protocol-вызовами. Это трасса границ browser API; отдельные
+внутренние wire/CDP сообщения SDK не обещаются.
+
+В readiness добавляются только результаты уже необходимого наблюдения: counts,
+visibility, совпадение заголовка (boolean), document.readyState/visibilityState.
+Heartbeat после завершённых итераций отличает работавший цикл от давно начатого
+незавершённого вызова. Состояние имеет собственный timestamp; оно не объявляется
+актуальным DOM в момент последующего abort. Console/page errors и requestfailed
+дают только числовые счётчики и whitelist resource type. Их text/stack, URL,
+headers, failure string, cookies и токены не читаются.
+
+Все labels приходят из кода. Чувствительные HTML/снимки прежних helpers остаются
+только в приватном каталоге вне Git и никогда не копируются в публичный отчёт.
+Существующий auth guard не снимает login/CAPTCHA/2FA.
+
+## Почему наблюдение worker не блокирует выполнение
+
+Worker пишет в фиксированное shared-memory кольцо 256 x 2048 bytes. Нет blocking
+pipe/queue, feeder thread, ожидания mutex, записи файла или дополнительного
+браузерного запроса для доставки telemetry. Один синхронный worker - единственный
+писатель. Sequence/length/CRC и повторная проверка publication защищают от torn
+frame при kill. Перезаписанные/повреждённые кадры явно считаются gaps. При gaps
+нельзя выдавать отсутствие события за доказательство отсутствия действия.
+
+Supervisor ограниченно забирает кольцо, хранит bounded journal (8000 последних
+событий), историю основных фаз (256 событий), pending spans, последние начатый
+и завершённый call, наблюдавшееся state, heartbeat и signals. Переполнение
+помечается, последние доступные операции не превращаются в успешно завершённые.
+Критический цикл supervisor не ждёт ни worker logger, ни browser, ни file IO.
+
+Вспомогательные diagnostics helpers (capture, failure, flush, event и их IO)
+имеют максимум 1s **внутри прежнего общего deadline**. Supervisor видит guard
+deadline через то же кольцо и завершает только свой worker/Job при зависании
+helper: diagnostic_timeout/unknown/inspection_required. Невозможно безопасно
+«продолжить» после принудительно оборванного sync protocol-вызова, поэтому
+останавливается вся попытка. Диагностика не ждёт в таком вызове весь300s.
+
+После остановки Job/reap supervisor записывает собранный bounded journal и
+результат на локальный приватный NTFS. Это обычное файловое сохранение после
+остановки browser, не новый browser budget или сброс deadline. Parent power loss,
+убийство самого supervisor и зависание хранилища не подтверждались fault-тестами;
+RAM-события при потере самого parent не являются durable журналом. Нет обещания
+точности Windows до1ms. Расход и известные gaps публикуются честно.
+
+## Доверие к итоговому результату
+
+worker-result.json и result.json имеют разных владельцев. Worker JSON не
+переписывается supervisor; частичный/повреждённый файл сохраняется. Parent читает
+его ограниченным размером, проверяет форму и запрещает complete/success в
+диагностическом результате. Отсутствие/ошибка JSON, нештатный exit, diagnostic
+timeout или общий deadline не мешают parent создать собственный unknown result
+и telemetry.json. Подтверждённый progress переносится только как нижняя оценка
+committed данных, не как окончательный счётчик всех операций.
+
+У результата есть worker_result_state, worker_exitcode, worker_started/reaped,
+termination_api_ok, inspection_required, last started/completed call, pending
+spans и ages. Pending call после kill не помечается завершённым. Незавершённая
+уборка worker не может получить completion attempt. Старые attempt/result/policy
+не переписываются, limit-stop guard и общий cap4 сохраняются.
+
+Следующая отдельно разрешённая попытка сможет показать, например:
+
+- worker не дошёл до browser launch, завис на driver/navigation или close;
+- readiness loop отвечал и продолжал видеть0 или остановился внутри конкретного
+  auth/state/pause SDK вызова;
+- helper diagnostics сам перестал отвечать (короткий diagnostic_timeout);
+- перед отказом были console/page/resource error signals без чувствительного
+  содержимого;
+- что известно по последнему срезу, а что потеряно/не завершено.
+
+Это не устанавливает автоматически внутреннюю причину MAX или полный период.
+Без необходимых свидетельств результат остаётся unknown; новой live-03 эта
+доработка сама по себе не разрешает.
+
+## Штатный разбор run80
+
+Существует message_refresh.recover -> RunMaintenance.interrupt_runs. Он требует
+явной выборки/confirm, registration stamp и maintenance gate, делает проверенную
+копию перед изменением. Меняются только status и finished_at выбранной running
+строки: interrupted. Coverage, reason, observations/versions и история решений
+сохраняются. Поэтому исходный receipt.result=running остаётся историей, а новый
+status=interrupted не объявляется успешным чтением. Ручной SQL, journal restore
+или миграция не нужны.
+
+Проверка выполняется на синтетическом fault с committed сообщением и на отдельной
+копии фактического stand snapshot до применения к run80. До/после сравниваются
+все18таблиц, source/profile/attempt fingerprints, integrity/FK и backups.
+Дополнительно создаётся проверенная native SQLite copy после прерывания.
+
+Важно: существующий B5 retry может вернуть ready без новой публикации, если
+нет succeeded run с долгом. Это не доказательство, что latest содержит interrupted
+метаданные или частичные commits. Не менять B5 контракт в #121 и не подставлять
+фиктивный succeeded trigger. Отдельные verified before/after snapshots сохраняют
+текущее состояние; каталог и его архив описываются отдельно. Это не завершает
+задачу двух копий сразу после initial и не является restore-тестом.
