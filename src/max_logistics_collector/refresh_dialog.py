@@ -172,8 +172,10 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
 
 
 def start_job(parent,operation,finished,*,dialog):
-    from PySide6.QtCore import QObject,QThread,Signal,Slot
+    from PySide6.QtCore import QObject,QThread,Signal,Slot,Qt
     from .message_refresh import RefreshResult
+    if QThread.currentThread()!=parent.thread() or dialog.thread()!=parent.thread():
+        raise RuntimeError('refresh_job_requires_gui_thread')
     cancel=Event();dialog.begin(cancel)
     class Job(QObject):
         progress=Signal(object)
@@ -184,12 +186,25 @@ def start_job(parent,operation,finished,*,dialog):
             except Exception:result=RefreshResult('error',None,errors=('Операция не завершена. Проверьте сохранённое состояние.',))
             self.done.emit(result)
     thread=QThread(parent);job=Job();job.moveToThread(thread);holder={}
-    job.progress.connect(dialog.progress)
-    def result(value):holder['result']=value;thread.quit()
-    job.done.connect(result);job.done.connect(job.deleteLater);thread.started.connect(job.run)
-    def complete():
-        finished(holder['result']);thread.deleteLater()
-    thread.finished.connect(complete)
+    class Delivery(QObject):
+        # Plain Python callbacks follow the sender's affinity in PySide. Bind
+        # every GUI delivery to a GUI-owned QObject slot, explicitly queued.
+        @Slot(object)
+        def progress(self,value):dialog.progress(value)
+        @Slot(object)
+        def result(self,value):holder['result']=value;thread.quit()
+        @Slot()
+        def complete(self):
+            try:finished(holder['result'])
+            finally:
+                thread.deleteLater()
+                if getattr(parent,'_refresh_delivery',None) is self:parent._refresh_delivery=None
+                self.deleteLater()
+    delivery=Delivery(parent);parent._refresh_delivery=delivery
+    job.progress.connect(delivery.progress,Qt.ConnectionType.QueuedConnection)
+    job.done.connect(delivery.result,Qt.ConnectionType.QueuedConnection)
+    job.done.connect(job.deleteLater);thread.started.connect(job.run)
+    thread.finished.connect(delivery.complete,Qt.ConnectionType.QueuedConnection)
     parent._refresh_job=(thread,job,dialog,cancel)
     dialog.show();thread.start()
     return parent._refresh_job

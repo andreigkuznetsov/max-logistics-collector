@@ -8,6 +8,29 @@ from max_logistics_collector.synthetic_demo import prepare_workspace
 from max_logistics_collector.refresh_dialog import request_dialog,start_job
 from max_logistics_collector.message_refresh import execute
 
+
+def test_plain_progress_callback_is_delivered_on_gui_thread_without_cross_thread_widget_writes():
+    from threading import get_ident
+    from max_logistics_collector.message_refresh import RefreshResult
+    app=QApplication.instance() or QApplication([])
+    parent=QWidget();dialog=request_dialog(parent,(),None)
+    ids={'gui':get_ident(),'progress':[],'finished':[]}
+    # Record only: this test fails safely on the former implementation instead
+    # of itself writing QWidget state from the wrong thread.
+    def progress(value):ids['progress'].append(get_ident())
+    def operation(cancel,callback):
+        ids['operation']=get_ident();callback(dict(stage='Synthetic progress',counts={}))
+        return RefreshResult('success',None)
+    def finish(value):ids['finished'].append(get_ident());dialog.finish(value,(),None)
+    dialog.progress=progress
+    job=start_job(parent,operation,finish,dialog=dialog)
+    until=time.monotonic()+10
+    while not ids['finished'] and time.monotonic()<until:app.processEvents();time.sleep(.005)
+    assert ids['operation']!=ids['gui']
+    assert ids['progress']==ids['finished']==[ids['gui']]
+    assert len(job)==4 and parent._refresh_delivery is None
+    parent.close();dialog.close();app.processEvents()
+
 def test_windows_qt_stays_responsive_during_worker_hang_and_recovery(tmp_path):
     app=QApplication.instance() or QApplication([])
     assert app.platformName()=='windows'
