@@ -80,7 +80,7 @@ def test_time_counters_and_cancel_do_not_reset():
     with pytest.raises(DiagnosticStop,match='time_limit'):b.ms()
     cancel.set()
     with pytest.raises(RefreshCancelled):b.check()
-    with pytest.raises(ValueError):Limits(seconds=301)
+    with pytest.raises(ValueError):Limits(seconds=7201)
 
 
 def test_default_maxima_and_debug_cannot_bypass_limits(monkeypatch):

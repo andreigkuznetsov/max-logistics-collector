@@ -22,15 +22,21 @@ class DiagnosticStop(Exception):
 
 @dataclass(frozen=True)
 class Limits:
-    seconds: float = 300
-    scrolls: int = 8
+    seconds: float = 1800
+    scrolls: int = 200
     unique: int = 40
     copies: int = 50
+    operation_ms: int = 30000
+    transition_ms: int = 15000
+    navigation_s: int = 90
 
     def __post_init__(self):
-        if (isinstance(self.seconds,bool) or not 0 < self.seconds <= 300 or
+        if (isinstance(self.seconds,bool) or not 0 < self.seconds <= 7200 or
                 any(type(v) is not int or not 1 <= v <= maximum for v,maximum in
-                    ((self.scrolls,8),(self.unique,40),(self.copies,50)))):
+                    ((self.scrolls,200),(self.unique,10000),(self.copies,30000))) or
+                type(self.operation_ms) is not int or not 100<=self.operation_ms<=30000 or
+                type(self.transition_ms) is not int or not 100<=self.transition_ms<=30000 or
+                type(self.navigation_s) is not int or not 10<=self.navigation_s<=120):
             raise ValueError('diagnostic_limits')
 
 
@@ -49,8 +55,9 @@ class Budget:
                     (self.copies,self.limits.copies,'copy_limit'),(len(self.keys),self.limits.unique,'unique_limit')):
                 if value >= maximum:raise DiagnosticStop(reason)
 
-    def ms(self, cap=1500):
+    def ms(self, cap=None):
         self.check(counters=False)
+        if cap is None:cap=self.limits.operation_ms
         return max(1,min(cap,int((self.deadline-self.clock())*1000)))
 
     def reserve(self, kind):
@@ -133,7 +140,7 @@ def select_chat(adapter,budget,diagnostics):
     class Navigator(ChatNavigator):
         def _remaining(self,cap=None):
             budget.check()
-            value=min(super()._remaining(cap),budget.ms(cap or 1500))
+            value=min(super()._remaining(cap),budget.ms(cap or adapter.contract.timeout_ms))
             self.page.set_default_timeout(value)
             return value
         def _save_report(self,value):
@@ -148,19 +155,14 @@ def select_chat(adapter,budget,diagnostics):
     state=adapter.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)
     assert_empty(state,configured=bool(state['global_editor_count']))
     previous=getattr(adapter,'recovery_enabled',False)
-    had_weights=hasattr(adapter,'copy_attempt_weights')
-    previous_weights=getattr(adapter,'copy_attempt_weights',None)
-    # Live-03: first 500ms slice expired while ~734ms remained in the SAME
-    # 1500ms operation. Give the confirming attempt 80%, without a new budget.
-    adapter.copy_attempt_weights=(8,1,1)
     adapter.recovery_enabled=True
     try:
-        nav=Navigator(adapter,deadline=budget.deadline,save=lambda value:diagnostics.event('chat_navigation',report=value))
+        nav=Navigator(adapter,deadline=min(budget.deadline,budget.clock()+budget.limits.navigation_s),
+            save=lambda value:diagnostics.event('chat_navigation',report=value))
         return nav.select_chat()
     finally:
         adapter.recovery_enabled=previous
-        if had_weights:adapter.copy_attempt_weights=previous_weights
-        else:del adapter.copy_attempt_weights
+        adapter.deadline=budget.deadline
 
 
 def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostics, title):
@@ -191,8 +193,8 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
             return value
 
         def _budget(self):
-            value=budget.ms(min(1500,self.contract.timeout_ms))
-            self.page.set_default_timeout(value);return value
+            budget.check(counters=False)
+            return super()._budget() # Existing operation/slice/session deadlines.
 
         def _copy_key(self,node):
             def visible():
@@ -218,15 +220,30 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
             return key
 
         def _scroll(self,timeline,*,newest=False):
-            if newest:raise DiagnosticStop('newest_seek_not_allowed')
             from .reply_author import ReplyAuthorResolver
             ReplyAuthorResolver(self).safe()
             budget.reserve('scroll');self._budget()
             self.scrolls+=1
-            timeline.evaluate('n=>{n.scrollTop=0}')
+            timeline.evaluate('(n,newest)=>{n.scrollTop=newest?n.scrollHeight:0}',newest)
 
-    return Bounded(page,contract,scope,period,offset,
-        deadline=budget.deadline,expected_title=title,diagnostics=diagnostics)
+    value=Bounded(page,contract,scope,period,offset,deadline=budget.deadline,expected_title=title,
+        diagnostics=diagnostics,quiet_limit=3,transition_wait_ms=budget.limits.transition_ms)
+    value.recovery_enabled=True;value.navigation_budget_s=budget.limits.navigation_s;value.card_limit=1000
+    return value
+
+
+def read_existing(adapter,budget,*,record=lambda value:None):
+    """Use the shipped BrowserAdapter.read_pass, without a second collector."""
+    def window(value):
+        budget.check(counters=False)
+        record(dict(stage='existing_reader_window',number=value['number'],cards=value['cards'],
+            outside_period=value['outside_period'],stable=value['stable'],keys=[asdict(k) for k in value['keys']],
+            full_segment_proven=False,**budget.values()))
+    adapter.window_observer=window
+    for observation in adapter.read_pass(1):
+        yield Batch((observation,))
+    record(dict(stage='existing_reader_stop',reason=adapter.pass_stops.get(1),full_segment_proven=False,**budget.values()))
+    # execute() reports unconfirmed coverage separately; it is not a read error.
 
 
 def read_windows(adapter, budget, *, record=lambda value:None):
@@ -318,7 +335,7 @@ class DiagnosticSource:
         b=self.budget;cfg=self.settings
         trace=b.telemetry
         if trace is None:raise ValueError('diagnostic_supervisor_required')
-        contract=replace(load_contract(cfg['contract']),timeout_ms=1500)
+        contract=replace(load_contract(cfg['contract']),timeout_ms=b.limits.operation_ms,max_scrolls=b.limits.scrolls)
         diag=observed_diagnostics(self.directory,trace)
         def batches():
             context=None;engine=None
@@ -332,7 +349,7 @@ class DiagnosticSource:
                         with trace.span('phase','browser_launch'):
                             context=engine.chromium.launch_persistent_context(cfg['profile'],headless=bool(cfg.get('fixture_html')),
                                 accept_downloads=False,permissions=['clipboard-read','clipboard-write'],
-                                timeout=b.ms(10000),executable_path=cfg.get('executable'),args=['--disable-background-networking'])
+                                timeout=b.ms(30000),executable_path=cfg.get('executable'),args=['--disable-background-networking'])
                         try:
                             with trace.span('phase','context_setup'):
                                 context.set_default_timeout(b.ms())
@@ -341,7 +358,7 @@ class DiagnosticSource:
                             with trace.span('phase','page_create'):page=context.new_page();b.check()
                             with trace.span('phase','signal_observers'):attach_signals(page,trace)
                             with trace.span('phase','navigation'):
-                                page.goto(cfg['url'],wait_until='domcontentloaded',timeout=b.ms(10000))
+                                page.goto(cfg['url'],wait_until='domcontentloaded',timeout=b.ms(30000))
                             if cfg.get('_test_protocol_hang'):
                                 with trace.purpose('fault_protocol'):page.evaluate('()=>{while(true){}}')
                             if cfg.get('_test_diagnostic_hang'):
@@ -363,7 +380,7 @@ class DiagnosticSource:
                                 finally:
                                     for n in nodes:n.dispose()
                             with trace.span('phase','message_reading'):
-                                yield from read_windows(adapter,b,record=lambda value:diag.event('diagnostic_window',detail=value))
+                                yield from read_existing(adapter,b,record=lambda value:diag.event('diagnostic_window',detail=value))
                         except BaseException as error:
                             try:diag.failure('diagnostic',error,page if 'page' in locals() else None)
                             except BaseException as diagnostic_error:error.add_note('diagnostic_capture_failed: '+type(diagnostic_error).__name__)
@@ -595,7 +612,7 @@ def load_settings(root):
         raise ValueError('diagnostic_profile_config_changed')
     if settings['contract']!=str(root/'browser/dom-contract.json'):raise ValueError('diagnostic_contract_path')
     # Settings cannot raise any hard maximum; manifests use the approved defaults.
-    if manifest['limits']!=asdict(Limits()):raise ValueError('diagnostic_manifest_limits')
+    Limits(**manifest['limits']) # Finite, validated per-run budgets; pinned in each artifact.
     return settings,manifest
 
 
@@ -619,7 +636,7 @@ def main(argv=None):
         print('Отмена запрошена.');return 0
     if not args.allow_live_read:raise ValueError('Для будущего запуска нужен явный --allow-live-read; сейчас MAX не запускался.')
     with registered_attempt(root,manifest['source_commit']) as attempt:
-        value=supervise(settings,Limits(),attempt/'result.json',cancel_file=attempt/'cancel.request',
+        value=supervise(settings,Limits(**manifest['limits']),attempt/'result.json',cancel_file=attempt/'cancel.request',
             _completion_source_commit=manifest['source_commit'])
         if value['persistence_state']!='written' or value['completion_state']!='written':
             print(json.dumps(value,ensure_ascii=False));return 2

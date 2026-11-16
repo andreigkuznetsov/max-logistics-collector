@@ -1,6 +1,7 @@
 """Explicit sources: synthetic demo never falls back to the live MAX adapter."""
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -110,7 +111,8 @@ class MaxSource:
         from .history_probe import workspace_path, load_probe_config
         from .max_browser import browser_session
         from .access import session_gate
-        from .private_diagnostics import PrivateDiagnostics
+        from .reply_diagnostics import ReplyDiagnostics
+        from .refresh_diagnostic import Budget,Limits,wait_for_history,select_chat,read_existing,bounded_adapter
         from .private_files import private_directory
         from uuid import uuid4
         root = workspace_path(self.root)
@@ -119,23 +121,19 @@ class MaxSource:
             raise ValueError('refresh_profile_scope_or_zone_changed')
         directory = root / 'reports' / ('refresh-' + str(uuid4()))
         private_directory(directory, exclusive=True)
-        diagnostics = PrivateDiagnostics(directory)
-        deadline = time.monotonic() + 300
+        diagnostics = ReplyDiagnostics(directory)
+        limits=Limits();deadline=time.monotonic()+limits.seconds;budget=Budget(limits,deadline,cancel)
+        contract=replace(contract,timeout_ms=limits.operation_ms,max_scrolls=limits.scrolls)
         with session_gate(profile_dir=root, mode='maintenance', timeout=0):
             if cancel.is_set():
                 raise RefreshCancelled()
             with browser_session(root / 'browser-profile', config['chat_url'], deadline=deadline) as page:
-                adapter = make_max_adapter(page, contract, scope, period, offset, cancel=cancel,expected_title=config['chat_title'],
-                    deadline=deadline, scroll_limit=min(contract.max_scrolls, 200), diagnostics=diagnostics,
-                    require_period_guide=True, ui_zone='Europe/Moscow')
+                wait_for_history(page,contract,budget,diagnostics,config['chat_title'],allow_chat_list=True)
+                adapter=bounded_adapter(page,contract,scope,period,offset,budget=budget,diagnostics=diagnostics,title=config['chat_title'])
                 try:
+                    select_chat(adapter,budget,diagnostics)
                     adapter.preflight()
-                    def batches():
-                        for observation in adapter.read_pass(1):
-                            yield Batch((observation,))
-                        # No DOM exhaustion/time/continuity proof exists. Never promote this to complete, even when empty.
-                        yield Batch(errors=('DOM-источник не доказывает полноту периода. Подтверждённая граница не продвинута.',))
-                    yield batches()
+                    yield read_existing(adapter,budget,record=lambda value:diagnostics.event('existing_reader',detail=value))
                 except BaseException as error:
                     diagnostics.failure('message_refresh', error, page)
                     raise

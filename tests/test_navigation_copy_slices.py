@@ -1,5 +1,6 @@
 """Live-03 timing mechanism reproduced on synthetic native clipboard/menu UI."""
 import json,time
+from dataclasses import replace
 import pytest
 from tests.test_refresh_diagnostic import page,adapter
 from max_logistics_collector.refresh_diagnostic import Limits,select_chat,DiagnosticStop
@@ -27,20 +28,21 @@ def test_old_equal_slices_expire_before_input_with_operation_budget_left(page,tm
                for v in captures if v['stage']=='before_context_click')
 
 
-def test_weighted_navigation_confirms_native_fresh_key_under_same_total_budget(page,tmp_path):
-    a,b=adapter(page,tmp_path,Limits(seconds=8));delay_trigger(a);deadline=b.deadline
+def test_working_operation_timeout_confirms_native_fresh_key_without_slice_workaround(page,tmp_path):
+    a,b=adapter(page,tmp_path,Limits(seconds=20));a.contract=replace(a.contract,timeout_ms=30000)
+    delay_trigger(a);deadline=b.deadline
     start=time.monotonic();result=select_chat(a,b,a.diagnostics);elapsed=time.monotonic()-start
     assert result['confirmed'] and len(b.keys)==1 and b.copies==1
     assert page.evaluate('copyCalls')==1 and b.scrolls==0 and b.deadline==deadline
-    assert a.contract.timeout_ms==1500 and elapsed<2.5 # Includes navigation checks and persistence outside copy.
-    assert not hasattr(a,'copy_attempt_weights') and not a.recovery_enabled
+    assert a.contract.timeout_ms==30000 and elapsed<3
+    assert not hasattr(a,'copy_attempt_weights') and a.recovery_enabled
 
 
 def test_weighted_navigation_still_rejects_foreign_full_key_and_restores_settings(page,tmp_path):
     a,b=adapter(page,tmp_path,Limits(seconds=8));a.copy_attempt_weights=(2,1,1)
     page.evaluate("()=>{navigator.clipboard.writeText=async x=>{window.syntheticClip=x.replace('SYNTHETIC-CHAT-V1','OTHER-CHAT')}}")
     with pytest.raises(ExperimentError,match='link_identity_mismatch'):select_chat(a,b,a.diagnostics)
-    assert not b.keys and a.copy_attempt_weights==(2,1,1) and not a.recovery_enabled
+    assert not b.keys and a.copy_attempt_weights==(2,1,1) and a.recovery_enabled
 
 
 def test_weighted_navigation_cannot_reset_expired_deadline(page,tmp_path):

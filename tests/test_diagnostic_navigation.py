@@ -36,7 +36,7 @@ def test_ready_sidebar_selects_unique_chat_and_confirms_full_key(page,tmp_path):
     assert result['confirmed'] and 'target_history_ready' in result['actions']
     assert page.evaluate('sidebarClicks')==1 and b.copies==len(b.keys)==1 and b.scrolls==0
     assert b.deadline==deadline and all(k.chat_id==a.scope.chat_id for k in b.keys)
-    assert not a.recovery_enabled
+    assert a.recovery_enabled
 
 
 def test_already_open_chat_is_confirmed_without_sidebar_input(page,tmp_path):
