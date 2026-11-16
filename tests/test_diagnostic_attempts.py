@@ -36,6 +36,42 @@ def permit(root,n,sha):
         proofs=[dict(path='checks/'+name,sha256=digest(root/'checks'/name)) for name in ('tests.xml','review.md')]))
 
 
+def test_explicit_new_authorization_after_time_limit_is_bound_to_attempt_and_fix(tmp_path):
+    root=root_at(tmp_path/'stand');legacy(root);permit(root,2,'b'*40)
+    with registered_attempt(root,'b'*40) as attempt:
+        result(attempt/'result.json','time_limit');finish_attempt(attempt,'b'*40)
+    permit(root,3,'c'*40);path=root/'attempt-permits/live-03.json'
+    with pytest.raises(ValueError,match='after_limit'):
+        with registered_attempt(root,'c'*40):pass
+    value=json.loads(path.read_text(encoding='utf8'))
+    value['time_limit_authorization']=dict(attempt_number=3,source_commit='c'*40,
+        previous_result_sha256=digest(root/'attempts/live-02/result.json'),restart_from_chat_entry=True,
+        user_instruction='Explicit synthetic renewal for verified navigation fix, not cursor continuation')
+    write_json(path,value)
+    with registered_attempt(root,'c'*40) as attempt:
+        result(attempt/'result.json');finish_attempt(attempt,'c'*40)
+    assert attempt_state(root)['attempts_registered']==3 and attempt_state(root)['remaining']==1
+
+
+@pytest.mark.parametrize('damage',['number','source','previous','restart','cancelled'])
+def test_time_limit_renewal_cannot_authorize_other_attempt_or_cancel(tmp_path,damage):
+    root=root_at(tmp_path/'stand');legacy(root);permit(root,2,'b'*40)
+    with registered_attempt(root,'b'*40) as attempt:
+        result(attempt/'result.json','cancelled' if damage=='cancelled' else 'time_limit');finish_attempt(attempt,'b'*40)
+    permit(root,3,'c'*40);path=root/'attempt-permits/live-03.json'
+    value=json.loads(path.read_text(encoding='utf8'))
+    renewed=dict(attempt_number=3,source_commit='c'*40,previous_result_sha256=digest(root/'attempts/live-02/result.json'),
+                 restart_from_chat_entry=True,user_instruction='Explicit fresh attempt after checked fix')
+    if damage=='number':renewed['attempt_number']=4
+    if damage=='source':renewed['source_commit']='b'*40
+    if damage=='previous':renewed['previous_result_sha256']='0'*64
+    if damage=='restart':renewed['restart_from_chat_entry']=False
+    value['time_limit_authorization']=renewed;write_json(path,value)
+    with pytest.raises(ValueError,match='after_limit'):
+        with registered_attempt(root,'c'*40):pass
+    assert attempt_state(root)['attempts_registered']==2
+
+
 def test_inspect_unused_legacy_and_unfinished_is_truthful_and_read_only(tmp_path):
     root=root_at(tmp_path/'stand');before=list(root.rglob('*'))
     assert attempt_state(root)['live_started'] is False

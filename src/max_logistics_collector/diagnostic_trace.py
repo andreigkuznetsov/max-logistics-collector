@@ -14,7 +14,9 @@ FRAME=2048
 STATE_KEYS={'history_count','history_visible','title_count','title_visible','title_matches',
             'message_count','ready_state','visibility','auth_detected','iteration',
             'copies','scrolls','unique','saved_count_lower_bound',
-            'console_errors','page_errors','request_failures','resource_type'}
+            'console_errors','page_errors','request_failures','resource_type',
+            'chat_rows_visible','matching_chat_rows','selection_started','chat_selected',
+            'chat_already_open','chat_confirmed','target_history_ready'}
 ENUMS={'loading','interactive','complete','visible','hidden','unknown',
        'document','script','stylesheet','image','media','font','xhr','fetch','websocket','other'}
 

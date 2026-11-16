@@ -180,6 +180,17 @@ class ChatNavigator:
         # Reload the existing web client route to leave a profile/menu safely.
         self._goto('https://web.max.ru')
         if self._target_title():return self._confirm()
+        return self.select_chat()
+
+    def select_chat(self):
+        """Select in the already loaded client; no reload or guessed entry URL."""
+        self._remaining()
+        if not self.adapter.expected_title:raise ExperimentError('navigation_title_required')
+        if self._target_title():
+            self._event('target_already_open')
+            self._wait_message_history()
+            self._event('target_history_ready')
+            return self._confirm()
         if self.auth_required():
             raise ExperimentError('manual_auth_required')
         rows=self._rows()
@@ -212,6 +223,8 @@ class ChatNavigator:
             finally:
                 for title in titles:title.dispose()
             self._event('open_unique_exact_title')
+            prepare=getattr(self.adapter,'prepare_chat_row',None)
+            if prepare is not None:prepare(row)
             if getattr(self.adapter,'recovery_enabled',False):
                 from .ui_recovery import run_ui,InputEvidence,UITargetLost
                 evidence=InputEvidence(row,self.contract.chat_buttons)
@@ -232,6 +245,9 @@ class ChatNavigator:
         header=self.page.locator(self.adapter.contract.chat_title).filter(
             has_text=re.compile('^'+re.escape(self.adapter.expected_title)+'$'))
         header.wait_for(state='visible',timeout=self._remaining())
+        self._event('target_header_visible')
+        self._wait_message_history()
+        self._event('target_history_ready')
         return self._confirm()
 
     def go_to_guide(self,link):

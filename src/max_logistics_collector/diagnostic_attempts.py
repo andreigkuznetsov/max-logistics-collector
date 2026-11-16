@@ -100,7 +100,14 @@ def _permit(root,number,source_commit,previous):
         raise ValueError('attempt_permit_invalid')
     previous_path=root/'attempts'/previous['name']/'result.json'
     if permit.get('previous_result_sha256')!=digest(previous_path):raise ValueError('attempt_previous_changed')
-    if previous['result'].get('stop_reason') in LIMIT_STOPS:raise ValueError('attempt_cannot_continue_after_limit_or_cancel')
+    if previous['result'].get('stop_reason') in LIMIT_STOPS:
+        renewed=permit.get('time_limit_authorization',{})
+        if (not isinstance(renewed,dict) or previous['result'].get('stop_reason')!='time_limit' or number not in (3,4) or
+                renewed.get('attempt_number')!=number or renewed.get('source_commit')!=source_commit or
+                renewed.get('previous_result_sha256')!=digest(previous_path) or
+                renewed.get('restart_from_chat_entry') is not True or
+                not isinstance(renewed.get('user_instruction'),str) or not renewed['user_instruction'].strip()):
+            raise ValueError('attempt_cannot_continue_after_limit_or_cancel')
     if number>=3 and previous['source_commit']==source_commit:raise ValueError('attempt_requires_verified_new_fix')
     proofs=permit.get('proofs')
     if not isinstance(proofs,list) or len(proofs)<2:raise ValueError('attempt_proofs_required')

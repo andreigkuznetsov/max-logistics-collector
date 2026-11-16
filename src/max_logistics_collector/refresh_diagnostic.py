@@ -69,7 +69,7 @@ class Budget:
                     elapsed_limit_s=self.limits.seconds)
 
 
-def wait_for_history(page, contract, budget, diagnostics, title):
+def wait_for_history(page, contract, budget, diagnostics, title, *, allow_chat_list=False):
     """Observe readiness, never equate DOMContentLoaded/zero roots with logout.
 
     Uses the unchanged contract and existing auth guard. No native input, seek,
@@ -77,6 +77,7 @@ def wait_for_history(page, contract, budget, diagnostics, title):
     """
     from .history_reply_probe import require_authenticated
     from contextlib import nullcontext
+    from .chat_navigation import NavigationContract
     trace=getattr(diagnostics,'telemetry',None);previous=None;iteration=0
     while True:
         budget.check(counters=False)
@@ -92,8 +93,11 @@ def wait_for_history(page, contract, budget, diagnostics, title):
                 title_count:titles.length,title_visible:titles.length===1&&visible(titles[0]),
                 title_matches:titles.length===1&&titles[0].innerText===c.expected,
                 message_count:roots.length===1?roots[0].querySelectorAll(c.message).length:0,
-                ready_state:document.readyState,visibility:document.visibilityState};
-        }''',dict(timeline=contract.timeline,title=contract.chat_title,expected=title,message=contract.message))
+                ready_state:document.readyState,visibility:document.visibilityState,
+                ...(c.rows?{chat_rows_visible:[...document.querySelectorAll(c.rows)].filter(visible).length,
+                  matching_chat_rows:[...document.querySelectorAll(c.rows)].filter(n=>visible(n)&&n.querySelectorAll(c.row_title).length===1&&n.querySelector(c.row_title).innerText===c.expected).length}:{})};
+        }''',dict(timeline=contract.timeline,title=contract.chat_title,expected=title,message=contract.message,
+                  rows=NavigationContract().chat_buttons if allow_chat_list else None,row_title=NavigationContract().row_title))
         iteration+=1
         if trace:
             trace.emit('point','state','readiness_observation',state=state)
@@ -107,7 +111,10 @@ def wait_for_history(page, contract, budget, diagnostics, title):
             previous=structural
         if state['history_count']>1 or state['title_count']>1:
             raise DiagnosticStop('readiness_ambiguous')
-        if state['title_count']==1 and state['title_visible'] and not state['title_matches']:
+        if allow_chat_list and state['chat_rows_visible']:
+            diagnostics.event('chat_list_ready',state=state,remaining_s=max(0,budget.deadline-budget.clock()))
+            return state
+        if state['title_count']==1 and state['title_visible'] and not state['title_matches'] and not allow_chat_list:
             raise DiagnosticStop('target_chat_mismatch')
         if (state['history_count']==1 and state['history_visible'] and state['message_count'] and
                 state['title_visible'] and state['title_matches']):
@@ -117,12 +124,57 @@ def wait_for_history(page, contract, budget, diagnostics, title):
         with trace.purpose('readiness_poll_pause') if trace else nullcontext():page.wait_for_timeout(budget.ms(100))
 
 
+def select_chat(adapter,budget,diagnostics):
+    """Reuse current native navigator with the same counters/deadline/IO guard."""
+    from .chat_navigation import ChatNavigator
+    from .reply_ui import EDITOR_JS,DEFAULT_SETTINGS,assert_empty
+    from contextlib import nullcontext
+    trace=getattr(diagnostics,'telemetry',None)
+    class Navigator(ChatNavigator):
+        def _remaining(self,cap=None):
+            budget.check()
+            value=min(super()._remaining(cap),budget.ms(cap or 1500))
+            self.page.set_default_timeout(value)
+            return value
+        def _save_report(self,value):
+            actions=value.get('actions',[])
+            if trace:trace.emit('point','state','chat_navigation',state=dict(
+                selection_started='open_unique_exact_title' in actions,chat_selected='target_header_visible' in actions,
+                chat_already_open='target_already_open' in actions,target_history_ready='target_history_ready' in actions,
+                chat_confirmed=value.get('confirmed',False),**budget.values()))
+            with trace.span('diagnostic','navigation_persistence',max_s=1) if trace else nullcontext():
+                super()._save_report(value)
+    budget.check()
+    state=adapter.page.evaluate(EDITOR_JS,DEFAULT_SETTINGS)
+    assert_empty(state,configured=bool(state['global_editor_count']))
+    previous=getattr(adapter,'recovery_enabled',False)
+    adapter.recovery_enabled=True
+    try:
+        nav=Navigator(adapter,deadline=budget.deadline,save=lambda value:diagnostics.event('chat_navigation',report=value))
+        return nav.select_chat()
+    finally:adapter.recovery_enabled=previous
+
+
 def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostics, title):
     from .refresh_sources import make_max_adapter
     base=make_max_adapter(page,contract,scope,period,offset,cancel=budget.cancel,
         deadline=budget.deadline,expected_title=title,diagnostics=diagnostics)
     # Same observed card/own-slot/nonce path, with limits covering preflight too.
     class Bounded(type(base)):
+        def _event(self,name,**details):
+            # Recovery's actual attempts share the same cap, including navigation.
+            if name=='ui_attempt' and details.get('operation')=='copy_link':budget.reserve('copy')
+            return super()._event(name,**details)
+        def prepare_chat_row(self,row):
+            def visible():return row.evaluate('''n=>{
+                const r=n.getBoundingClientRect(),p=n.closest('.scrollListScrollable').getBoundingClientRect();
+                return n.isConnected&&r.width>0&&r.height>0&&r.top>=Math.max(0,p.top)&&r.bottom<=Math.min(innerHeight,p.bottom);
+            }''')
+            budget.check()
+            if not visible():
+                budget.reserve('scroll');row.scroll_into_view_if_needed(timeout=budget.ms())
+                budget.check()
+                if not visible():raise DiagnosticStop('navigation_row_not_fully_visible')
         def _timeline(self):
             value=super()._timeline()
             header=self.page.locator(self.contract.chat_title)
@@ -149,7 +201,7 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
                 if not visible():raise DiagnosticStop('identity_card_not_fully_visible')
             root=self._timeline()
             position=root.evaluate('n=>[n.scrollTop,n.scrollLeft,scrollX,scrollY]')
-            budget.reserve('copy')
+            if not getattr(self,'recovery_enabled',False):budget.reserve('copy')
             key=super()._copy_key(node);budget.identify(key)
             after=root.evaluate('n=>[n.scrollTop,n.scrollLeft,scrollX,scrollY]')
             if position!=after:
@@ -286,11 +338,12 @@ class DiagnosticSource:
                                 with trace.purpose('fault_protocol'):page.evaluate('()=>{while(true){}}')
                             if cfg.get('_test_diagnostic_hang'):
                                 with trace.span('diagnostic','fault_capture',max_s=1):page.evaluate('()=>{while(true){}}')
-                            with trace.span('phase','readiness_wait'):wait_for_history(page,contract,b,diag,cfg['title'])
+                            with trace.span('phase','readiness_wait'):wait_for_history(page,contract,b,diag,cfg['title'],allow_chat_list=True)
+                            adapter=bounded_adapter(page,contract,self.scope,period,parse_offset('+03:00'),
+                                budget=b,diagnostics=diag,title=cfg['title'])
+                            with trace.span('phase','chat_selection'):select_chat(adapter,b,diag)
                             diag.event('preflight_begin',**b.values())
                             with trace.span('phase','preflight'):
-                                adapter=bounded_adapter(page,contract,self.scope,period,parse_offset('+03:00'),
-                                    budget=b,diagnostics=diag,title=cfg['title'])
                                 nodes=adapter._timeline().locator(contract.message).element_handles()
                                 try:
                                     visible=[n for n in nodes if n.evaluate('''(n,s)=>{
