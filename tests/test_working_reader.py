@@ -55,6 +55,19 @@ def test_same_source_repeat_requires_a_new_specific_hypothesis(tmp_path):
         with registered_attempt(root,sha):pass
 
 
+def test_directed_recovery_rejects_a_b_a_cycle_across_all_recorded_attempts(tmp_path):
+    root=root_at(tmp_path/'stand');legacy(root);directed(root);sha='b'*40
+    for n,name in ((2,'A'),(3,'B')):
+        permit(root,n,sha);path=root/'attempt-permits'/f'live-{n:02}.json'
+        value=json.loads(path.read_text());value['experiment']=dict(hypothesis=name,changed_conditions=dict(condition=name));path.write_text(json.dumps(value))
+        with registered_attempt(root,sha) as attempt:result(attempt/'result.json');finish_attempt(attempt,sha)
+    permit(root,4,sha);path=root/'attempt-permits/live-04.json';value=json.loads(path.read_text())
+    value['experiment']=dict(hypothesis='A',changed_conditions=dict(condition='A'));path.write_text(json.dumps(value))
+    with pytest.raises(ValueError,match='verified_new_fix'):
+        with registered_attempt(root,sha):pass
+    assert attempt_state(root)['attempts_registered']==3
+
+
 def test_existing_reader_filters_period_and_never_fabricates_coverage(page,tmp_path):
     a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100))
     a.contract=replace(a.contract,timeout_ms=30000,max_scrolls=2)

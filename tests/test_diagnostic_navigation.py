@@ -90,7 +90,7 @@ def test_offscreen_sidebar_positioning_uses_common_scroll_budget(page,tmp_path):
 def test_worker_selects_chat_and_only_writes_synthetic_copy(tmp_path):
     root,source,settings=make_stand(tmp_path);original=(source/'messages.sqlite3').read_bytes()
     settings['fixture_html']=sidebar()
-    value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
+    value=supervise(settings,Limits(seconds=20,unique=2,transition_ms=100),root/'attempts/test/result.json')
     assert value['coverage']=='unknown' and value['messages_read']==2 and value['worker_reaped']
     assert (source/'messages.sqlite3').read_bytes()==original
     events=json.loads((root/'attempts/test/telemetry.json').read_text(encoding='utf8'))['events']

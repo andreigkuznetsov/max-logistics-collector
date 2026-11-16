@@ -194,7 +194,7 @@ def make_stand(tmp_path,*,hang=False):
 def test_full_worker_copies_only_unknown_and_original_unchanged(tmp_path):
     root,source,settings=make_stand(tmp_path)
     before=(source/'messages.sqlite3').read_bytes()
-    value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
+    value=supervise(settings,Limits(seconds=20,unique=2,transition_ms=100),root/'attempts/test/result.json')
     assert value['coverage']=='unknown' and value['checked']==[] and value['messages_read']==2
     # Navigation confirms one fresh full key before preflight and two readings.
     assert value['unique']==2 and value['copies']==4
@@ -211,7 +211,7 @@ def test_watchdog_bounds_stuck_dom_wait_and_preserves_committed_part(tmp_path):
     before=sha256((source/'messages.sqlite3').read_bytes()).hexdigest()
     # Owned IO startup and the finalization reserve consume the same budget;
     # leave enough synthetic time to commit before the intentional second-card hang.
-    value=supervise(settings,Limits(seconds=8),root/'attempts/test/result.json')
+    value=supervise(settings,Limits(seconds=8,transition_ms=100),root/'attempts/test/result.json')
     assert value['status']=='time_limit' and value['coverage']=='unknown' and value['inspection_required']
     assert value['elapsed_s']<9.5 and value['saved_count_lower_bound']==1
     with sqlite3.connect((root/'saved/messages.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
@@ -228,7 +228,7 @@ def test_cancel_preserves_read_messages_in_test_copy(tmp_path):
         while not progress.exists() and time.monotonic()<end:time.sleep(.01)
         cancel.touch()
     thread=Thread(target=request);thread.start()
-    value=supervise(settings,Limits(seconds=12),root/'attempts/test/result.json',cancel_file=cancel)
+    value=supervise(settings,Limits(seconds=12,transition_ms=100),root/'attempts/test/result.json',cancel_file=cancel)
     thread.join()
     assert value['status']=='cancelled' and value['coverage']=='unknown'
     assert value.get('messages_read',value.get('saved_count_lower_bound'))==1

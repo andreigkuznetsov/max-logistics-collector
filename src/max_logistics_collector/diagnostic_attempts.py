@@ -118,12 +118,17 @@ def _permit(root,number,source_commit,previous):
             raise ValueError('attempt_cannot_continue_after_limit_or_cancel')
     if number>=3 and previous['source_commit']==source_commit:
         experiment=permit.get('experiment')
-        previous_permit=root/'attempt-permits'/f"{previous['name']}.json"
-        old_experiment=read(previous_permit).get('experiment') if previous_permit.exists() else None
         if (not directed or not isinstance(experiment,dict) or not isinstance(experiment.get('hypothesis'),str)
                 or not experiment['hypothesis'].strip() or not isinstance(experiment.get('changed_conditions'),dict)
-                or not experiment['changed_conditions'] or experiment==old_experiment):
+                or not experiment['changed_conditions']):
             raise ValueError('attempt_requires_verified_new_fix')
+        for n in range(2,number):
+            record=read(root/'attempt-records'/f'live-{n:02}.json')
+            if record['source_commit']!=source_commit:continue
+            old_path=root/'attempt-permits'/f'live-{n:02}.json'
+            old=read(old_path)
+            if digest(old_path)!=record.get('permit_sha256'):raise ValueError('attempt_history_permit_changed')
+            if old.get('experiment')==experiment:raise ValueError('attempt_requires_verified_new_fix')
     proofs=permit.get('proofs')
     if not isinstance(proofs,list) or len(proofs)<2:raise ValueError('attempt_proofs_required')
     for proof in proofs:

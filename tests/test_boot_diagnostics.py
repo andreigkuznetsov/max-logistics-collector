@@ -71,7 +71,7 @@ def test_signal_observers_do_not_read_messages_urls_or_failure_strings():
 def test_real_local_console_and_page_errors_are_metadata_only(tmp_path):
     root,source,settings=make_stand(tmp_path)
     settings['fixture_html']+="<script>console.error('PRIVATE-COOKIE-TOKEN');setTimeout(()=>{throw Error('PRIVATE-MESSAGE')},50)</script>"
-    value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
+    value=supervise(settings,Limits(seconds=20,unique=2,transition_ms=100),root/'attempts/test/result.json')
     assert value['messages_read']==2 and value['telemetry']['signals']['console_errors']>=1
     assert value['telemetry']['signals']['page_errors']>=1
     text=(root/'attempts/test/telemetry.json').read_text(encoding='utf8')
@@ -139,7 +139,7 @@ def test_forced_worker_stop_preserves_commit_and_standard_recovery_keeps_unknown
             while not progress.exists() and time.monotonic()<until:time.sleep(.01)
             if progress.exists():time.sleep(.1);process.terminate()
         thread=Thread(target=stop);thread.start();threads.append(thread)
-    value=supervise(settings,Limits(seconds=18),root/'attempts/test/result.json',_worker_started=started)
+    value=supervise(settings,Limits(seconds=18,transition_ms=100),root/'attempts/test/result.json',_worker_started=started)
     for thread in threads:thread.join(1)
     assert value['status']=='worker_terminated' and value['worker_reaped'] and not value['worker_json_received']
     assert value['coverage']=='unknown' and value['saved_count_lower_bound']==1 and value['inspection_required']
@@ -200,7 +200,7 @@ def test_unconfirmed_worker_cleanup_cannot_seal_attempt(tmp_path):
 def test_worker_file_logger_has_short_guard_and_keeps_committed_lower_bound(tmp_path,stage):
     root,source,settings=make_stand(tmp_path)
     settings['_test_'+stage+'_hang']=True
-    value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
+    value=supervise(settings,Limits(seconds=20,unique=2,transition_ms=100),root/'attempts/test/result.json')
     assert value['status']=='diagnostic_timeout' and value['worker_reaped'] and value['io_worker_reaped']
     assert value['coverage']=='unknown' and value['checked']==[] and value['persistence_state']=='written'
     assert value['saved_count_lower_bound']>=1 and not value['worker_json_received']
@@ -240,7 +240,7 @@ def test_confirmed_result_receipt_and_completion_have_matching_hashes(tmp_path):
     from hashlib import sha256
     root,source,settings=make_stand(tmp_path)
     path=root/'attempts/test/result.json'
-    value=supervise(settings,Limits(seconds=20,unique=2),path,_completion_source_commit='a'*40)
+    value=supervise(settings,Limits(seconds=20,unique=2,transition_ms=100),path,_completion_source_commit='a'*40)
     result=json.loads(path.read_text(encoding='utf8'))
     receipt=json.loads((path.parent/'io-receipt.json').read_text(encoding='utf8'))
     completion=json.loads((path.parent/'completion.json').read_text(encoding='utf8'))
