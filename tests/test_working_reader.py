@@ -148,7 +148,7 @@ def test_clock_event_reports_successful_fields_without_counting_a_boundary_as_me
     assert b.copies==0 and not b.keys
 
 
-@pytest.mark.parametrize('case,reason',[('unknown','unknown_card'),('busy','loading_not_confirmed')])
+@pytest.mark.parametrize('case,reason',[('unknown','unknown_card')])
 def test_restored_reader_keeps_previous_raw_and_loading_guard(page,tmp_path,case,reason):
     marker='<div class="messageWrapper">Synthetic unknown</div>' if case=='unknown' else '<div class="loader"></div>'
     page.locator('.history').evaluate('(n,html)=>n.insertAdjacentHTML("beforeend",html)',marker)
@@ -183,6 +183,32 @@ def test_only_explicit_old_and_new_user_periods_are_admitted(tmp_path):
     assert validate_settings(settings)==root
     settings['to']='2026-11-13T12:01:00+03:00'
     with pytest.raises(ValueError,match='diagnostic_period'):validate_settings(settings)
+
+
+def test_existing_service_classifier_and_history_loader_do_not_hide_loaded_messages(page,tmp_path):
+    fixture=json.loads((Path(__file__).parent/'fixtures/service_events.json').read_text(encoding='utf8'))['members_added']
+    page.locator('.history').evaluate('(n,s)=>n.insertAdjacentHTML("beforeend",s+"<div class=loader></div>")',fixture)
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100));a.contract=replace(a.contract,max_scrolls=2)
+    records=[];values=[]
+    try:
+        for batch in read_existing(a,b,record=records.append):
+            assert not batch.checked
+            values.extend(batch.observations)
+    except UIUnsafe as error:assert str(error)=='history_traversal_progress_unconfirmed'
+    assert len(values)==2
+    shape=next(r['shape'] for r in records if r['stage']=='existing_reader_shape')
+    assert (shape['all'],shape['selected'],shape['unknown'],shape['service_observations'])==(3,2,0,1)
+    assert shape['service_types']=={'members_added':1} and shape['busy']
+    assert all('candidates' not in r['shape'] and 'participant_displays' not in json.dumps(r) for r in records if r['stage']=='existing_reader_shape')
+
+
+def test_loading_inside_own_card_still_fails_without_observation(page,tmp_path):
+    page.locator('.bubbleContent').first.evaluate('n=>n.insertAdjacentHTML("beforeend","<div class=loader></div>")')
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100));values=[]
+    from max_logistics_collector.ui_recovery import UIExhausted
+    with pytest.raises(UIExhausted):
+        for batch in read_existing(a,b):values.extend(batch.observations)
+    assert not values and not b.keys and b.copies==0
 
 
 def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):

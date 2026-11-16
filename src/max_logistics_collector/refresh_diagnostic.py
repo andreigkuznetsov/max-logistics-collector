@@ -247,14 +247,28 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
 
 def history_window_shape(timeline,contract):
     """Same raw/configured check as the previous diagnostic traversal, one DOM read."""
-    return timeline.evaluate('''(root,c)=>{
+    from .service_events import classify_control
+    from collections import Counter
+    shape=timeline.evaluate('''(root,c)=>{
         const all=[...root.querySelectorAll('.messageWrapper')];
+        const other=all.filter(n=>!n.matches(c.message));
         return {all:all.length,selected:root.querySelectorAll(c.message).length,
-            unknown:all.filter(n=>!n.matches(c.message)).length,
+            unknown:other.length,candidates:other.slice(0,64).map(n=>{
+                const html=n.outerHTML;return {html:html.slice(0,12000),truncated:html.length>12000};}),
             outside_history:[...root.ownerDocument.querySelectorAll('.messageWrapper')].filter(n=>!root.contains(n)).length,
             busy:!!root.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'),
             top:root.scrollTop,height:root.scrollHeight,viewport:root.clientHeight};
     }''',{'message':contract.message})
+    services=Counter()
+    for candidate in shape.pop('candidates'):
+        if candidate['truncated']:continue
+        classification=classify_control(candidate['html'])
+        if classification['kind']=='service_event':services[classification['event_type']]+=1
+    shape['service_observations']=sum(services.values())
+    shape['service_types']=dict(services)
+    shape['unknown']-=shape['service_observations']
+    # Never persist classifier participant displays or its source markup here.
+    return shape
 
 
 def read_existing(adapter,budget,*,record=lambda value:None):
@@ -263,12 +277,13 @@ def read_existing(adapter,budget,*,record=lambda value:None):
         budget.check(counters=False)
         shape=history_window_shape(adapter._timeline(),adapter.contract)
         record(dict(stage='existing_reader_shape',at=stage,shape=shape,**budget.values()))
-        if shape['unknown'] or shape['all']!=shape['selected']:
+        if shape['unknown'] or shape['all']!=shape['selected']+shape['service_observations']:
             if adapter.diagnostics is not None:
                 adapter.diagnostics.history_state('existing_reader_unknown_card',adapter.page,
                     adapter.contract.timeline+' .messageWrapper:not('+adapter.contract.message+')')
             raise DiagnosticStop('unknown_card')
-        if shape['busy']:raise DiagnosticStop('loading_not_confirmed')
+        # History-level loaders concern coverage; the working reader can read
+        # already loaded cards. Each own body still rejects loading/unknown data.
         if not shape['all']:raise DiagnosticStop('empty_window_unconfirmed')
     def window(value):
         guard('window_after')
@@ -300,7 +315,7 @@ def read_windows(adapter, budget, *, record=lambda value:None):
         budget.check();timeline=adapter._timeline();c=adapter.contract
         shape=history_window_shape(timeline,c)
         record(dict(stage='window_before',number=number,shape=shape))
-        if shape['unknown'] or shape['all']!=shape['selected']:raise DiagnosticStop('unknown_card')
+        if shape['unknown'] or shape['all']!=shape['selected']+shape['service_observations']:raise DiagnosticStop('unknown_card')
         if shape['busy']:raise DiagnosticStop('loading_not_confirmed')
         if not shape['all']:raise DiagnosticStop('empty_window_unconfirmed')
         original=timeline.inner_text();nodes=timeline.locator(c.day+', '+c.message).element_handles()
