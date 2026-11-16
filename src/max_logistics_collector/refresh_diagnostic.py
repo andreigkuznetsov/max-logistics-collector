@@ -224,7 +224,13 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
             ReplyAuthorResolver(self).safe()
             budget.reserve('scroll');self._budget()
             self.scrolls+=1
-            timeline.evaluate('(n,newest)=>{n.scrollTop=newest?n.scrollHeight:0}',newest)
+            position=timeline.evaluate('''(n,newest)=>{
+                const before=n.scrollTop;
+                n.scrollTop=newest?n.scrollHeight:0;
+                return {before,after:n.scrollTop,height:n.scrollHeight,viewport:n.clientHeight,
+                    direction:getComputedStyle(n).flexDirection};
+            }''',newest)
+            self._event('history_scroll',number=self.scrolls,newest=newest,position=position)
 
     value=Bounded(page,contract,scope,period,offset,deadline=budget.deadline,expected_title=title,
         diagnostics=diagnostics,quiet_limit=3,transition_wait_ms=budget.limits.transition_ms)
@@ -241,6 +247,8 @@ def read_existing(adapter,budget,*,record=lambda value:None):
             full_segment_proven=False,**budget.values()))
     adapter.window_observer=window
     adapter._seek_newest(adapter._timeline())
+    if adapter.diagnostics is not None:
+        adapter.diagnostics.history_state('existing_reader_day_context',adapter.page,adapter.contract.day)
     # Existing addressed mode avoids parsing unrelated days; newest preparation
     # still uses the shipped traversal before narrowing to the requested day.
     for observation in adapter.read_pass(1,prepare_newest=False):
