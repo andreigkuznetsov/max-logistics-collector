@@ -3,7 +3,7 @@
 Reuses BrowserAdapter.read_pass. No database-size/quiet-scroll authority, no
 claim about messages the server did not expose to the interface.
 """
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from .message_refresh import Batch
 from .storage import RequestedPeriod
@@ -155,6 +155,15 @@ class PeriodProof:
                             for d in self.days)
         if not upper and self.end_at is not None:
             upper=datetime.fromisoformat(self.end_at)>=b
+        if not any(a<=datetime.fromisoformat(t)<b for t in self.times.values()):
+            # Empty intervals have no read message of their own to anchor the
+            # date labels. Both temporal sides need fresh supported identities;
+            # only the current day's observed UI end can replace the upper ID.
+            lower=first<a;upper=last>=b
+            if not upper and self.end_at is not None:
+                end=datetime.fromisoformat(self.end_at)
+                upper=(end>=b and end.astimezone(self.offset).date()==
+                    (b-timedelta(microseconds=1)).astimezone(self.offset).date())
         return lower and upper
 
     def snapshot(self):
@@ -181,7 +190,6 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     resume_key=(checkpoint or {}).get('position',{}).get('key')
     first_window=[True]
     start_day=wanted.requested_from.astimezone(adapter.offset).date()
-    from datetime import timedelta
     end_day=(wanted.requested_to-timedelta(microseconds=1)).astimezone(adapter.offset).date()
     adapter.observation_author_needed=lambda instant:wanted.requested_from<=instant<wanted.requested_to
     def select_window(nodes):
@@ -203,6 +211,17 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
                 if day is None:raise HistoryGap('day_separator_required')
                 cards.append((i,node,day,raw))
         selected={i for i,n,d,r in cards if start_day<=d<=end_day}
+        if resume_key is not None:
+            # Time is only an addressed lookup hint. The reader still copies a
+            # fresh full key; first-return and overlap require the exact ID.
+            hint=datetime.fromisoformat(checkpoint['position']['instant'])
+            for i,node,day,raw in cards:
+                if day!=hint.astimezone(adapter.offset).date():continue
+                try:
+                    own_reading(node)
+                    _,local=adapter._message_time(node,day,adapter._clock_text(node,day,raw),raw)
+                except (UIFieldUnavailable,ExperimentError):continue
+                if local.replace(tzinfo=adapter.offset).astimezone(UTC)==hint:selected.add(i)
         before=[v for v in cards if v[2]<start_day];after=[v for v in cards if v[2]>end_day]
         # Navigation outside the selected days is not claimed as covered history.
         current_empty_end=(before and end_day==adapter.clock().astimezone(adapter.offset).date() and
@@ -230,9 +249,9 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         entries=value['entries']
         if not value['stable']:return None  # Existing read_pass rescans a moving window.
         if facts['busy']:return 'rescan_window'
-        if not entries:return None  # Navigation/no usable anchors is never complete.
         if first_window[0] and resume_key is not None and resume_key not in {e['key'] for e in entries}:
             raise HistoryGap('checkpoint_not_found_in_return_window')
+        if not entries:return None  # Navigation/no usable anchors is never complete.
         days=[parse_day(raw,adapter.clock().astimezone(adapter.offset),adapter.contract.calendar_year) for raw in facts['days']]
         relevant=lambda f:{k:f[k] for k in STRUCTURE_KEYS}
         if relevant(value['facts_before'])!=relevant(facts):return 'rescan_window'

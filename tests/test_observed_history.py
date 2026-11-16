@@ -27,6 +27,12 @@ def test_empty_day_bracketed_by_actual_neighbouring_days():
     p=PeriodProof(RequestedPeriod('2026-11-13T00:00+03:00','2026-11-14T00:00+03:00'),ZONE)
     assert accept(p,entries(('A','12T19:00'),('B','14T09:00')),['2026-11-12','2026-11-14'])
 
+@pytest.mark.parametrize('side',['before','after'])
+def test_empty_day_labels_do_not_replace_a_missing_fresh_identity(side):
+    p=PeriodProof(RequestedPeriod('2026-11-13T00:00+03:00','2026-11-14T00:00+03:00'),ZONE)
+    values=entries(('A','12T19:00')) if side=='after' else entries(('B','14T09:00'))
+    assert not accept(p,values,['2026-11-12','2026-11-14'])
+
 @pytest.mark.parametrize('change,reason',[
     ({'indices':['10','12']},'history_item_gap'),
     ({'indices':[None,'12']},'history_item_gap'),

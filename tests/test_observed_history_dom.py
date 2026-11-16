@@ -31,7 +31,7 @@ def test_unsupported_quote_on_another_day_is_not_a_selected_message_failure(page
     assert not hasattr(a,'window_selection') and not hasattr(a,'observation_author_needed')
 
 
-def test_empty_day_without_separator_has_fresh_neighbouring_identity_anchors(page,tmp_path):
+def empty_day_setup(page,tmp_path):
     from max_logistics_collector.storage import RequestedPeriod
     a,b=prepare(page,tmp_path)
     a.period=RequestedPeriod('2026-11-13T00:00+03:00','2026-11-14T00:00+03:00')
@@ -41,10 +41,58 @@ def test_empty_day_without_separator_has_fresh_neighbouring_identity_anchors(pag
     page.locator('[data-index="103"]').evaluate('''n=>{n.insertAdjacentHTML('beforebegin','<div class="item" data-index="100"><div class="capsuleSeparator"><span class="capsule">2026-11-14</span></div></div>');n.dataset.index='101'}''')
     page.locator('[data-index="98"]').evaluate('n=>n.dataset.index="98"')
     page.locator('[data-id="GROUP-A1"]').evaluate('n=>n.closest(".item").dataset.index="99"')
+    return a,b
+
+
+def test_empty_day_without_separator_has_fresh_neighbouring_identity_anchors(page,tmp_path):
+    a,b=empty_day_setup(page,tmp_path)
     batches=list(read_observed(a,b))
     assert not any(v.observations for v in batches) and any(v.checked for v in batches)
     snapshot=next(v.checkpoint['proof'] for v in batches if v.checkpoint)
     assert snapshot['chain']==['GROUP-A1','GROUP-B1']
+
+
+@pytest.mark.parametrize('missing',['before','after'])
+def test_empty_interval_without_two_readable_anchors_cannot_become_durable_success(page,tmp_path,monkeypatch,missing):
+    from contextlib import contextmanager
+    from tests.test_grouped_refresh_author import SCOPE
+    from max_logistics_collector.refresh_diagnostic import DiagnosticStop
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+    from max_logistics_collector.offline_snapshot import read_saved
+    from max_logistics_collector.refresh_state import receipt,summarize
+    workspace=prepare_workspace(tmp_path/'saved');a,b=empty_day_setup(page,tmp_path/'reader');period=a.period
+    if missing=='before':page.locator('[data-id="GROUP-A1"] .meta--text > .text').evaluate('n=>n.textContent="99:99"')
+    else:page.locator('[data-id="GROUP-B1"] .bubbleContent').evaluate('n=>n.insertAdjacentHTML("afterbegin",`<div class="link"><div>Unsupported synthetic quotation</div></div>`)')
+    def stop(*args,**kwargs):raise DiagnosticStop('synthetic_no_more_history')
+    monkeypatch.setattr(a,'_scroll_window',stop)
+    class Source:
+        scope=SCOPE;coverage_basis='available_ui_history'
+        @contextmanager
+        def open(self,*args):yield read_observed(a,b)
+    r=execute(workspace,Source(),period);snap=read_saved(workspace)
+    run=next(v for v in snap.collection_runs if v.id==r.run_id)
+    assert r.status!='success' and r.messages_read==0 and not r.checked
+    assert run.coverage_status=='unknown' and receipt(run)['result']!='success'
+    assert summarize(snap.collection_runs,SCOPE)['frontier'] is None
+
+
+@pytest.mark.parametrize('found',[True,False])
+def test_empty_period_checkpoint_outside_date_is_freshly_confirmed_or_stops(page,tmp_path,monkeypatch,found):
+    from max_logistics_collector.observed_history import HistoryGap
+    a,b=empty_day_setup(page,tmp_path/'first');batches=list(read_observed(a,b))
+    checkpoint=next(v.checkpoint for v in reversed(batches) if v.checkpoint)
+    c,d=empty_day_setup(page,tmp_path/'return')
+    if found:page.locator('[data-index="100"], [data-index="101"]').evaluate_all('ns=>ns.forEach(n=>n.remove())')
+    else:
+        page.locator('[data-index="98"], [data-index="99"]').evaluate_all('ns=>ns.forEach(n=>n.remove())')
+    def must_not_skip(*args,**kwargs):raise AssertionError('return window silently skipped')
+    monkeypatch.setattr(c,'_scroll_window',must_not_skip)
+    if found:
+        returned=list(read_observed(c,d,checkpoint=checkpoint))
+        assert any(v.checked for v in returned) and not any(v.observations for v in returned)
+    else:
+        with pytest.raises(HistoryGap,match='checkpoint_not_found_in_return_window'):list(read_observed(c,d,checkpoint=checkpoint))
 
 
 def test_selected_continuations_keep_owner_context_outside_hour(page,tmp_path):
