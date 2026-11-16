@@ -204,18 +204,25 @@ def bounded_adapter(page, contract, scope, period, offset, *, budget, diagnostic
             return value
 
         def _copy_key(self,node):
-            def visible():
+            def visible(*,whole):
                 return node.evaluate('''(n,s)=>{
-                    const a=n.getBoundingClientRect(),r=n.closest(s).getBoundingClientRect();
-                    return n.isConnected&&a.width>0&&a.height>0&&a.top>=Math.max(0,r.top)&&a.bottom<=Math.min(innerHeight,r.bottom);
-                }''',self.contract.timeline)
+                    const root=n.closest(s.selector);if(!n.isConnected||!root)return false;
+                    const a=n.getBoundingClientRect(),r=root.getBoundingClientRect(),style=getComputedStyle(n);
+                    if(a.width<=0||a.height<=0||style.visibility==='hidden'||style.display==='none')return false;
+                    if(s.whole)return a.top>=Math.max(0,r.top)&&a.bottom<=Math.min(innerHeight,r.bottom);
+                    return a.bottom>Math.max(0,r.top)&&a.top<Math.min(innerHeight,r.bottom)&&
+                        a.right>Math.max(0,r.left)&&a.left<Math.min(innerWidth,r.right);
+                }''',dict(selector=self.contract.timeline,whole=whole))
             budget.check()
-            if not visible():
+            if not visible(whole=True):
                 # Account for card positioning explicitly, rather than letting
                 # Playwright silently scroll dozens of offscreen DOM cards.
                 budget.reserve('scroll');node.scroll_into_view_if_needed(timeout=budget.ms())
                 budget.check()
-                if not visible():raise DiagnosticStop('identity_card_not_fully_visible')
+                # The shipped native copy pins its own control/target and checks
+                # the fresh key plus fields/day. A tall card or a clipped border
+                # need not fit wholly in the history viewport to use that path.
+                if not visible(whole=False):raise DiagnosticStop('identity_card_not_visible')
             root=self._timeline()
             position=root.evaluate('n=>[n.scrollTop,n.scrollLeft,scrollX,scrollY]')
             if not getattr(self,'recovery_enabled',False):budget.reserve('copy')

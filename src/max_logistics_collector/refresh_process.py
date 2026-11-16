@@ -27,7 +27,7 @@ def outcome(error):
         'unknown_history_item','duplicate_identity_in_window','message_order_unconfirmed',
         'empty_history_without_identity_anchors','message_time_changed_between_windows',
         'checkpoint_not_found_in_return_window','period_boundary_not_observed',
-        'history_traversal_progress_unconfirmed','target_chat_lost'}
+        'history_traversal_progress_unconfirmed','target_chat_lost','identity_card_not_visible'}
     return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else text if text in codes else kind)
 
 

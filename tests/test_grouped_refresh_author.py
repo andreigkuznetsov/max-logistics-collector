@@ -45,6 +45,25 @@ def test_three_confirmed_members_and_next_group_have_correct_authors(page,tmp_pa
     assert a.author_profile_opens==0
 
 
+def test_tall_group_owner_reuses_native_copy_without_requiring_whole_card_in_view(page,tmp_path):
+    a,b=prepare(page,tmp_path)
+    page.locator('[data-id="GROUP-A1"]').evaluate('n=>n.style.minHeight="900px"')
+    result=authors(consume(a,b))
+    assert [result['GROUP-A'+str(i)]['name'] for i in (1,2,3)]==['AUTHOR-A']*3
+    assert a.author_profile_opens==0 and b.scrolls>0
+
+
+def test_invisible_identity_card_still_cannot_start_native_copy(page,tmp_path):
+    from max_logistics_collector.refresh_diagnostic import DiagnosticStop
+    a,b=prepare(page,tmp_path)
+    page.locator('[data-id="GROUP-A1"]').evaluate('n=>n.style.visibility="hidden"')
+    node=page.locator('[data-id="GROUP-A1"]').element_handle()
+    try:
+        with pytest.raises(DiagnosticStop,match='identity_card_not_visible'):a._copy_key(node)
+    finally:node.dispose()
+    assert page.evaluate('window.copyCalls')==0
+
+
 def test_single_first_last_card_uses_own_header(page,tmp_path):
     a,b=prepare(page,tmp_path)
     page.locator('[data-id^="GROUP-A"]').evaluate_all('ns=>ns.forEach(n=>n.closest(".item").remove())')
