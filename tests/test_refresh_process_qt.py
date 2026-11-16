@@ -44,3 +44,30 @@ def test_diagnostic_interval_is_visible_and_selected_without_hidden_override(tmp
     d.findChild(QPushButton,'startMessageRefresh').click()
     assert d.period==PERIOD
     d.close();app.processEvents()
+
+
+def test_window_prepares_verified_saved_view_off_gui_thread_and_reuses_it(tmp_path,monkeypatch):
+    from threading import get_ident
+    import max_logistics_collector.offline_desktop as desktop
+    from max_logistics_collector.flight_corrections import CorrectionSession
+    from max_logistics_collector.message_refresh import RefreshResult
+    from max_logistics_collector.desktop_workspace import digest
+    app=QApplication.instance() or QApplication([]);w=prepare_workspace(tmp_path/'data')
+    controller=CorrectionSession(w,ui_offset='+03:00')
+    window=desktop.make_window(controller.projection(),controller=controller)
+    window.show();dialog=request_dialog(window,(),None);dialog.show()
+    gui=get_ident();reads=[];original=desktop.read_saved;finished=[];ticks=[]
+    def read(*args):
+        reads.append(get_ident());time.sleep(1.1);return original(*args)
+    monkeypatch.setattr(desktop,'read_saved',read)
+    finish=dialog.finish
+    def done(*args,**kwargs):finished.append(True);return finish(*args,**kwargs)
+    dialog.finish=done
+    timer=QTimer(window);timer.setInterval(20);timer.timeout.connect(lambda:ticks.append(time.monotonic()));timer.start()
+    window.launch_refresh(lambda *args:RefreshResult('success',None),dialog=dialog)
+    deadline=time.monotonic()+30
+    while not finished and time.monotonic()<deadline:app.processEvents();time.sleep(.005)
+    assert finished and reads and reads==[reads[0]] and reads[0]!=gui
+    assert max(b-a for a,b in zip(ticks,ticks[1:]))<2
+    assert not window.refresh_busy and window.refresh_button.isEnabled()
+    dialog.reject();window.close();app.processEvents()

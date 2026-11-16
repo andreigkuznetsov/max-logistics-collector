@@ -44,6 +44,15 @@ def test_gap_between_windows_and_changed_overlap():
     with pytest.raises(HistoryGap,match='overlap_missing'):accept(p,entries(('A','13T09:00'),('B','13T10:02')))
     assert not p.complete()
 
+def test_rejected_candidate_and_snapshot_never_mutate_accepted_frontier():
+    p=PeriodProof(PERIOD,ZONE);accept(p,entries(('C','13T11:08'),('D','13T12:03')))
+    before=p.snapshot()
+    with pytest.raises(HistoryGap,match='message_time_changed'):
+        accept(p,entries(('A','13T09:00'),('C','13T11:09')))
+    assert p.snapshot()==before
+    snapshot=p.snapshot();snapshot['chain'].clear();snapshot['times'].clear()
+    assert p.snapshot()==before
+
 def test_current_day_requires_explicit_observed_end_cutoff():
     p=PeriodProof(RequestedPeriod('2026-11-16T00:00+03:00','2026-11-16T14:00+03:00'),ZONE)
     e=entries(('Z','15T19:00'),('A','16T12:00'))

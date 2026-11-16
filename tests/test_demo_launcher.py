@@ -60,6 +60,27 @@ def test_live_demo_requires_explicit_manifest_opt_in(tmp_path):
     assert '--synthetic-refresh-only' not in actual['argv']
 
 
+def test_prepared_browser_cache_reaches_application_and_children_without_shell_env(tmp_path):
+    root,shadow=fixture(tmp_path);cache=tmp_path/'installed-browsers';cache.mkdir()
+    path=root/'runtime-manifest.json';value=json.loads(path.read_text('utf8'))
+    value['browsers_path']=str(cache);path.write_text(json.dumps(value),encoding='utf8')
+    module=root/'runtime/src/max_logistics_collector/offline_desktop.py'
+    module.write_text('''import os,subprocess,sys,json
+from pathlib import Path
+def main(argv):
+ root=Path(argv[argv.index('--workspace')+1]).parent
+ child=subprocess.check_output([sys.executable,'-I','-c','import os;print(os.environ["PLAYWRIGHT_BROWSERS_PATH"])'],text=True).strip()
+ (root/'browser-cache.json').write_text(json.dumps([os.environ['PLAYWRIGHT_BROWSERS_PATH'],child]))
+ return 0
+''',encoding='utf8')
+    value['files'][str(module.relative_to(root/'runtime/src'))]=sha256(module.read_bytes()).hexdigest()
+    path.write_text(json.dumps(value),encoding='utf8')
+    env=os.environ.copy();env.pop('PLAYWRIGHT_BROWSERS_PATH',None)
+    result=run(root,shadow,env)
+    assert result.returncode==0,result.stderr
+    assert json.loads((root/'browser-cache.json').read_text())==[str(cache)]*2
+
+
 @pytest.mark.parametrize('fault',['changed','extra'])
 def test_wrong_runtime_stops_before_app_and_preserves_workspace(tmp_path,fault):
     root,shadow=fixture(tmp_path);saved=root/'saved';saved.mkdir();source=saved/'messages.sqlite3';source.write_bytes(b'source')

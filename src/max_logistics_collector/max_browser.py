@@ -1033,13 +1033,19 @@ class BrowserAdapter:
                         def stable():
                             return timeline.evaluate('''(root,v)=>{
                                 const current=[...root.querySelectorAll(v.selector)];
-                                return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i]);
-                            }''',{'selector':f'{c.day}, {c.message}','nodes':nodes}) and timeline.inner_text()==batch_text
+                                return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i])&&root.innerText===v.text;
+                            }''',{'selector':f'{c.day}, {c.message}','nodes':nodes,'text':batch_text})
                         window_stable=stable()
-                        stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable,
-                            'entries':window_entries,'facts_before':facts_before,'facts_after':facts_reader(timeline) if facts_reader else None})
+                        window_value={'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable,
+                            'entries':window_entries,'facts_before':facts_before,'facts_after':facts_reader(timeline) if facts_reader else None}
+                        stop=self.window_observer(window_value)
                         if stop=='rescan_window':window_stable=False
-                        window_stable=window_stable and stable()
+                        validator=getattr(self,'window_validator',None)
+                        if window_stable and validator is not None:
+                            final=validator(timeline,nodes,batch_text,window_value['facts_after'])
+                            window_stable=bool(final['valid'])
+                            if window_stable:stop=self.window_committer(window_value,final)
+                        else:window_stable=window_stable and stable()
                 finally:
                     for node in nodes:node.dispose()
                 if self.window_observer is not None:

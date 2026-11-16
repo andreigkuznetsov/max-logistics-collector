@@ -381,9 +381,9 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             loader=controller.saved_snapshot if controller else snapshot_loader
             return loader() if loader else None
 
-        def render_freshness(self):
+        def render_freshness(self,snapshot=None):
             from .refresh_presentation import history,backup_notice
-            snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
+            snapshot=self.refresh_snapshot() if snapshot is None else snapshot;runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
             state=history(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
             brief=[state['lines'][0]]
             if state['status']:brief.append(state['status'])
@@ -396,9 +396,9 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.freshness_label.setStyleSheet('color:#b42318' if failed or backup_pending or state['status'] else 'color:#526a76')
             if failed and not backup_pending and not state['status']:self.freshness_label.setText(self.freshness_label.text()+' · '+{'error':'Ошибка обновления','incomplete':'Неполное обновление','cancelled':'Обновление отменено'}[self.last_refresh_result.status])
 
-        def refresh_maintenance(self,dialog):
+        def refresh_maintenance(self,dialog,snapshot=None):
             # Keep the existing explicit recovery/retry operations inside the same window.
-            snapshot=self.refresh_snapshot();runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
+            snapshot=self.refresh_snapshot() if snapshot is None else snapshot;runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
             while dialog.maintenance_layout.count():
                 item=dialog.maintenance_layout.takeAt(0)
                 if item.widget():item.widget().hide();item.widget().deleteLater()
@@ -436,7 +436,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 offset=controller.ui_offset
                 self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress,ui_offset=offset),dialog=dialog)
             dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start,can_start=controller is not None)
-            self.refresh_maintenance(dialog)
+            self.refresh_maintenance(dialog,snapshot)
             dialog.exec()
 
         def launch_refresh(self,operation,*,dialog=None):
@@ -452,26 +452,40 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
             self.update_actions()
             from .refresh_dialog import start_job
-            def complete(result):
+            # Read/verify the large saved view once in the job thread, after the
+            # writer has closed. Never transfer a SQLite connection across threads.
+            def operation_with_view(cancel,progress):
+                result=operation(cancel,progress)
+                progress(dict(stage='Подготовка сохранённого результата',counts={}))
+                snapshot=read_saved(workspace)
+                from .flight_corrections import project_snapshot
+                return result,snapshot,project_snapshot(snapshot,ui_offset=offset)
+            def complete(value):
                 nonlocal controller
+                prepared=isinstance(value,tuple)
+                result,snapshot,projection=value if prepared else (value,None,None)
                 self.last_refresh_result=result
                 try:
+                    if not prepared:raise ValueError('saved_view_not_prepared')
                     from .flight_corrections import CorrectionSession
                     controller=CorrectionSession(workspace,ui_offset=offset)
                     self._reopened_controller=controller
+                    from .desktop_workspace import digest
+                    # A different writer between job release and re-acquiring the
+                    # managed gate invalidates the detached view. Fail closed.
+                    if digest(controller.workspace/'messages.sqlite3')!=snapshot.sha256:raise ValueError('saved_view_changed_before_reopen')
                     self.refresh_busy=False
-                    self.load_projection(controller.projection())
+                    self.load_projection(projection)
                     for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(True)
-                    self.update_actions();self.render_freshness()
-                    snapshot=self.refresh_snapshot()
+                    self.update_actions();self.render_freshness(snapshot)
                     dialog.finish(result,snapshot.collection_runs,snapshot.collection_backup)
-                    self.refresh_maintenance(dialog)
+                    self.refresh_maintenance(dialog,snapshot)
                 except Exception:
                     self.refresh_busy=False
                     self.freshness_label.setStyleSheet('color:#b42318')
                     self.freshness_label.setText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Автоматического повтора нет.')
                     dialog.finish(result,(),dict(state='unknown'),safe=False)
-            start_job(self,operation,complete,dialog=dialog)
+            start_job(self,operation_with_view,complete,dialog=dialog)
 
         def closeEvent(self,event):
             if self.refresh_busy:

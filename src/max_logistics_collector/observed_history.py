@@ -13,21 +13,36 @@ class HistoryGap(ValueError):
     pass
 
 
-def window_facts(timeline, contract):
+STRUCTURE_KEYS=('indices','kinds','days','busy','sequence_count','unplaced','unknown_children','unknown_branches','misplaced_days')
+
+
+def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
     return timeline.evaluate('''(root,c)=>{
       const visible=n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);
         return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};
       const content=[...root.querySelectorAll('.scrollListContent')];
       const sequence=content.length===1?content[0]:null;
       const items=sequence?[...sequence.children].filter(n=>n.matches('.item')):[];
+      const isData=n=>n.matches('.messageWrapper')||n.matches(c.day);
+      const aux=n=>(n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
+        !n.querySelector('.messageWrapper,'+c.day+',.bubbleContent,img,video,audio');
+      const branch=n=>isData(n)||aux(n)||(
+        ![...n.childNodes].some(x=>x.nodeType===3&&x.textContent.trim())&&n.children.length>0&&[...n.children].every(branch));
+      const first=[...(sequence?.querySelectorAll('.messageWrapper,'+c.day)||[])][0];
+      const loading=[...root.querySelectorAll('[aria-busy="true"],.loader,.spinner,.skeleton')].filter(n=>!n.closest('.messageWrapper')&&visible(n));
+      const older=n=>!!(first&&n.closest('.loader')&&aux(n.closest('.loader'))&&(n.compareDocumentPosition(first)&Node.DOCUMENT_POSITION_FOLLOWING));
       const last=items.at(-1),r=root.getBoundingClientRect(),q=last?.getBoundingClientRect();
       const endGap=sequence&&last?sequence.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom:null;
-      return {indices:items.map(n=>n.getAttribute('data-index')),
+      const facts={indices:items.map(n=>n.getAttribute('data-index')),
+        unknown_children:sequence?[...sequence.children].filter(n=>!n.matches('.item')&&!aux(n)).length:0,
+        unknown_branches:items.filter(n=>!branch(n)).length,
+        misplaced_days:[...root.querySelectorAll(c.day)].filter(n=>n.closest('.messageWrapper')).length,
         unplaced:[...root.querySelectorAll(c.message+','+c.day)].filter(n=>{const i=n.closest('.item');return !i||i.parentElement!==sequence}).length,
         kinds:items.map(n=>({cards:n.querySelectorAll(c.message).length,
           raw:n.querySelectorAll('.messageWrapper').length,days:n.querySelectorAll(c.day).length})),
         days:items.flatMap(n=>[...n.querySelectorAll(c.day)].map(d=>d.innerText)),
-        busy:root.getAttribute('aria-busy')==='true'||[...root.querySelectorAll('[aria-busy="true"],.loader,.spinner,.skeleton')].some(n=>!n.closest('.messageWrapper')&&visible(n)),
+        busy:root.getAttribute('aria-busy')==='true'||loading.some(n=>!older(n)),
+        older_loading:loading.some(older),
         sequence_count:content.length,
         top:root.scrollTop,height:root.scrollHeight,viewport:root.clientHeight,
         end_gap:endGap,last_bottom:q?.bottom??null,view_bottom:Math.min(innerHeight,r.bottom),
@@ -38,7 +53,15 @@ def window_facts(timeline, contract):
           last.querySelectorAll('.messageWrapper').length===1&&Math.abs(endGap)<2&&
           q.bottom<=Math.min(innerHeight,r.bottom)+2&&q.bottom>=r.top&&
           root.scrollHeight-root.clientHeight-Math.max(0,root.scrollTop)<2)};
-    }''',dict(message=contract.message,day=contract.day))
+      if(c.check){
+        const current=[...root.querySelectorAll(c.day+','+c.message)];
+        const structure=Object.fromEntries(c.keys.map(k=>[k,facts[k]]));
+        facts.valid=current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
+          root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected);
+      }
+      return facts;
+    }''',dict(message=contract.message,day=contract.day,check=nodes is not None,nodes=nodes,text=text,
+              keys=STRUCTURE_KEYS,expected=None if expected is None else {k:expected[k] for k in STRUCTURE_KEYS}))
 
 
 class PeriodProof:
@@ -56,7 +79,17 @@ class PeriodProof:
             self.days=set(snapshot['days']);self.generation=snapshot['generation']
             self.end_at=snapshot.get('end_at')
 
-    def accept(self, entries, days, *, stable, busy, indices, known_items=True, end_at=None):
+    def prepare(self,*args,**kwargs):
+        candidate=PeriodProof(self.period,self.offset,self.snapshot())
+        complete=candidate._advance(*args,**kwargs)
+        return candidate,complete
+
+    def accept(self,*args,**kwargs):
+        candidate,complete=self.prepare(*args,**kwargs)
+        for name in ('chain','times','days','generation','end_at'):setattr(self,name,getattr(candidate,name))
+        return complete
+
+    def _advance(self, entries, days, *, stable, busy, indices, known_items=True, end_at=None):
         if not stable:raise HistoryGap('window_changed_during_reading')
         if busy:raise HistoryGap('history_loading_not_finished')
         if not known_items:raise HistoryGap('unknown_history_item')
@@ -115,7 +148,7 @@ class PeriodProof:
         return lower and upper
 
     def snapshot(self):
-        return dict(chain=self.chain,times=self.times,days=sorted(self.days),generation=self.generation,end_at=self.end_at)
+        return dict(chain=list(self.chain),times=dict(self.times),days=sorted(self.days),generation=self.generation,end_at=self.end_at)
 
 
 def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None):
@@ -129,35 +162,55 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     adapter.period_evidence=True
     adapter.window_facts=lambda timeline:window_facts(timeline,adapter.contract)
     pending=[];completed=[False]
+    candidate=[None]
     resume_key=(checkpoint or {}).get('position',{}).get('key')
     first_window=[True]
     def window(value):
+        candidate[0]=None
         shape=history_window_shape(adapter._timeline(),adapter.contract)
         facts=value['facts_after']
         known=(shape['unknown']==0 and facts['sequence_count']==1 and facts['unplaced']==0 and
+               not any(facts[k] for k in ('unknown_children','unknown_branches','misplaced_days')) and
                all((k['cards']+k['days']>0 or k['raw']) and max(k.values())<=1 for k in facts['kinds']))
         entries=value['entries']
         if not value['stable']:return None  # Existing read_pass rescans a moving window.
         if facts['busy']:return 'rescan_window'
         if first_window[0] and resume_key is not None and resume_key not in {e['key'] for e in entries}:
             raise HistoryGap('checkpoint_not_found_in_return_window')
-        first_window[0]=False
         days=[parse_day(raw,adapter.clock().astimezone(adapter.offset),adapter.contract.calendar_year) for raw in facts['days']]
-        relevant=lambda f:{k:f[k] for k in ('indices','kinds','days','busy','sequence_count','unplaced')}
+        relevant=lambda f:{k:f[k] for k in STRUCTURE_KEYS}
         if relevant(value['facts_before'])!=relevant(facts):return 'rescan_window'
+        # Prepare plain evidence only. The reader must perform its final atomic
+        # DOM check before any frontier/day/end/return-state can be committed.
+        candidate[0]=dict(entries=entries,days=days,known=known)
+
+    def commit(value,facts):
+        nonlocal proof
+        data=candidate[0]
+        if data is None:raise HistoryGap('window_candidate_missing')
         end_at=adapter.clock() if facts['terminal'] and getattr(adapter,'latest_prepared',False) else None
-        complete=proof.accept(entries,days,stable=relevant(value['facts_before'])==relevant(facts),
-            busy=facts['busy'],indices=facts['indices'],known_items=known,end_at=end_at)
+        draft,complete=proof.prepare(data['entries'],data['days'],stable=True,
+            busy=facts['busy'],indices=facts['indices'],known_items=data['known'],end_at=end_at)
+        # A leading loader concerns older history, not the cached span between
+        # fresh IDs. It cannot close the requested interval until THIS window
+        # also contains a confirmed message before its lower boundary.
+        if facts['older_loading'] and not any(datetime.fromisoformat(e['instant'])<wanted.requested_from for e in data['entries']):complete=False
+        proof=draft;first_window[0]=False
         position=dict(key=proof.chain[0],instant=proof.times[proof.chain[0]])
         pending.append(Batch(checkpoint=dict(position=position,proof=proof.snapshot())))
-        record(dict(stage='observed_window',complete=complete,entries=len(entries),generation=proof.generation,
-                    facts=facts,entries_details=entries,proof=proof.snapshot(),**budget.values()))
+        record(dict(stage='observed_window',complete=complete,entries=len(data['entries']),generation=proof.generation,
+                    facts=facts,entries_details=data['entries'],proof=proof.snapshot(),**budget.values()))
         if complete:
             completed[0]=True
             return 'observed_period_complete'
     adapter.window_observer=window
+    adapter.window_validator=lambda timeline,nodes,text,facts:window_facts(timeline,adapter.contract,nodes=nodes,text=text,expected=facts)
+    adapter.window_committer=commit
     def before_window(timeline):
-        while window_facts(timeline,adapter.contract)['busy']:
+        while True:
+            facts=window_facts(timeline,adapter.contract)
+            if any(facts[k] for k in ('unknown_children','unknown_branches','misplaced_days')):raise HistoryGap('unknown_history_item')
+            if not facts['busy']:break
             budget.check(counters=False)
             adapter.page.wait_for_timeout(budget.ms(50))
     adapter.before_window=before_window

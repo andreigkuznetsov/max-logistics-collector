@@ -17,7 +17,9 @@ from .message_refresh import Batch, RefreshCancelled
 def outcome(error):
     text=str(error);kind=type(error).__name__
     auth=kind in ('AuthRequired','UIAuthenticationRequired') or text.startswith('manual_auth_required')
-    retryable=(kind in ('TimeoutError','TargetClosedError','Error') or text=='history_traversal_progress_unconfirmed') and not auth
+    if kind=='Error' and "Executable doesn't exist at" in text:
+        return dict(auth=False,retryable=False,code='browser_executable_missing')
+    retryable=(kind in ('TimeoutError','TargetClosedError') or text=='history_traversal_progress_unconfirmed') and not auth
     # Only static contract codes cross IPC; never Playwright's raw error text.
     codes={'time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
         'history_item_gap','window_overlap_missing','window_overlap_changed','window_overlap_reordered',
@@ -119,7 +121,7 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
             with trace.span('call','PlaywrightManager.start'):engine=trace.wrap(sync_playwright().start())
         try:
             with trace.span('phase','browser_launch'):
-                context=engine.chromium.launch_persistent_context(str(root/'browser-profile'),headless=True,
+                context=engine.chromium.launch_persistent_context(str(root/'browser-profile'),headless=True,channel='chromium',
                     accept_downloads=False,permissions=['clipboard-read','clipboard-write'],timeout=budget.ms(),
                     args=['--disable-background-networking'])
             try:
@@ -333,6 +335,9 @@ def supervised_open(source,period,cancel,progress):
             if cancel.is_set():raise RefreshCancelled()
             if reason=='authorization_required':
                 source.notice='Нужен вход в MAX. Откройте браузер для авторизации и затем повторите обновление. Автоматический перезапуск не выполнялся.'
+                yield Batch(errors=(source.notice,));return
+            if reason=='browser_executable_missing':
+                source.notice='Не найден подготовленный браузер Chromium. Проверьте установку браузера и путь к его кэшу. MAX не прочитан; автоматический перезапуск не выполнялся.'
                 yield Batch(errors=(source.notice,));return
             if retryable and time.monotonic()<deadline and counter.recover():
                 progress(dict(stage='Восстанавливаем соединение с MAX. Попытка '+str(counter.failures)+' из 3',counts={}))

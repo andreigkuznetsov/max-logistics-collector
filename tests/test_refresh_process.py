@@ -26,6 +26,15 @@ def fault(mode):return dict(_fault_worker=['tests.refresh_worker_fakes','scenari
                            seconds=30,call_watchdog_s=.3,progress_watchdog_s=10)
 def attempts(s):return sorted((s.root/'reports').glob('refresh-supervised-*/supervisor-*/attempt.json'))
 
+
+def test_missing_browser_is_permanent_configuration_error_not_four_restarts(tmp_path,monkeypatch):
+    monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH',str(tmp_path/'not-installed'))
+    s=source(tmp_path,dict(seconds=30));r=execute(prepare_workspace(tmp_path/'data'),s,PERIOD)
+    assert r.status=='incomplete' and r.messages_read==0 and not r.checked
+    assert len(attempts(s))==1
+    assert json.loads(attempts(s)[0].read_text())['reason']=='browser_executable_missing'
+    assert 'Не найден подготовленный браузер' in r.errors[0]
+
 def test_three_recoveries_without_progress_stop_fourth_restart(tmp_path):
     s=source(tmp_path,fault('before'));w=prepare_workspace(tmp_path/'data');events=[]
     r=execute(w,s,PERIOD,progress=events.append)

@@ -8,6 +8,60 @@ def full_html():
     return HTML.replace('</div></div>\n<div data-testid="composer">',
         '<div class="item" data-index="104"><div class="capsuleSeparator"><div class="capsule">2026-11-14</div></div></div></div></div>\n<div data-testid="composer">')
 
+
+@pytest.mark.parametrize('case',['unknown_sibling','unknown_branch','late_boundary','late_empty_sibling'])
+def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypatch,case):
+    from contextlib import contextmanager
+    import max_logistics_collector.refresh_diagnostic as module
+    from max_logistics_collector.refresh_diagnostic import DiagnosticStop
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+    from max_logistics_collector.offline_snapshot import read_saved
+    from max_logistics_collector.refresh_state import receipt,summarize
+    from max_logistics_collector.refresh_presentation import history
+    from max_logistics_collector.offline_excel import prepare_export
+    from tests.test_grouped_refresh_author import PERIOD,SCOPE
+    a,b=prepare(page,tmp_path/'reader');page.set_content(full_html());records=[]
+    if case=='unknown_sibling':page.locator('.scrollListContent').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized">Unclassified entry</div>`)')
+    elif case=='unknown_branch':page.locator('[data-index="102"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized">Unclassified entry</div>`)')
+    else:
+        original=module.history_window_shape;changed=[]
+        def shape(*args):
+            result=original(*args)
+            if not changed:
+                changed.append(True)
+                if case=='late_boundary':page.locator('[data-index="104"]').evaluate('n=>n.remove()')
+                else:page.locator('.scrollListContent').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized"></div>`)')
+            return result
+        monkeypatch.setattr(module,'history_window_shape',shape)
+    def stop(*args,**kwargs):raise DiagnosticStop('synthetic_no_more_history')
+    monkeypatch.setattr(a,'_scroll_window',stop)
+    class Source:
+        scope=SCOPE;coverage_basis='available_ui_history'
+        @contextmanager
+        def open(self,*args):yield read_observed(a,b,record=records.append)
+    workspace=prepare_workspace(tmp_path/'saved');r=execute(workspace,Source(),PERIOD)
+    snap=read_saved(workspace);run=next(v for v in snap.collection_runs if v.id==r.run_id)
+    assert r.status!='success' and not r.checked and run.coverage_status=='unknown'
+    assert receipt(run)['result']!='success'
+    assert summarize(snap.collection_runs,SCOPE)['frontier'] is None
+    assert not any(v.get('complete') for v in records)
+    if case=='late_boundary':assert all('2026-11-14' not in v.get('proof',{}).get('days',[]) for v in records)
+    assert history(snap.collection_runs,SCOPE,backup_state=snap.collection_backup)['status']
+    assert dict(prepare_export(snap,ui_offset='+03:00').sheets['О выгрузке'])['Последнее успешное обновление']=='Нет подтверждённого успешного обновления'
+
+
+def test_compound_item_day_card_and_observed_auxiliary_branches(page,tmp_path):
+    a,b=prepare(page,tmp_path);page.set_content(full_html())
+    page.locator('[data-index="100"]').evaluate('''n=>{
+      const day=document.querySelector('[data-index="99"] .capsuleSeparator');n.prepend(day);
+      const old=document.querySelector('[data-index="99"]');old.remove();
+      for(const i of document.querySelectorAll('.item'))if(+i.dataset.index<100)i.dataset.index=99;
+      n.insertAdjacentHTML('afterbegin','<div class="loader"><span class="spinner"></span></div>');
+      n.insertAdjacentHTML('beforeend','<div class="messageControls"><button aria-label="Controls"></button></div>');
+    }''')
+    assert any(batch.checked for batch in read_observed(a,b))
+
 def test_virtual_overlap_enriches_unknown_group_once_owner_is_loaded(page,tmp_path,monkeypatch):
     a,b=prepare(page,tmp_path);a.contract=replace(a.contract,max_scrolls=3)
     page.set_content(full_html())

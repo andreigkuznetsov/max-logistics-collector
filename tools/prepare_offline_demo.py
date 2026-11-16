@@ -27,9 +27,10 @@ def shortcut(root,python,label):
                    check=True,creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_refresh_source=None,browser_workspace=None,diagnostic_period=None):
+def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_refresh_source=None,browser_workspace=None,diagnostic_period=None,browsers_path=None):
     repo=Path(repo).resolve(strict=True);source_workspace=Path(source_workspace).resolve(strict=True)
     output=Path(output).absolute();python=Path(python).resolve(strict=True)
+    if browsers_path is not None:browsers_path=Path(browsers_path).resolve(strict=True)
     if sys.platform!='win32':raise ValueError('Ярлык демо подготавливается на Windows')
     if output.exists():raise FileExistsError('Новое демо не перезаписывает существующую папку')
     refresh=None
@@ -70,6 +71,7 @@ def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_r
     label=PRODUCT_NAME+' - '+manifest['version']+' - сборка '+manifest['build']
     manifest['demo_label']=('Демо - Синтетическое обновление - ' if refresh is not None else 'Демо - ')+PRODUCT_NAME
     manifest['max_refresh_enabled']=browser_workspace is not None
+    if browsers_path is not None:manifest['browsers_path']=str(browsers_path)
     if refresh is not None:
         label='Синтетическое обновление - '+label
     (output/'runtime-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
@@ -92,9 +94,10 @@ def main(argv=None):
     parser.add_argument('--build-registry',type=Path)
     parser.add_argument('--synthetic-refresh-source',type=Path)
     parser.add_argument('--browser-workspace',type=Path,help='Явная отдельная тестовая копия профиля для живого GUI-обновления')
+    parser.add_argument('--browsers-path',type=Path,help='Явный установленный кэш Playwright для демо и дочерних процессов')
     parser.add_argument('--diagnostic-period',nargs=2,metavar=('FROM','TO'),help='Явно показанный в GUI фиксированный тестовый интервал внутри дня')
     args=parser.parse_args(argv)
-    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry,synthetic_refresh_source=args.synthetic_refresh_source,browser_workspace=args.browser_workspace,diagnostic_period=args.diagnostic_period),ensure_ascii=False))
+    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry,synthetic_refresh_source=args.synthetic_refresh_source,browser_workspace=args.browser_workspace,diagnostic_period=args.diagnostic_period,browsers_path=args.browsers_path),ensure_ascii=False))
     return 0
 
 
