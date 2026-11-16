@@ -9,7 +9,7 @@ def full_html():
         '<div class="item" data-index="104"><div class="capsuleSeparator"><div class="capsule">2026-11-14</div></div></div></div></div>\n<div data-testid="composer">')
 
 
-@pytest.mark.parametrize('case',['unknown_sibling','unknown_branch','late_boundary','late_empty_sibling'])
+@pytest.mark.parametrize('case',['unknown_sibling','unknown_branch','late_boundary','late_empty_sibling','late_service_role','classification_revert'])
 def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypatch,case):
     from contextlib import contextmanager
     import max_logistics_collector.refresh_diagnostic as module
@@ -22,15 +22,25 @@ def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypat
     from max_logistics_collector.offline_excel import prepare_export
     from tests.test_grouped_refresh_author import PERIOD,SCOPE
     a,b=prepare(page,tmp_path/'reader');page.set_content(full_html());records=[]
+    if case in ('late_service_role','classification_revert'):
+        from pathlib import Path
+        import json
+        service=json.loads((Path(__file__).parent/'fixtures/service_events.json').read_text(encoding='utf8'))['call_finished']
+        page.locator('[data-index="104"]').evaluate('''(n,html)=>{n.dataset.index='105';n.insertAdjacentHTML('beforebegin',`<div class="item" data-index="104">${html}</div>`)}''',service)
+        if case=='classification_revert':page.locator('.messageWrapper--control').evaluate('n=>n.setAttribute("role","button")')
     if case=='unknown_sibling':page.locator('.scrollListContent').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized">Unclassified entry</div>`)')
     elif case=='unknown_branch':page.locator('[data-index="102"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized">Unclassified entry</div>`)')
     else:
         original=module.history_window_shape;changed=[]
         def shape(*args):
+            if case=='classification_revert' and not changed:
+                page.locator('.messageWrapper--control').evaluate('n=>n.setAttribute("role","presentation")')
             result=original(*args)
             if not changed:
                 changed.append(True)
                 if case=='late_boundary':page.locator('[data-index="104"]').evaluate('n=>n.remove()')
+                elif case=='late_service_role':page.locator('.messageWrapper--control').evaluate('n=>n.setAttribute("role","button")')
+                elif case=='classification_revert':page.locator('.messageWrapper--control').evaluate('n=>n.setAttribute("role","button")')
                 else:page.locator('.scrollListContent').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div class="unrecognized"></div>`)')
             return result
         monkeypatch.setattr(module,'history_window_shape',shape)
@@ -46,6 +56,7 @@ def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypat
     assert receipt(run)['result']!='success'
     assert summarize(snap.collection_runs,SCOPE)['frontier'] is None
     assert not any(v.get('complete') for v in records)
+    assert 'control_markup' not in str(records)
     if case=='late_boundary':assert all('2026-11-14' not in v.get('proof',{}).get('days',[]) for v in records)
     assert history(snap.collection_runs,SCOPE,backup_state=snap.collection_backup)['status']
     assert dict(prepare_export(snap,ui_offset='+03:00').sheets['О выгрузке'])['Последнее успешное обновление']=='Нет подтверждённого успешного обновления'
@@ -112,8 +123,9 @@ def test_known_service_tail_can_end_ui_but_unknown_tail_cannot(page,tmp_path,mon
     page.locator('.scrollListContent').evaluate('''(n,html)=>{n.classList.add('scrollListContent--bottom');
       n.insertAdjacentHTML('beforeend',`<div class="item" data-index="104">${html}</div>`)}''',service)
     page.locator('.history').evaluate('n=>n.scrollTop=n.scrollHeight')
-    batches=[]
+    batches=[];records=[]
     try:
-        for batch in read_observed(a,b):batches.append(batch)
+        for batch in read_observed(a,b,record=records.append):batches.append(batch)
     except HistoryGap:assert not known
     assert any(batch.checked for batch in batches)==known
+    assert 'control_markup' not in str(records)

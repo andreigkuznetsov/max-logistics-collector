@@ -40,6 +40,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
         unplaced:[...root.querySelectorAll(c.message+','+c.day)].filter(n=>{const i=n.closest('.item');return !i||i.parentElement!==sequence}).length,
         kinds:items.map(n=>({cards:n.querySelectorAll(c.message).length,
           raw:n.querySelectorAll('.messageWrapper').length,days:n.querySelectorAll(c.day).length})),
+        control_markup:[...root.querySelectorAll('.messageWrapper')].filter(n=>!n.matches(c.message)).map(n=>n.outerHTML),
         days:items.flatMap(n=>[...n.querySelectorAll(c.day)].map(d=>d.innerText)),
         busy:root.getAttribute('aria-busy')==='true'||loading.some(n=>!older(n)),
         older_loading:loading.some(older),
@@ -57,11 +58,13 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
         const current=[...root.querySelectorAll(c.day+','+c.message)];
         const structure=Object.fromEntries(c.keys.map(k=>[k,facts[k]]));
         facts.valid=current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
-          root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected);
+          root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected)&&
+          JSON.stringify(facts.control_markup)===JSON.stringify(c.markup);
       }
       return facts;
     }''',dict(message=contract.message,day=contract.day,check=nodes is not None,nodes=nodes,text=text,
-              keys=STRUCTURE_KEYS,expected=None if expected is None else {k:expected[k] for k in STRUCTURE_KEYS}))
+              keys=STRUCTURE_KEYS,expected=None if expected is None else {k:expected[k] for k in STRUCTURE_KEYS},
+              markup=None if expected is None else expected['control_markup']))
 
 
 class PeriodProof:
@@ -155,6 +158,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     """The same native reader, widened only for non-persisted boundary anchors."""
     from .refresh_diagnostic import history_window_shape, DiagnosticStop
     from .max_browser import parse_day
+    from .service_events import classify_control
     wanted=adapter.period
     proof=PeriodProof(wanted,adapter.offset,(checkpoint or {}).get('proof'))
     original_period=adapter.period
@@ -169,7 +173,10 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         candidate[0]=None
         shape=history_window_shape(adapter._timeline(),adapter.contract)
         facts=value['facts_after']
-        known=(shape['unknown']==0 and facts['sequence_count']==1 and facts['unplaced']==0 and
+        # Classify the EXACT inputs that the final atomic DOM check compares.
+        # A separate shape read alone cannot bind classification across redraws.
+        controls_known=all(classify_control(markup)['kind']=='service_event' for markup in facts['control_markup'])
+        known=(controls_known and shape['unknown']==0 and facts['sequence_count']==1 and facts['unplaced']==0 and
                not any(facts[k] for k in ('unknown_children','unknown_branches','misplaced_days')) and
                all((k['cards']+k['days']>0 or k['raw']) and max(k.values())<=1 for k in facts['kinds']))
         entries=value['entries']
@@ -199,7 +206,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         position=dict(key=proof.chain[0],instant=proof.times[proof.chain[0]])
         pending.append(Batch(checkpoint=dict(position=position,proof=proof.snapshot())))
         record(dict(stage='observed_window',complete=complete,entries=len(data['entries']),generation=proof.generation,
-                    facts=facts,entries_details=data['entries'],proof=proof.snapshot(),**budget.values()))
+                    facts={k:v for k,v in facts.items() if k!='control_markup'},entries_details=data['entries'],proof=proof.snapshot(),**budget.values()))
         if complete:
             completed[0]=True
             return 'observed_period_complete'
@@ -223,7 +230,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
             budget.telemetry.emit('point','progress','history_traversal',state=dict(traversal_count=traversal[0]))
     adapter.identity_observer=identity
     try:
-        record(dict(stage='observed_start',facts=window_facts(adapter._timeline(),adapter.contract)))
+        record(dict(stage='observed_start',facts={k:v for k,v in window_facts(adapter._timeline(),adapter.contract).items() if k!='control_markup'}))
         for observation in adapter.read_pass(1,prepare_newest=False):
             while pending:yield pending.pop(0)
             local=datetime.fromisoformat(observation.message_time.value)
