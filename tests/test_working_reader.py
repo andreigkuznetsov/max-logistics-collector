@@ -211,6 +211,42 @@ def test_loading_inside_own_card_still_fails_without_observation(page,tmp_path):
     assert not values and not b.keys and b.copies==0
 
 
+def test_observed_edited_meta_uses_existing_clock_parser_and_own_slot(page,tmp_path):
+    # Model the previously confirmed prefix/LF raw form, not MAX's CSS rules.
+    page.add_style_tag(content='.meta .edited {display:block}')
+    page.locator('.meta.meta--text .text').first.evaluate('''n=>{
+        n.setAttribute('role','button');n.innerHTML='<span class="edited">ред.</span>12:11';
+    }''')
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100));a.contract=replace(a.contract,max_scrolls=2)
+    values=[]
+    try:
+        for batch in read_existing(a,b):
+            assert not batch.checked
+            values.extend(batch.observations)
+    except UIUnsafe as error:assert str(error)=='history_traversal_progress_unconfirmed'
+    assert len(values)==2 and b.copies==2
+    payload=json.loads(values[0].payload())
+    assert 'ред.' not in json.dumps(payload['text'],ensure_ascii=False)
+    assert values[0].message_time.raw=='ред.\n12:11'
+
+
+@pytest.mark.parametrize('markup',[
+    '<span class="edited">ред.</span><span class="edited">ред.</span>12:11',
+    '<span class="other">ред.</span>12:11',
+    '<span class="edited"><i>ред.</i></span>12:11',
+    '<span class="edited">неизвестно</span>12:11',
+])
+def test_unknown_edited_meta_topology_still_fails(page,tmp_path,markup):
+    page.locator('.meta.meta--text .text').first.evaluate('(n,html)=>{n.setAttribute("role","button");n.innerHTML=html}',markup)
+    a,b=adapter(page,tmp_path,Limits(seconds=8,transition_ms=100))
+    from max_logistics_collector.ui_recovery import UIFieldUnavailable
+    node=page.locator('.messageWrapper').first.element_handle()
+    try:
+        with pytest.raises(UIFieldUnavailable,match='unsupported_meta_structure'):a._fields(node,day=PERIOD.requested_from.date())
+    finally:node.dispose()
+    assert b.copies==0 and not b.keys
+
+
 def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
     from max_logistics_collector import max_browser
     from tests.test_refresh_diagnostic import contract

@@ -42,7 +42,14 @@ OWN_STRUCTURE_JS=r'''n=>{
  };
  const metaOK=e=>{
   if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
-  const div=e.children[0];return is(div,'DIV','meta')&&(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))&&blank(div)&&div.children.length===1&&is(div.children[0],'SPAN','text')&&!div.children[0].children.length;
+  const div=e.children[0];
+  if(!is(div,'DIV','meta')||!(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))||!blank(div)||div.children.length!==1||!is(div.children[0],'SPAN','text'))return false;
+  const clock=div.children[0],labels=kids(clock);
+  if(!labels.length)return true;
+  // Observed edited-clock topology. The unchanged clock parser still validates
+  // the entire raw string; this does not make metadata part of own text.
+  return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
+   !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
  };
  const quoteOK=e=>{
   if(!is(e,'DIV','link')||!blank(e)||e.children.length!==1)return false;
