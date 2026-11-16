@@ -105,6 +105,20 @@ def test_third_attempt_needs_new_verified_fix_and_policy_cannot_exceed_four(tmp_
     assert state['state']=='invalid' and state['live_started'] and state['remaining'] is None
 
 
+@pytest.mark.parametrize('damage',['missing_marker','missing_legacy_materials','non_object_policy'])
+def test_retained_legacy_policy_cannot_reset_used_attempt(tmp_path,damage):
+    root=root_at(tmp_path/'stand');legacy(root)
+    # Move only fresh synthetic test materials aside; never any actual stand file.
+    (root/'live-attempt.json').rename(root/'archived-synthetic-marker.json')
+    if damage=='missing_legacy_materials':(root/'attempts/live-01').rename(root/'archived-synthetic-result')
+    if damage=='non_object_policy':write_json(root/'attempt-policy.json',[])
+    state=attempt_state(root)
+    assert state['state']=='invalid' and state['live_started'] is not False and state['remaining'] is None
+    with pytest.raises(ValueError,match='requires_inspection'):
+        with registered_attempt(root,'b'*40):pass
+    assert not (root/'attempt-records').exists()
+
+
 def hold_admission(root,ready,release):
     with registered_attempt(Path(root),SHA):ready.set();release.wait(10)
 

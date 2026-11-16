@@ -20,7 +20,9 @@ def read(path):
     path=Path(path)
     if path.is_symlink() or path.is_junction():raise ValueError('attempt_link')
     check_private(path)
-    return json.loads(path.read_text(encoding='utf8'))
+    value=json.loads(path.read_text(encoding='utf8'))
+    if not isinstance(value,dict):raise ValueError('attempt_object_required')
+    return value
 
 
 def _result(path):
@@ -36,6 +38,8 @@ def _state(root):
     if policy.get('format')!=1 or type(limit) is not int or not 1<=limit<=MAX_TOTAL:
         raise ValueError('attempt_policy_invalid')
     marker=root/'live-attempt.json';entries={}
+    if 'legacy' in policy and (not isinstance(policy['legacy'],dict) or not marker.exists()):
+        raise ValueError('legacy_materials_missing')
     if marker.exists():
         old=read(marker)
         if not isinstance(old.get('started'),str) or not re.fullmatch('[0-9a-f]{40}',old.get('source_commit','')):
@@ -84,7 +88,7 @@ def attempt_state(root,*,strict=False):
         # Damaged state is never reported as an unused/ready stand.
         observed=((root/'live-attempt.json').exists() or (root/'attempt-records').exists() or
                   ((root/'attempts').exists() and any((root/'attempts').iterdir())))
-        return dict(state='invalid',live_started=bool(observed),attempts_registered=None,remaining=None,
+        return dict(state='invalid',live_started=True if observed else None,attempts_registered=None,remaining=None,
                     attempts=[],inspection_required=True,error_type=type(error).__name__)
 
 
