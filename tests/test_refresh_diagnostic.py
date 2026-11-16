@@ -196,7 +196,8 @@ def test_full_worker_copies_only_unknown_and_original_unchanged(tmp_path):
     before=(source/'messages.sqlite3').read_bytes()
     value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
     assert value['coverage']=='unknown' and value['checked']==[] and value['messages_read']==2
-    assert value['unique']==2 and value['copies']==3
+    # Navigation confirms one fresh full key before preflight and two readings.
+    assert value['unique']==2 and value['copies']==4
     assert (source/'messages.sqlite3').read_bytes()==before
     with sqlite3.connect((root/'saved/messages.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
         assert db.execute("SELECT COUNT(*) FROM messages WHERE source_message_id LIKE 'DIAG-%'").fetchone()==(2,)
