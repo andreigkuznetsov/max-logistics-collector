@@ -225,7 +225,9 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
                 with failure_scope(adapter.diagnostics,error):
                     indices=[raw for raw in facts['unknown_indices'] if isinstance(raw,str) and raw.isdecimal() and str(int(raw))==raw]
                     selector=','.join(adapter.contract.timeline+' .scrollListContent > .item[data-index="'+raw+'"]' for raw in indices[:8])
-                    if selector:adapter.diagnostics.history_state('unknown_history_branch',adapter.page,selector,count_at_failure=facts['unknown_branches'])
+                    if selector:
+                        try:adapter.diagnostics.history_state('unknown_history_branch',adapter.page,selector,count_at_failure=facts['unknown_branches'])
+                        except Exception as diagnostic_error:error.add_note('history_branch_capture_failed: '+type(diagnostic_error).__name__)
                 raise error
             if not facts['busy']:break
             budget.check(counters=False)

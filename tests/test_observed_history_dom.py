@@ -86,6 +86,19 @@ def test_unknown_branch_captures_its_own_item_not_truncated_page_prefix(page,tmp
     assert 'data-index="102"' in own['selector']
     assert 'Synthetic unknown branch' in own['matches'][0]['dom']['html']
 
+
+def test_unknown_branch_capture_timeout_does_not_change_source_retry_policy(page,tmp_path,monkeypatch):
+    from playwright.sync_api import TimeoutError
+    from max_logistics_collector.observed_history import HistoryGap
+    from max_logistics_collector.refresh_process import outcome
+    a,b=prepare(page,tmp_path)
+    page.locator('[data-index="102"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div>Unrecognized synthetic branch</div>`)')
+    def fail(*args,**kwargs):raise TimeoutError('Synthetic diagnostic timeout')
+    monkeypatch.setattr(a.diagnostics,'history_state',fail)
+    with pytest.raises(HistoryGap,match='unknown_history_item') as captured:list(read_observed(a,b))
+    assert not outcome(captured.value)['retryable']
+    assert captured.value.__notes__==['history_branch_capture_failed: TimeoutError']
+
 def test_virtual_overlap_enriches_unknown_group_once_owner_is_loaded(page,tmp_path,monkeypatch):
     a,b=prepare(page,tmp_path);a.contract=replace(a.contract,max_scrolls=3)
     page.set_content(full_html())
