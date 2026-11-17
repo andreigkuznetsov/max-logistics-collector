@@ -271,6 +271,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         # also contains a confirmed message before its lower boundary.
         if facts['older_loading'] and not any(datetime.fromisoformat(e['instant'])<wanted.requested_from for e in data['entries']):complete=False
         proof=draft;first_window[0]=False
+        value['proof_committed']=True
         position=dict(key=proof.chain[0],instant=proof.times[proof.chain[0]])
         pending.append(Batch(checkpoint=dict(position=position,proof=proof.snapshot())))
         record(dict(stage='observed_window',complete=complete,entries=len(data['entries']),generation=proof.generation,

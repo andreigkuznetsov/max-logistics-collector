@@ -915,10 +915,18 @@ class BrowserAdapter:
         else:self.newest_stop='window_limit_not_newest_proof'
 
     def _confirm_message_reading(self,node,key,fields,day,day_raw):
-        if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
+        after=self._fields(node,day=day,day_raw=day_raw)
+        after_day=self._day_for(node)
+        if after!=fields or after_day!=day:
             if self.recovery_enabled:
                 from .ui_recovery import UITargetLost
-                raise UITargetLost('copy_link_reading_changed',1)
+                error=UITargetLost('copy_link_reading_changed',1)
+                from .diagnostic_trace import failure_scope
+                with failure_scope(self.diagnostics,error):
+                    self._event('copy_reading_changed',text_changed=after[0]!=fields[0],
+                        author_changed=after[1]!=fields[1],clock_changed=after[2]!=fields[2],
+                        day_before=day.isoformat(),day_after=after_day.isoformat())
+                raise error
             raise ExperimentError('message_changed_during_link_copy')
         return fields
 
@@ -931,7 +939,7 @@ class BrowserAdapter:
         if type(prepare_newest) is not bool:raise ExperimentError('invalid_newest_preparation_flag')
         if prepare_newest:self._seek_newest(timeline)
         seen = {}; seen_fields = {}; author_evidence = {}
-        quiet=0
+        quiet=0;unconfirmed_rescans=0
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
             previous_count=len(seen)
@@ -989,6 +997,18 @@ class BrowserAdapter:
                             key=self._copy_key(node)
                             fields=self._confirm_message_reading(node,key,fields,day,day_raw)
                         except Exception as error:
+                            # A fresh identity was copied, but its fields/day
+                            # did not survive the input boundary. Accept NONE of
+                            # that reading. The observed-history path can discard
+                            # all handles and enumerate a new window, retaining
+                            # its normal fresh-ID/overlap/final atomic validation.
+                            if (getattr(self,'period_evidence',False) and self.link_handler is None and self.window_observer is not None and getattr(self,'window_committer',None) is not None and
+                                    type(error).__name__=='UITargetLost' and
+                                    getattr(error,'operation',None)=='copy_link_reading_changed'):
+                                unconfirmed_rescans+=1
+                                if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading') from error
+                                self._event('read_window_rescan',reason='copy_link_reading_changed',number=unconfirmed_rescans)
+                                rescan=True;break
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
                             if self.recovery_enabled and not node.evaluate('n=>n.isConnected'):
                                 self.link_handler.quarantine_new_nodes(nodes)
@@ -1062,6 +1082,7 @@ class BrowserAdapter:
                         if not isinstance(stop,str) or not stop:raise ExperimentError('invalid_window_stop')
                         self.pass_stops[number]=stop
                         return
+                if self.window_observer is None or window_value.get('proof_committed',False):unconfirmed_rescans=0
                 if len(seen)>previous_count:quiet=0
             if oldest is not None and oldest<self.period.requested_from.astimezone(self.offset).date():
                 self.pass_stops[number]='older_day_guide_reached'
