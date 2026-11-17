@@ -27,9 +27,12 @@ def project(messages, codes, decisions, *, ui_offset=None, directory=None):
             _,day,time = message_clock(record.current_version,ui_offset)
             row = SavedFlight(record,candidate_fragments(record.current_version.text or ''),(),None,day,time)
         is_excluded = active['kind']=='exclude'
+        compatible = state.get('author_only_revisions', ())
         overlay = dict(correction=None if is_excluded else active['after'],
-                       exclusion=active['after'] if is_excluded else None, history=history)
-        if record.current_version.revision != active['source_revision']:
+                       exclusion=active['after'] if is_excluded else None, history=history,
+                       author_only_revisions=compatible)
+        if (record.current_version.revision != active['source_revision'] and
+                not (active['source_revision'] in compatible and record.current_version.revision in compatible)):
             rows[key] = replace(row,reasons=tuple(dict.fromkeys(('decision_stale',*row.reasons))),
                                 flight_date=None,**overlay)
         elif is_excluded:

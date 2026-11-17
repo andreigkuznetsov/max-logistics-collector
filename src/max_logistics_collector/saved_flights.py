@@ -148,6 +148,7 @@ class SavedFlight:
     organization_note: str = ''
     organization_confirmed: bool = False
     route: tuple[TerminalAtDate, ...] = ()
+    author_only_revisions: tuple[int, ...] = ()
 
     @property
     def key(self):
@@ -177,7 +178,9 @@ class SavedFlight:
         if self.exclusion and not self.reasons:
             previous = next((event['before'] for event in self.history
                              if event['id']==self.exclusion['decision_id']),None)
-            if previous and previous.get('number') and previous['source_revision']==self.record.current_version.revision:
+            if previous and previous.get('number') and (previous['source_revision']==self.record.current_version.revision or
+                    previous['source_revision'] in self.author_only_revisions and
+                    self.record.current_version.revision in self.author_only_revisions):
                 # Preserve the displayed corrected number while excluded. The
                 # active decision remains exclude; no second state is created.
                 return previous['number']

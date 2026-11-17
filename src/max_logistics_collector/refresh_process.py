@@ -162,7 +162,8 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
                     with trace.span('phase','seek_latest'):adapter._seek_newest(adapter._timeline())
                     adapter.latest_prepared=True
                 with trace.span('phase','period_reading'):
-                    yield from read_observed(adapter,budget,checkpoint=checkpoint,record=lambda v:diag.event('period_proof',detail=v))
+                    from .refresh_authors import with_authors
+                    yield from with_authors(adapter,read_observed(adapter,budget,checkpoint=checkpoint,record=lambda v:diag.event('period_proof',detail=v)))
             except BaseException as error:
                 result=outcome(error)
                 trace.emit('point','outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']))

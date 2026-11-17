@@ -456,16 +456,20 @@ class ReplyAuthorResolver:
             input_evidence.close();input_evidence=None
             # Retain only the identity witness until final full-key recheck.
             def name_probe(wait_ms=0):
-                import time
-                end=time.monotonic()+wait_ms/1000
-                while True:
-                    panel_probe()
-                    try:return read_reply(self.page,self.settings,text)
-                    except RuntimeError as error:
-                        if str(error)!='reply_name_unconfirmed':raise UIUnsafe(str(error)) from error
-                    if time.monotonic()>=end:return None
-                    self.page.wait_for_timeout(min(25,max(1,(end-time.monotonic())*1000)))
+                panel_probe()
+                try:return read_reply(self.page,self.settings,text)
+                except RuntimeError as error:
+                    if str(error)!='reply_name_unconfirmed':raise UIUnsafe(str(error)) from error
+                    # Match the original non-recovery path: an owned panel
+                    # with the exact quote but no name yields unknown. Do
+                    # not exhaust the deadline before closing our preview.
+                    return {'name':None}
             reading=run_ui(self.a,'author_read',lambda:None,name_probe,lambda error:panel_probe())
+            if reading['name'] is None:
+                self.close(panel,expected_quote=text,expected_panel=panel_identity)
+                owned=False
+                confirm_final()
+                return AuthorResult(None,'reply_name_absent')
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
             self.close(panel,expected_quote=text,expected_name=reading['name'],expected_panel=panel_identity)
             owned=False

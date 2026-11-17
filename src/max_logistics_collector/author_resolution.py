@@ -79,8 +79,13 @@ _SEQUENCE_OWNER_JS='''(target,c)=>{
     if(!target.isConnected)return fail('group_target_detached');
     if(!root || !item || item.parentElement!==root)return fail('group_sequence_not_confirmed');
     const cardOf=p=>{
-        if(!p || p.parentElement!==root || !p.matches(c.item) || p.querySelector(c.day))return null;
+        if(!p || p.parentElement!==root || !p.matches(c.item))return null;
         const cards=[...p.querySelectorAll(c.card)];
+        const days=[...p.querySelectorAll(c.day)];
+        // Observed first item of a day contains its separator BEFORE the first
+        // card. A separator inside a continuation or after a card is a break.
+        if(days.length && (days.length!==1 || cards.length!==1 || !cards[0].matches(c.first) ||
+                !(days[0].compareDocumentPosition(cards[0]) & Node.DOCUMENT_POSITION_FOLLOWING)))return null;
         return cards.length===1 && cards[0].closest(c.item)===p && cards[0].matches(c.message)?cards[0]:null;
     };
     let start=item,owner=null;
@@ -250,7 +255,7 @@ class AuthorResolver:
             owner_key=a._copy_key(owner)
             if owner_key==key:raise ExperimentError('author_group_target_ambiguous')
             evidence=self.known_authors.get(owner_key)
-            if evidence is None or evidence[0].origin not in ('profile','message_header'):
+            if evidence is None or evidence[0].origin not in ('profile','message_header','reply_panel'):
                 self.group_unknown_reason='group_owner_author_not_confirmed_in_pass';return None
             if evidence[1]!=owner_fingerprint:raise ExperimentError('author_group_owner_changed')
             name=evidence[0].name
