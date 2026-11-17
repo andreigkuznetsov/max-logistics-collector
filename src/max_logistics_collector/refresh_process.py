@@ -20,7 +20,7 @@ def outcome(error):
     if type(error).__name__=='UIExhausted' and getattr(error,'cause',None) is not None:
         nested=outcome(error.cause)
         if nested['code'] in ('unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure',
-                              'unsupported_reactions_structure','unrecognized_body_child'):
+                              'unsupported_reactions_structure','unsupported_attachment_structure','unrecognized_body_child'):
             return nested
     text=str(error);kind=type(error).__name__
     auth=kind in ('AuthRequired','UIAuthenticationRequired') or text.startswith('manual_auth_required')
@@ -36,7 +36,7 @@ def outcome(error):
         'checkpoint_not_found_in_return_window','period_boundary_not_observed',
         'history_traversal_progress_unconfirmed','target_chat_lost','identity_card_not_visible',
         'unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure',
-        'unsupported_reactions_structure','unrecognized_body_child'}
+        'unsupported_reactions_structure','unsupported_attachment_structure','unrecognized_body_child'}
     return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else text if text in codes else kind)
 
 
