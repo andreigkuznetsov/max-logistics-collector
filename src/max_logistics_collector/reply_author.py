@@ -63,10 +63,11 @@ class ReplyAuthorResolver:
         return state
 
     def evidence(self, stage, root, selector):
-        value=root.evaluate('''(n,s)=>{const a=[...n.querySelectorAll(s)];return {
+        from .copy_evidence import FRAGMENT_JS
+        value=root.evaluate('''(n,s)=>{'''+FRAGMENT_JS+'''const a=[...n.querySelectorAll(s)];return {
           selector:s,count:a.length,matches:a.slice(0,8).map(e=>({tag:e.tagName,
           attributes:Object.fromEntries([...e.attributes].map(a=>[a.name,a.value])),
-          html:e.outerHTML.slice(0,4000)}))};}''',selector)
+          html:e.outerHTML.slice(0,4000)})),context:a.length?null:fragment(n,4000)};}''',selector)
         self.save(stage+'.json',value)
         return value
 

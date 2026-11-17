@@ -42,7 +42,8 @@ def enrich_authors(adapter, observations):
                                   save=lambda value: adapter._event('author_navigation', report=value))
         navigator.open_message(link, text, expected_time=expected)
         adapter.deadline = deadline
-        resolver = ReplyAuthorResolver(adapter)
+        resolver = ReplyAuthorResolver(adapter, save=lambda name, value, mid=o.key.source_message_id:
+            adapter._event('author_lookup_evidence', source_message_id=mid, evidence_stage=name, detail=value))
 
         def current():
             node = resolver.find(o.key, text, allow_scroll=False, expected_time=expected)

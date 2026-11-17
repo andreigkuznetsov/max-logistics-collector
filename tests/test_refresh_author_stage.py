@@ -44,6 +44,32 @@ def test_no_reply_name_keeps_unknown_and_clears_own_panel(page,tmp_path,monkeypa
     result=list(enrich_authors(a,values[:1]))
     assert len(result)==1 and result[0].observations[0].author is None
     ReplyAuthorResolver(a).safe()
+    events=[json.loads(s) for s in (tmp_path/'diagnostics/events.jsonl').read_text(encoding='utf8').splitlines()]
+    evidence=[e for e in events if e.get('stage')=='author_lookup_evidence' and e['evidence_stage']=='reply-button.json']
+    assert evidence and evidence[-1]['source_message_id']=='GROUP-A1'
+    assert evidence[-1]['detail']['count']==1 and evidence[-1]['detail']['matches'][0]['html']
+
+
+def test_missing_reply_button_keeps_count_and_sanitized_zero_match_context(page,tmp_path,monkeypatch):
+    import time
+    from max_logistics_collector import ui_recovery
+    a,b,values=local(page,tmp_path)
+    page.locator('[data-id="GROUP-A1"] .messageControls').evaluate('n=>n.innerHTML=""')
+    page.locator('[data-id="GROUP-A1"] .avatarImage').evaluate('n=>n.setAttribute("src","https://private.invalid/?token=secret")')
+    monkeypatch.setattr('max_logistics_collector.refresh_authors.ChatNavigator.open_message',lambda *args,**kw:None)
+    original=ui_recovery.run_ui
+    def bounded(adapter,name,*args,**kwargs):
+        if name=='reply_open':kwargs['deadline']=min(adapter.deadline,time.monotonic()+.5)
+        return original(adapter,name,*args,**kwargs)
+    monkeypatch.setattr(ui_recovery,'run_ui',bounded)
+    result=list(enrich_authors(a,values[:1]))
+    assert result and result[0].observations[0].author is None
+    events=[json.loads(s) for s in (tmp_path/'diagnostics/events.jsonl').read_text(encoding='utf8').splitlines()]
+    evidence=[e for e in events if e.get('stage')=='author_lookup_evidence' and e['evidence_stage']=='reply-button.json']
+    assert evidence and all(e['detail']['count']==0 and e['detail']['matches']==[] for e in evidence)
+    assert all('messageWrapper' in e['detail']['context']['html'] for e in evidence)
+    assert all('token=' not in e['detail']['context']['html'] for e in evidence)
+    assert page.evaluate('window.replyOpens')==0
 
 
 def test_cancel_before_author_action_performs_no_input(page,tmp_path,monkeypatch):

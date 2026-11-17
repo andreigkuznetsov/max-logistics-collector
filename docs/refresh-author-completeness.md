@@ -92,3 +92,11 @@ embedded day и owned Reply controls. Регрессии проверяют пр
 отдельно от ручной пользовательской приёмки. Приватные DOM/имена/ID/профили в
 репозиторий не включаются. Полнота периода и полнота авторов — разные свойства;
 author lookup не создаёт новые checked intervals.
+
+Отдельное ревью промежуточного df486ab выявило потерю detailed evidence из-за
+default no-op callback нового resolver. Исправленный caller сохраняет его через
+существующий bounded приватный author_lookup_evidence event, со стадией и точным
+source key. Для нуля совпадений evidence дополнительно сохраняет ограниченный
+санитизированный DOM контекст; credential/input/src/href атрибуты не копируются.
+Регрессии проверяют count1/HTML owned кнопки при пустом имени и count0/context
+при отсутствии Reply-кнопки. Эти артефакты не публикуются в GitHub.
