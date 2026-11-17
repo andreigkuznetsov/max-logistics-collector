@@ -63,6 +63,22 @@ OWN_STRUCTURE_JS=r'''n=>{
   return kids(c[1]).every(e=>is(e,'BUTTON','mention')&&blank(e)&&e.children.length===1&&
    is(e.children[0],'SPAN','content')&&!e.children[0].children.length);
  };
+ // Observed decorative reactions: no reaction is clicked or read as message
+ // text. Their presence alone cannot prove an empty own body.
+ const reactionsOK=e=>{
+  const boxes=kids(e);
+  if(!is(e,'DIV','reactions')||!e.classList.contains('reactions--inside')||!blank(e)||boxes.length!==1)return false;
+  const box=boxes[0],buttons=kids(box);
+  if(!is(box,'DIV','reactions')||!box.classList.contains('reactions--inside')||!blank(box)||!buttons.length)return false;
+  return buttons.every(button=>{
+   const c=kids(button);
+   if(!is(button,'BUTTON','reaction')||!blank(button)||c.length!==2||!is(c[0],'DIV','animoji')||
+      !blank(c[0])||c[0].children.length!==1||!is(c[1],'SPAN','counter')||c[1].children.length)return false;
+   const inside=c[0].children[0];
+   return inside.tagName==='DIV'&&blank(inside)&&inside.children.length===1&&
+    inside.children[0].tagName==='CANVAS'&&!inside.children[0].children.length&&blank(inside.children[0]);
+  });
+ };
  if(!n.isConnected||bodies.length!==1)return bad('own_body_not_unique');
  const b=bodies[0],box=b.getBoundingClientRect();
  if(box.width<=0||box.height<=0)return bad('own_body_not_visible');
@@ -76,6 +92,7 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(e.classList.contains('meta')){if(!metaOK(e))return bad('unsupported_meta_structure');kinds.push('meta');continue;}
   if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
   if(e.classList.contains('link')){if(!quoteOK(e))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
+  if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
   return bad('unrecognized_body_child');
  }
  if(!blank(b))return bad('own_text_outside_supported_slot');

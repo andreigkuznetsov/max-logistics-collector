@@ -15,6 +15,8 @@ def stop_text(result):
         'unsupported_quote_structure':'Не удалось прочитать структуру цитаты в сообщении.',
         'unsupported_media_structure':'Не удалось прочитать структуру вложения.',
         'unsupported_meta_structure':'Не удалось достоверно прочитать время сообщения.',
+        'unsupported_reactions_structure':'Не удалось обработать блок реакций.',
+        'unrecognized_body_child':'Не удалось обработать содержимое карточки сообщения.',
         'authorization_required':'Нужен вход в MAX.',
         'UIExhausted':'Не удалось достоверно прочитать карточку сообщения.',
         'time_limit':'Истекло время чтения.',
