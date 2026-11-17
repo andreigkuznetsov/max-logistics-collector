@@ -42,6 +42,7 @@ class RefreshResult:
     source_notice: str | None = None
     observed_end_at: str | None = None
     diagnostics_saved: bool | None = None
+    stop_reason: str | None = None
 
 
 class MessageTotals:
@@ -173,7 +174,8 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
                 coverage = 'complete' if status == 'success' else 'partial' if checked else 'unknown'
                 reason = json.dumps(dict(format=MARKER, mode=mode, zone=ZONE_NAME, result=status,
                     checked=[(a.isoformat(), b.isoformat()) for a, b in checked], counts=counts, errors=errors,
-                    coverage_basis=getattr(source,'coverage_basis',None),observed_end_at=getattr(source,'observed_end_at',None)), ensure_ascii=False)
+                    coverage_basis=getattr(source,'coverage_basis',None),observed_end_at=getattr(source,'observed_end_at',None),
+                    stop_reason=getattr(source,'stop_reason',None)), ensure_ascii=False)
                 report('Завершение и проверка сохранённого результата')
                 finished = collection.finish_run(run_id, 'succeeded' if status in ('success', 'incomplete') else 'failed',
                     coverage, reason, None if status in ('success', 'incomplete') else 'refresh_' + status)
@@ -183,7 +185,7 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
                                  len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts(),categories,
                                  getattr(source,'coverage_basis',None),getattr(source,'notice',None),getattr(source,'observed_end_at',None),
-                                 getattr(source,'diagnostics_saved',None))
+                                 getattr(source,'diagnostics_saved',None),getattr(source,'stop_reason',None))
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup)
     except Exception:

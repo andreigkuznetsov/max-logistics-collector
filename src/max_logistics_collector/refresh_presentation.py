@@ -7,6 +7,38 @@ RED = 'color:#b42318'
 OUTCOMES = dict(success='Обновление завершено', incomplete='Обновление выполнено частично',
                 cancelled='Обновление отменено', error='Обновление завершилось с ошибкой')
 
+MAX_HISTORY_HELP='Проверяется доступная через интерфейс история MAX. Сообщения, которые MAX не предоставил интерфейсу, не гарантируются.'
+
+
+def stop_text(result):
+    return {
+        'unsupported_quote_structure':'Не удалось прочитать структуру цитаты в сообщении.',
+        'unsupported_media_structure':'Не удалось прочитать структуру вложения.',
+        'unsupported_meta_structure':'Не удалось достоверно прочитать время сообщения.',
+        'authorization_required':'Требуется вход в MAX.',
+        'UIExhausted':'Не удалось достоверно прочитать карточку сообщения.',
+        'time_limit':'Истекло время чтения.',
+        'refresh_deadline':'Истекло время чтения.',
+        'scroll_limit':'Достигнут предел прокруток.',
+        'copy_limit':'Достигнут предел копирования ссылок.',
+        'unique_limit':'Достигнут предел сообщений.',
+        'history_item_gap':'Не подтверждена непрерывность истории.',
+        'window_overlap_missing':'Не подтверждено перекрытие участков истории.',
+        'period_boundary_not_observed':'Не достигнута подтверждённая граница периода.',
+        'reading_not_advancing':'Не удалось продолжить чтение истории.',
+    }.get(result.stop_reason,'Не удалось подтвердить завершение чтения.')
+
+
+def technical_lines(result):
+    lines=[]
+    if result.stop_reason:lines.append('Код остановки: '+result.stop_reason)
+    if result.source_notice and not any(result.source_notice in e for e in result.errors):lines.append(result.source_notice)
+    lines.extend(result.errors)
+    if result.checked:lines.append('Подтверждённые непрерывные участки: '+'; '.join(date_text(p) for p in result.checked))
+    if result.diagnostics_saved is False:lines.append('Сохранение диагностических материалов не подтверждено.')
+    elif result.diagnostics_saved:lines.append('Диагностические материалы операции сохранены.')
+    return list(dict.fromkeys(lines))
+
 
 def dates(interval):
     """Inclusive touched dates of a precise half-open interval."""
@@ -115,10 +147,15 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
         return [backup_notice(backup_state,stage=result.backup_failure,saved=saved)]
     if result.requested is not None and result.backup_failure and result.run_id is None:
         return [backup_notice(backup_state,stage=result.backup_failure,saved=saved),*stats,'Обновление сообщений не запускалось.']
+    if result.status=='incomplete' and result.requested is not None:
+        lines=[OUTCOMES['incomplete'],'Выбранный период: '+date_text((result.requested.requested_from,result.requested.requested_to)),
+            'Проверены не все сообщения. Прочитанные сообщения сохранены.' if saved else
+            'Проверены не все сообщения. Сохранение результата не подтверждено.',*stats,
+            'Причина остановки: '+stop_text(result)]
+        if notice:lines.append(notice)
+        return lines
     lines=[OUTCOMES[result.status]]
     if result.source_notice:lines.append(result.source_notice)
-    if result.coverage_basis=='available_ui_history':
-        lines.append('Проверяется доступная через интерфейс история MAX. Сообщения, которые MAX не предоставил интерфейсу, не гарантируются.')
     lines.extend(stats)
     if result.requested is None:
         lines.append('Служебная операция завершена. Сведения о сохранённых проверках обновлены.' if result.status=='success'

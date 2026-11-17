@@ -67,6 +67,7 @@ def test_hang_after_commit_replays_overlap_without_duplicate_version(tmp_path):
     s=source(tmp_path,fault('after'));w=prepare_workspace(tmp_path/'data')
     r=execute(w,s,PERIOD)
     assert r.status=='success' and r.messages_read==1 and len(attempts(s))==2
+    assert r.stop_reason is None
     assert r.message_counts=={'inserted':1}
     with sqlite3.connect((w/'messages.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
         key=db.execute("SELECT id FROM messages WHERE source_message_id='FAULT-A'").fetchone()[0]

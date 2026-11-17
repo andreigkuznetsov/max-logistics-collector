@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 
 from .refresh_state import ZONE, ZONE_NAME, selected_period
-from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines, backup_notice
+from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines, backup_notice, technical_lines, MAX_HISTORY_HELP
 from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
@@ -18,7 +18,7 @@ def _screen_offset(frame,available):
 def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None,can_start=True):
     from PySide6.QtCore import QDate,QTimer,Qt,QPoint
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
-        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy)
+        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy,QMessageBox)
     class Dialog(QDialog):
         busy=False
         cancel_event=None
@@ -58,6 +58,9 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     row.addWidget(left_label);row.addWidget(start);row.addWidget(right_label);row.addWidget(end);row.addStretch()
     preview=label('refreshInterval');label('refreshNoExcel','Excel не создаётся')
     label('refreshTimezone',ZONE_NAME)
+    help_button=QPushButton('О полноте чтения');help_button.setObjectName('refreshCoverageHelp')
+    layout.addWidget(help_button,alignment=Qt.AlignmentFlag.AlignLeft)
+    help_button.clicked.connect(lambda:QMessageBox.information(dialog,'О полноте чтения',MAX_HISTORY_HELP))
     error=label('refreshRequestError');error.setStyleSheet(RED)
     tools=QWidget();tools.setObjectName('refreshMaintenance');tools_layout=QVBoxLayout(tools);tools_layout.setContentsMargins(0,0,0,0);layout.addWidget(tools)
     dialog.maintenance_layout=tools_layout
@@ -66,6 +69,13 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     busy_note=label('refreshBusyNote','Во время обновления справочники, ручные решения и Excel временно недоступны.');busy_note.hide()
     result=QPlainTextEdit();result.setObjectName('refreshResult');result.setReadOnly(True)
     result.setMinimumHeight(140);layout.addWidget(result);result.hide()
+    details_button=QPushButton('Техническая диагностика');details_button.setObjectName('refreshTechnicalToggle')
+    details_button.setCheckable(True);layout.addWidget(details_button,alignment=Qt.AlignmentFlag.AlignLeft);details_button.hide()
+    details=QPlainTextEdit();details.setObjectName('refreshTechnicalDetails');details.setReadOnly(True)
+    details.setMinimumHeight(120);layout.addWidget(details);details.hide()
+    def toggle_details(checked):
+        details.setVisible(checked);QTimer.singleShot(0,lambda:fit_height(grow_only=True))
+    details_button.toggled.connect(toggle_details)
     buttons=QHBoxLayout();buttons.addStretch();outer.addLayout(buttons)
     update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);buttons.addWidget(update)
     cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
@@ -118,6 +128,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         dialog.busy=True;dialog.cancel_event=cancel_event;busy_note.show()
         context['current_result']=None
         result.clear();result.hide();dialog.counts.clear();dialog.stage.setText('Подготовка обновления')
+        details_button.setChecked(False);details_button.hide();details.clear();details.hide()
         dialog.stage.show();dialog.counts.hide();error.hide()
         cancel.setText('Отменить обновление');cancel.setEnabled(True)
         for widget in (start,end,update,gap_picker,choose,tools):widget.setEnabled(False)
@@ -137,6 +148,8 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         if not safe:result.appendPlainText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Повтор не запускался.')
         result.setStyleSheet(RED if value.status!='success' or not safe else '')
         result.show();render_history(new_runs,new_backup)
+        details.setPlainText('\n'.join(technical_lines(value)))
+        details_button.setChecked(False);details.hide();details_button.setVisible(bool(details.toPlainText()))
         QTimer.singleShot(0,lambda:fit_height(grow_only=True))
     def accept():
         render()

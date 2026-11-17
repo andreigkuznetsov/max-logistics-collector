@@ -58,7 +58,10 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
   // Quoted text stays under its explicit preview slot. A new sibling cannot
   // be silently treated as quote. Interior plain text/emoji are never parsed.
-  return !c[1].children.length; // observed plain preview; unknown nested markup stays unresolved
+  // Observed quoted mention: button.mention > span.content (plain leaf).
+  // It remains entirely in the quote preview, never own text or own author.
+  return kids(c[1]).every(e=>is(e,'BUTTON','mention')&&blank(e)&&e.children.length===1&&
+   is(e.children[0],'SPAN','content')&&!e.children[0].children.length);
  };
  if(!n.isConnected||bodies.length!==1)return bad('own_body_not_unique');
  const b=bodies[0],box=b.getBoundingClientRect();

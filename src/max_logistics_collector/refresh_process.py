@@ -15,6 +15,12 @@ from .message_refresh import Batch, RefreshCancelled
 
 
 def outcome(error):
+    # UI retries wrap the useful static parser code; keep it across IPC instead
+    # of reporting only UIExhausted. Never forward arbitrary exception text.
+    if type(error).__name__=='UIExhausted' and getattr(error,'cause',None) is not None:
+        nested=outcome(error.cause)
+        if nested['code'] in ('unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure'):
+            return nested
     text=str(error);kind=type(error).__name__
     auth=kind in ('AuthRequired','UIAuthenticationRequired') or text.startswith('manual_auth_required')
     if kind=='Error' and "Executable doesn't exist at" in text:
@@ -27,7 +33,8 @@ def outcome(error):
         'unknown_history_item','duplicate_identity_in_window','message_order_unconfirmed',
         'empty_history_without_identity_anchors','message_time_changed_between_windows',
         'checkpoint_not_found_in_return_window','period_boundary_not_observed',
-        'history_traversal_progress_unconfirmed','target_chat_lost','identity_card_not_visible'}
+        'history_traversal_progress_unconfirmed','target_chat_lost','identity_card_not_visible',
+        'unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure'}
     return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else text if text in codes else kind)
 
 
@@ -221,11 +228,13 @@ def supervised_open(source,period,cancel,progress):
     counter=RecoveryCounter();checkpoint=None;attempt=0
     source.notice=None;source.observed_end_at=None
     source.diagnostics_saved=None
+    source.stop_reason=None
     def batches():
         nonlocal checkpoint,attempt
         while True:
             if cancel.is_set():raise RefreshCancelled()
             if time.monotonic()>=deadline:
+                source.stop_reason='refresh_deadline'
                 source.notice='Истекло время обновления. Прочитанные сообщения сохранены; полнота периода не подтверждена.'
                 yield Batch(errors=(source.notice,));return
             attempt+=1
@@ -331,8 +340,10 @@ def supervised_open(source,period,cancel,progress):
                 source.diagnostics_saved=True
                 if process.is_alive():raise RuntimeError('browser_worker_not_reaped')
             if done is not None:
+                source.stop_reason=None
                 yield Batch(checked=tuple((datetime.fromisoformat(a),datetime.fromisoformat(b)) for a,b in done['checked']));return
             if cancel.is_set():raise RefreshCancelled()
+            source.stop_reason=reason
             if reason=='authorization_required':
                 source.notice='Нужен вход в MAX. Откройте браузер для авторизации и затем повторите обновление. Автоматический перезапуск не выполнялся.'
                 yield Batch(errors=(source.notice,));return

@@ -13,6 +13,9 @@ def selected_period_echo(settings,period,cancel,deadline,trace,checkpoint):
 def scenario(settings,period,cancel,deadline,trace,checkpoint):
     attempt=int(Path(settings['directory']).name.rsplit('-',1)[1])
     mode=settings['_fault_mode']
+    if mode=='quote_unavailable':
+        from max_logistics_collector.ui_recovery import UIExhausted,UIFieldUnavailable
+        raise UIExhausted('read_card',3,UIFieldUnavailable('unsupported_quote_structure'))
     if mode=='auth':raise ValueError('manual_auth_required')
     if mode=='auth_close':
         trace.emit('point','state','authorization_required',state=dict(auth_detected=True))
