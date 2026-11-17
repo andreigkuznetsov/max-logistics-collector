@@ -42,7 +42,14 @@ OWN_STRUCTURE_JS=r'''n=>{
  };
  const metaOK=e=>{
   if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
-  const div=e.children[0];return is(div,'DIV','meta')&&(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))&&blank(div)&&div.children.length===1&&is(div.children[0],'SPAN','text')&&!div.children[0].children.length;
+  const div=e.children[0];
+  if(!is(div,'DIV','meta')||!(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))||!blank(div)||div.children.length!==1||!is(div.children[0],'SPAN','text'))return false;
+  const clock=div.children[0],labels=kids(clock);
+  if(!labels.length)return true;
+  // Observed edited-clock topology. The unchanged clock parser still validates
+  // the entire raw string; this does not make metadata part of own text.
+  return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
+   !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
  };
  const quoteOK=e=>{
   if(!is(e,'DIV','link')||!blank(e)||e.children.length!==1)return false;
@@ -51,7 +58,40 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
   // Quoted text stays under its explicit preview slot. A new sibling cannot
   // be silently treated as quote. Interior plain text/emoji are never parsed.
-  return !c[1].children.length; // observed plain preview; unknown nested markup stays unresolved
+  // Observed quoted mention: button.mention > span.content (plain leaf).
+  // It remains entirely in the quote preview, never own text or own author.
+  return kids(c[1]).every(e=>is(e,'BUTTON','mention')&&blank(e)&&e.children.length===1&&
+   is(e.children[0],'SPAN','content')&&!e.children[0].children.length);
+ };
+ // Observed decorative reactions: no reaction is clicked or read as message
+ // text. Their presence alone cannot prove an empty own body.
+ const reactionsOK=e=>{
+  const boxes=kids(e);
+  if(!is(e,'DIV','reactions')||!e.classList.contains('reactions--inside')||!blank(e)||boxes.length!==1)return false;
+  const box=boxes[0],buttons=kids(box);
+  if(!is(box,'DIV','reactions')||!box.classList.contains('reactions--inside')||!blank(box)||!buttons.length)return false;
+  return buttons.every(button=>{
+   const c=kids(button);
+   if(!is(button,'BUTTON','reaction')||!blank(button)||c.length!==2||!is(c[0],'DIV','animoji')||
+      !blank(c[0])||c[0].children.length!==1||!is(c[1],'SPAN','counter')||c[1].children.length)return false;
+   const inside=c[0].children[0];
+   return inside.tagName==='DIV'&&blank(inside)&&inside.children.length===1&&
+    inside.children[0].tagName==='CANVAS'&&!inside.children[0].children.length&&blank(inside.children[0]);
+  });
+ };
+ const attachmentOK=e=>{
+  if(!is(e,'DIV','attaches')||!blank(e)||e.children.length!==1)return false;
+  const button=e.children[0],c=kids(button);
+  if(!is(button,'BUTTON','container')||!blank(button)||c.length!==3||!is(c[0],'DIV','fileIcon')||
+     !is(c[1],'DIV','title')||c[1].children.length||!is(c[2],'DIV','info')||
+     !c[2].classList.contains('info--interactive')||c[2].children.length)return false;
+  if(!blank(c[0])||c[0].children.length!==1)return false;
+  const wrapper=c[0].children[0];
+  if(!is(wrapper,'DIV','wrapper')||!blank(wrapper)||wrapper.children.length!==1)return false;
+  const svg=wrapper.children[0],parts=kids(svg);
+  return svg.localName==='svg'&&svg.namespaceURI==='http://www.w3.org/2000/svg'&&blank(svg)&&parts.length===6&&
+   parts.slice(0,5).every(p=>p.localName==='path'&&!p.children.length&&blank(p))&&
+   parts[5].localName==='text'&&!parts[5].children.length;
  };
  if(!n.isConnected||bodies.length!==1)return bad('own_body_not_unique');
  const b=bodies[0],box=b.getBoundingClientRect();
@@ -59,17 +99,19 @@ OWN_STRUCTURE_JS=r'''n=>{
  if(b.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'))return bad('own_body_loading');
  const children=kids(b),texts=children.filter(e=>e.classList.contains('text'));
  if(texts.length>1)return bad('own_text_not_unique');
- const kinds=[];let media=0,quotes=0;
+ const kinds=[];let media=0,quotes=0,attachments=0;
  for(const e of children){
   if(e.classList.contains('text')){kinds.push('own_text');continue;}
   if(e.classList.contains('header')){if(!headerOK(e))return bad('unsupported_header_structure');kinds.push('header');continue;}
   if(e.classList.contains('meta')){if(!metaOK(e))return bad('unsupported_meta_structure');kinds.push('meta');continue;}
   if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
   if(e.classList.contains('link')){if(!quoteOK(e))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
+  if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
+  if(e.classList.contains('attaches')){if(!attachmentOK(e))return bad('unsupported_attachment_structure');attachments++;kinds.push('attachment');continue;}
   return bad('unrecognized_body_child');
  }
  if(!blank(b))return bad('own_text_outside_supported_slot');
- if(!texts.length&&!media&&!quotes)return bad('own_body_content_unconfirmed');
+ if(!texts.length&&!media&&!quotes&&!attachments)return bad('own_body_content_unconfirmed');
  if(texts.some(e=>e.querySelector('.link,.mark,.meta,.header')))return bad('technical_or_quote_inside_own_slot');
  return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,kinds};
 }'''

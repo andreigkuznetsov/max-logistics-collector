@@ -314,9 +314,11 @@ class BrowserAdapter:
     def _clock_failure(self,node,error,*,stage,raw,count,day=None,day_raw=None,rule):
         if self.diagnostics is None:return
         try:
-            self.diagnostics.clock_failure(stage=stage,selector=self.contract.clock,raw=raw,count=count,
-                context={'day':day.isoformat() if day else None,'day_raw':day_raw,
-                         'ui_offset':str(self.offset),'ui_zone':self.ui_zone},rule=rule,node=node)
+            from .diagnostic_trace import failure_scope
+            with failure_scope(self.diagnostics,error):
+                self.diagnostics.clock_failure(stage=stage,selector=self.contract.clock,raw=raw,count=count,
+                    context={'day':day.isoformat() if day else None,'day_raw':day_raw,
+                             'ui_offset':str(self.offset),'ui_zone':self.ui_zone},rule=rule,node=node)
         except BaseException as diagnostic_error:
             # Preserve the parser/source exception even if the disk or DOM fails.
             error.add_note('private_clock_diagnostics_failed: '+type(diagnostic_error).__name__)
@@ -807,17 +809,19 @@ class BrowserAdapter:
             if self.link_handler is not None:self.link_handler.copied(node,key)
             return key
         except BaseException as error:
-            error.copy_failure_stage=stage
-            if self.recovery_enabled:
-                error.copy_owned_input=False
-                error.copy_input_completed=False
-                if interaction is not None:
-                    try:
-                        error.copy_owned_input=interaction.evaluate('s=>s.inputStarted')
-                        error.copy_input_completed=interaction.evaluate('s=>s.inputCompleted')
-                    except BaseException as auxiliary:error.add_note('input_state_unavailable: '+type(auxiliary).__name__)
-            if self.diagnostics is not None:
-                self.diagnostics.failure(stage, error, self.page, timeline, node)
+            from .diagnostic_trace import failure_scope
+            with failure_scope(self.diagnostics,error):
+                error.copy_failure_stage=stage
+                if self.recovery_enabled:
+                    error.copy_owned_input=False
+                    error.copy_input_completed=False
+                    if interaction is not None:
+                        try:
+                            error.copy_owned_input=interaction.evaluate('s=>s.inputStarted')
+                            error.copy_input_completed=interaction.evaluate('s=>s.inputCompleted')
+                        except BaseException as auxiliary:error.add_note('input_state_unavailable: '+type(auxiliary).__name__)
+                if self.diagnostics is not None:
+                    self.diagnostics.failure(stage, error, self.page, timeline, node)
             raise
         finally:
             original=sys.exception();cleanup_errors=[]
@@ -911,23 +915,31 @@ class BrowserAdapter:
         else:self.newest_stop='window_limit_not_newest_proof'
 
     def _confirm_message_reading(self,node,key,fields,day,day_raw):
-        if self._fields(node,day=day,day_raw=day_raw)!=fields or self._day_for(node)!=day:
+        after=self._fields(node,day=day,day_raw=day_raw)
+        after_day=self._day_for(node)
+        if after!=fields or after_day!=day:
             if self.recovery_enabled:
                 from .ui_recovery import UITargetLost
-                raise UITargetLost('copy_link_reading_changed',1)
+                error=UITargetLost('copy_link_reading_changed',1)
+                from .diagnostic_trace import failure_scope
+                with failure_scope(self.diagnostics,error):
+                    self._event('copy_reading_changed',text_changed=after[0]!=fields[0],
+                        author_changed=after[1]!=fields[1],clock_changed=after[2]!=fields[2],
+                        day_before=day.isoformat(),day_after=after_day.isoformat())
+                raise error
             raise ExperimentError('message_changed_during_link_copy')
         return fields
 
     def read_pass(self, number, *, prepare_newest=True):
         from playwright.sync_api import TimeoutError as BrowserTimeout
-        from .author_resolution import AuthorResolver
+        from .author_resolution import AuthorResolver,GroupAuthorContract
         c = self.contract
         self.page.set_default_timeout(c.timeout_ms)
         timeline = self._timeline()
         if type(prepare_newest) is not bool:raise ExperimentError('invalid_newest_preparation_flag')
         if prepare_newest:self._seek_newest(timeline)
         seen = {}; seen_fields = {}; author_evidence = {}
-        quiet=0
+        quiet=0;unconfirmed_rescans=0
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
             previous_count=len(seen)
@@ -937,14 +949,20 @@ class BrowserAdapter:
                 self._budget()
                 self._event('read_window',pass_number=number,window=step)
                 timeline=self._timeline()
+                before_window=getattr(self,'before_window',None)
+                if before_window:before_window(timeline)
                 batch_text=timeline.inner_text()
-                day=None;day_raw=None;oldest=None;window_keys=[];card_count=0;outside=0;window_stable=False;stop=None
+                day=None;day_raw=None;oldest=None;window_keys=[];window_entries=[];card_count=0;outside=0;window_stable=False;stop=None
+                facts_reader=getattr(self,'window_facts',None)
+                facts_before=facts_reader(timeline) if facts_reader else None
                 root=timeline.element_handle()
                 try:nodes=root.query_selector_all(f'{c.day}, {c.message}')
                 finally:root.dispose()
                 if not nodes:raise ExperimentError('empty_timeline_or_dom_changed')
                 try:
-                    for node in nodes:
+                    select_window=getattr(self,'window_selection',None)
+                    selection=select_window(nodes) if select_window is not None else None
+                    for ordinal,node in enumerate(nodes):
                         self._budget()
                         if node.evaluate('(node, selector) => node.matches(selector)',c.day):
                             day_raw=node.inner_text()
@@ -953,6 +971,8 @@ class BrowserAdapter:
                             continue
                         if day is None:raise ExperimentError('day_separator_required')
                         card_count+=1
+                        if selection is not None and ordinal not in selection:
+                            outside+=1;continue
                         if not prepare_newest and (day<self.period.requested_from.astimezone(self.offset).date()
                                 or day>self.period.requested_to.astimezone(self.offset).date()):
                             outside+=1;continue  # Cached remote days are not an addressed extraction target.
@@ -977,21 +997,41 @@ class BrowserAdapter:
                             key=self._copy_key(node)
                             fields=self._confirm_message_reading(node,key,fields,day,day_raw)
                         except Exception as error:
+                            # A fresh identity was copied, but its fields/day
+                            # did not survive the input boundary. Accept NONE of
+                            # that reading. The observed-history path can discard
+                            # all handles and enumerate a new window, retaining
+                            # its normal fresh-ID/overlap/final atomic validation.
+                            if (getattr(self,'period_evidence',False) and self.link_handler is None and self.window_observer is not None and getattr(self,'window_committer',None) is not None and
+                                    type(error).__name__=='UITargetLost' and
+                                    getattr(error,'operation',None)=='copy_link_reading_changed'):
+                                unconfirmed_rescans+=1
+                                if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading') from error
+                                self._event('read_window_rescan',reason='copy_link_reading_changed',number=unconfirmed_rescans)
+                                rescan=True;break
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
                             if self.recovery_enabled and not node.evaluate('n=>n.isConnected'):
                                 self.link_handler.quarantine_new_nodes(nodes)
                             continue
                         if self.link_handler is not None:self.link_handler.accepted(node,key)
                         window_keys.append(key)
+                        window_entries.append(dict(key=key.source_message_id,instant=instant.isoformat()))
+                        identity_observer=getattr(self,'identity_observer',None)
+                        if identity_observer:identity_observer(key)
                         fingerprint=(fields[0],fields[2],day)
                         if resolver is not None and key in seen:
                             if fingerprint!=seen_fields[key]:raise ExperimentError('message_changed_inside_pass')
                             old_name=json.loads(seen[key]).get('author')
                             if fields[1] and old_name and fields[1]!=old_name['name']:
                                 raise ExperimentError('author_changed_inside_pass')
-                            continue
+                            if old_name is not None or not isinstance(self.author_contract,GroupAuthorContract):continue
                         author=AuthorReading(fields[1],'message_header') if fields[1] and fields[1].strip() else None
-                        if resolver is not None and (author is None or self.author_contract.verify_headers):
+                        needs_author=getattr(self,'observation_author_needed',lambda instant:True)(instant)
+                        if resolver is not None and not needs_author:
+                            if author is not None:resolver.record(key,'message_header')
+                        elif resolver is not None and isinstance(self.author_contract,GroupAuthorContract):
+                            author=resolver.resolve_group(node,key,fingerprint,author)
+                        elif resolver is not None and (author is None or self.author_contract.verify_headers):
                             # Dispose ALL old-window handles before any profile
                             # input, including the current one. Only plain key /
                             # field/date values cross that UI boundary.
@@ -1003,8 +1043,14 @@ class BrowserAdapter:
                             resolver.record(key,'message_header')
                         observation=MessageObservation(key,self.clock(),fields[0],author,reading)
                         if key in seen:
-                            if seen[key]!=observation.payload():raise ExperimentError('message_changed_inside_pass')
-                            continue
+                            if seen[key]==observation.payload():continue
+                            old=json.loads(seen[key]);new=json.loads(observation.payload())
+                            # A later overlapping window may finally contain the
+                            # owner header. Only proven unknown -> known author
+                            # enrichment is allowed; all other fields stay exact.
+                            if (not isinstance(self.author_contract,GroupAuthorContract) or old['author'] is not None or
+                                    new['author'] is None or {k:v for k,v in old.items() if k!='author'}!={k:v for k,v in new.items() if k!='author'}):
+                                raise ExperimentError('message_changed_inside_pass')
                         seen[key]=observation.payload();seen_fields[key]=fingerprint
                         self.keys.add(key)
                         if author is not None:author_evidence[key]=(author,fingerprint)
@@ -1014,11 +1060,19 @@ class BrowserAdapter:
                         def stable():
                             return timeline.evaluate('''(root,v)=>{
                                 const current=[...root.querySelectorAll(v.selector)];
-                                return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i]);
-                            }''',{'selector':f'{c.day}, {c.message}','nodes':nodes}) and timeline.inner_text()==batch_text
+                                return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i])&&root.innerText===v.text;
+                            }''',{'selector':f'{c.day}, {c.message}','nodes':nodes,'text':batch_text})
                         window_stable=stable()
-                        stop=self.window_observer({'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable})
-                        window_stable=window_stable and stable()
+                        window_value={'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable,
+                            'entries':window_entries,'facts_before':facts_before,'facts_after':facts_reader(timeline) if facts_reader else None}
+                        stop=self.window_observer(window_value)
+                        if stop=='rescan_window':window_stable=False
+                        validator=getattr(self,'window_validator',None)
+                        if window_stable and validator is not None:
+                            final=validator(timeline,nodes,batch_text,window_value['facts_after'])
+                            window_stable=bool(final['valid'])
+                            if window_stable:stop=self.window_committer(window_value,final)
+                        else:window_stable=window_stable and stable()
                 finally:
                     for node in nodes:node.dispose()
                 if self.window_observer is not None:
@@ -1028,6 +1082,7 @@ class BrowserAdapter:
                         if not isinstance(stop,str) or not stop:raise ExperimentError('invalid_window_stop')
                         self.pass_stops[number]=stop
                         return
+                if self.window_observer is None or window_value.get('proof_committed',False):unconfirmed_rescans=0
                 if len(seen)>previous_count:quiet=0
             if oldest is not None and oldest<self.period.requested_from.astimezone(self.offset).date():
                 self.pass_stops[number]='older_day_guide_reached'

@@ -27,12 +27,20 @@ def shortcut(root,python,label):
                    check=True,creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_refresh_source=None):
+def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_refresh_source=None,browser_workspace=None,browsers_path=None):
     repo=Path(repo).resolve(strict=True);source_workspace=Path(source_workspace).resolve(strict=True)
     output=Path(output).absolute();python=Path(python).resolve(strict=True)
+    if browsers_path is not None:browsers_path=Path(browsers_path).resolve(strict=True)
     if sys.platform!='win32':raise ValueError('Ярлык демо подготавливается на Windows')
     if output.exists():raise FileExistsError('Новое демо не перезаписывает существующую папку')
     refresh=None
+    if browser_workspace is not None and synthetic_refresh_source is not None:
+        raise ValueError('Выберите один явный источник обновления')
+    if browser_workspace is not None:
+        sys.path.insert(0,str(repo/'src'))
+        from max_logistics_collector.history_probe import workspace_path,load_probe_config
+        browser_workspace=workspace_path(Path(browser_workspace).resolve(strict=True))
+        load_probe_config(browser_workspace)
     if synthetic_refresh_source is not None:
         refresh=json.loads(Path(synthetic_refresh_source).read_text(encoding='utf8'))
         if refresh.get('format') not in (1,2) or refresh.get('kind')!='synthetic' or not refresh.get('chat_id'):
@@ -54,10 +62,15 @@ def prepare_demo(repo,source_workspace,output,python,*,registry=None,synthetic_r
     private_directory(output,exclusive=True)
     manifest=_export_issued(repo,output/'runtime',identity)
     create_copy(source_workspace/'messages.sqlite3',output/'saved')
+    if browser_workspace is not None:
+        from max_logistics_collector.refresh_setup import configure
+        configure(output/'saved',browser_workspace)
     if refresh is not None:
         (output/'saved/refresh-source.json').write_text(json.dumps(refresh,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     label=PRODUCT_NAME+' - '+manifest['version']+' - сборка '+manifest['build']
     manifest['demo_label']=('Демо - Синтетическое обновление - ' if refresh is not None else 'Демо - ')+PRODUCT_NAME
+    manifest['max_refresh_enabled']=browser_workspace is not None
+    if browsers_path is not None:manifest['browsers_path']=str(browsers_path)
     if refresh is not None:
         label='Синтетическое обновление - '+label
     (output/'runtime-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
@@ -79,8 +92,10 @@ def main(argv=None):
     parser.add_argument('--python',type=Path,default=Path(sys.executable))
     parser.add_argument('--build-registry',type=Path)
     parser.add_argument('--synthetic-refresh-source',type=Path)
+    parser.add_argument('--browser-workspace',type=Path,help='Явная отдельная тестовая копия профиля для живого GUI-обновления')
+    parser.add_argument('--browsers-path',type=Path,help='Явный установленный кэш Playwright для демо и дочерних процессов')
     args=parser.parse_args(argv)
-    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry,synthetic_refresh_source=args.synthetic_refresh_source),ensure_ascii=False))
+    print(json.dumps(prepare_demo(args.repo,args.source_workspace,args.output,args.python,registry=args.build_registry,synthetic_refresh_source=args.synthetic_refresh_source,browser_workspace=args.browser_workspace,browsers_path=args.browsers_path),ensure_ascii=False))
     return 0
 
 

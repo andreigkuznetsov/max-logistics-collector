@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 
 from .refresh_state import ZONE, ZONE_NAME, selected_period
-from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines, backup_notice
+from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines, backup_notice, technical_lines, MAX_HISTORY_HELP
 from .desktop_style import CONTROL_STYLE
 from .storage.errors import ValidationError
 
@@ -18,7 +18,7 @@ def _screen_offset(frame,available):
 def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_state=None,on_start=None,can_start=True):
     from PySide6.QtCore import QDate,QTimer,Qt,QPoint
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
-        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy)
+        QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy,QMessageBox)
     class Dialog(QDialog):
         busy=False
         cancel_event=None
@@ -58,6 +58,9 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     row.addWidget(left_label);row.addWidget(start);row.addWidget(right_label);row.addWidget(end);row.addStretch()
     preview=label('refreshInterval');label('refreshNoExcel','Excel не создаётся')
     label('refreshTimezone',ZONE_NAME)
+    help_button=QPushButton('О полноте чтения');help_button.setObjectName('refreshCoverageHelp')
+    layout.addWidget(help_button,alignment=Qt.AlignmentFlag.AlignLeft)
+    help_button.clicked.connect(lambda:QMessageBox.information(dialog,'О полноте чтения',MAX_HISTORY_HELP))
     error=label('refreshRequestError');error.setStyleSheet(RED)
     tools=QWidget();tools.setObjectName('refreshMaintenance');tools_layout=QVBoxLayout(tools);tools_layout.setContentsMargins(0,0,0,0);layout.addWidget(tools)
     dialog.maintenance_layout=tools_layout
@@ -66,6 +69,13 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     busy_note=label('refreshBusyNote','Во время обновления справочники, ручные решения и Excel временно недоступны.');busy_note.hide()
     result=QPlainTextEdit();result.setObjectName('refreshResult');result.setReadOnly(True)
     result.setMinimumHeight(140);layout.addWidget(result);result.hide()
+    details_button=QPushButton('Техническая диагностика');details_button.setObjectName('refreshTechnicalToggle')
+    details_button.setCheckable(True);layout.addWidget(details_button,alignment=Qt.AlignmentFlag.AlignLeft);details_button.hide()
+    details=QPlainTextEdit();details.setObjectName('refreshTechnicalDetails');details.setReadOnly(True)
+    details.setMinimumHeight(120);layout.addWidget(details);details.hide()
+    def toggle_details(checked):
+        details.setVisible(checked);QTimer.singleShot(0,lambda:fit_height(grow_only=True))
+    details_button.toggled.connect(toggle_details)
     buttons=QHBoxLayout();buttons.addStretch();outer.addLayout(buttons)
     update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);buttons.addWidget(update)
     cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
@@ -74,7 +84,8 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
     def render():
         current=clock().astimezone(ZONE).date()
-        for editor in (start,end):editor.setMaximumDate(QDate(current.year,current.month,current.day))
+        for editor in (start,end):
+            editor.setMaximumDate(QDate(current.year,current.month,current.day))
         if dialog.busy:return
         try:
             plan()
@@ -89,7 +100,9 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
                     error.setText(backup_notice(backup,reading_complete=context['backup_reading_complete']))
                 else:error.clear()
         except (ValueError,ValidationError,OverflowError):
-            error.setText('Проверьте порядок дат сообщений. Будущие даты недоступны.');preview.clear();update.setEnabled(False)
+            error.setText('Дата начала позже даты окончания. Исправьте период сообщений.'
+                if start.date()>end.date() else 'Проверьте даты сообщений. Будущие даты недоступны.')
+            preview.clear();update.setEnabled(False)
         error.setVisible(bool(error.text()))
     def render_gap():
         index=gap_picker.currentIndex()
@@ -115,6 +128,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         dialog.busy=True;dialog.cancel_event=cancel_event;busy_note.show()
         context['current_result']=None
         result.clear();result.hide();dialog.counts.clear();dialog.stage.setText('Подготовка обновления')
+        details_button.setChecked(False);details_button.hide();details.clear();details.hide()
         dialog.stage.show();dialog.counts.hide();error.hide()
         cancel.setText('Отменить обновление');cancel.setEnabled(True)
         for widget in (start,end,update,gap_picker,choose,tools):widget.setEnabled(False)
@@ -134,6 +148,8 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         if not safe:result.appendPlainText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Повтор не запускался.')
         result.setStyleSheet(RED if value.status!='success' or not safe else '')
         result.show();render_history(new_runs,new_backup)
+        details.setPlainText('\n'.join(technical_lines(value)))
+        details_button.setChecked(False);details.hide();details_button.setVisible(bool(details.toPlainText()))
         QTimer.singleShot(0,lambda:fit_height(grow_only=True))
     def accept():
         render()
@@ -163,8 +179,10 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
 
 
 def start_job(parent,operation,finished,*,dialog):
-    from PySide6.QtCore import QObject,QThread,Signal,Slot
+    from PySide6.QtCore import QObject,QThread,Signal,Slot,Qt
     from .message_refresh import RefreshResult
+    if QThread.currentThread()!=parent.thread() or dialog.thread()!=parent.thread():
+        raise RuntimeError('refresh_job_requires_gui_thread')
     cancel=Event();dialog.begin(cancel)
     class Job(QObject):
         progress=Signal(object)
@@ -175,12 +193,25 @@ def start_job(parent,operation,finished,*,dialog):
             except Exception:result=RefreshResult('error',None,errors=('Операция не завершена. Проверьте сохранённое состояние.',))
             self.done.emit(result)
     thread=QThread(parent);job=Job();job.moveToThread(thread);holder={}
-    job.progress.connect(dialog.progress)
-    def result(value):holder['result']=value;thread.quit()
-    job.done.connect(result);job.done.connect(job.deleteLater);thread.started.connect(job.run)
-    def complete():
-        finished(holder['result']);thread.deleteLater()
-    thread.finished.connect(complete)
+    class Delivery(QObject):
+        # Plain Python callbacks follow the sender's affinity in PySide. Bind
+        # every GUI delivery to a GUI-owned QObject slot, explicitly queued.
+        @Slot(object)
+        def progress(self,value):dialog.progress(value)
+        @Slot(object)
+        def result(self,value):holder['result']=value;thread.quit()
+        @Slot()
+        def complete(self):
+            try:finished(holder['result'])
+            finally:
+                thread.deleteLater()
+                if getattr(parent,'_refresh_delivery',None) is self:parent._refresh_delivery=None
+                self.deleteLater()
+    delivery=Delivery(parent);parent._refresh_delivery=delivery
+    job.progress.connect(delivery.progress,Qt.ConnectionType.QueuedConnection)
+    job.done.connect(delivery.result,Qt.ConnectionType.QueuedConnection)
+    job.done.connect(job.deleteLater);thread.started.connect(job.run)
+    thread.finished.connect(delivery.complete,Qt.ConnectionType.QueuedConnection)
     parent._refresh_job=(thread,job,dialog,cancel)
     dialog.show();thread.start()
     return parent._refresh_job

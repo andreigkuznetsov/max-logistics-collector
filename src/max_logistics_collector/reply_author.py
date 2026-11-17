@@ -9,6 +9,16 @@ from .private_diagnostics import _AUTH_UI_JS
 from .message_text import read_message_text
 
 
+OWN_HEADER_JS='''n=>{
+  const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>!b.parentElement.closest('.bubbleContent'));
+  if(bodies.length!==1)return {name:null,reason:'own_body_not_unique',count:bodies.length};
+  const headers=[...bodies[0].querySelectorAll(':scope > .header')];
+  const names=headers.flatMap(h=>[...h.querySelectorAll('.name')].filter(x=>!x.parentElement.closest('.name')));
+  return {name:names.length===1?names[0].innerText.trim():null,count:names.length,
+    reason:names.length>1?'own_header_ambiguous':'own_header_absent',
+    matches:names.slice(0,8).map(x=>({html:x.outerHTML.slice(0,2000)}))};}'''
+
+
 @dataclass(frozen=True)
 class AuthorResult:
     author: AuthorReading | None
@@ -53,10 +63,11 @@ class ReplyAuthorResolver:
         return state
 
     def evidence(self, stage, root, selector):
-        value=root.evaluate('''(n,s)=>{const a=[...n.querySelectorAll(s)];return {
+        from .copy_evidence import FRAGMENT_JS
+        value=root.evaluate('''(n,s)=>{'''+FRAGMENT_JS+'''const a=[...n.querySelectorAll(s)];return {
           selector:s,count:a.length,matches:a.slice(0,8).map(e=>({tag:e.tagName,
           attributes:Object.fromEntries([...e.attributes].map(a=>[a.name,a.value])),
-          html:e.outerHTML.slice(0,4000)}))};}''',selector)
+          html:e.outerHTML.slice(0,4000)})),context:a.length?null:fragment(n,4000)};}''',selector)
         self.save(stage+'.json',value)
         return value
 
@@ -254,14 +265,7 @@ class ReplyAuthorResolver:
 
     def own_header(self,node):
         # Nested .name wrappers count once; quote bubble headers never qualify.
-        value=node.evaluate('''n=>{
-          const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>!b.parentElement.closest('.bubbleContent'));
-          if(bodies.length!==1)return {name:null,reason:'own_body_not_unique',count:bodies.length};
-          const headers=[...bodies[0].querySelectorAll(':scope > .header')];
-          const names=headers.flatMap(h=>[...h.querySelectorAll('.name')].filter(x=>!x.parentElement.closest('.name')));
-          return {name:names.length===1?names[0].innerText.trim():null,count:names.length,
-            reason:names.length>1?'own_header_ambiguous':'own_header_absent',
-            matches:names.slice(0,8).map(x=>({html:x.outerHTML.slice(0,2000)}))};}''')
+        value=node.evaluate(OWN_HEADER_JS)
         self.save('own-header.json',value)
         return value['name'] or None
 
@@ -453,16 +457,20 @@ class ReplyAuthorResolver:
             input_evidence.close();input_evidence=None
             # Retain only the identity witness until final full-key recheck.
             def name_probe(wait_ms=0):
-                import time
-                end=time.monotonic()+wait_ms/1000
-                while True:
-                    panel_probe()
-                    try:return read_reply(self.page,self.settings,text)
-                    except RuntimeError as error:
-                        if str(error)!='reply_name_unconfirmed':raise UIUnsafe(str(error)) from error
-                    if time.monotonic()>=end:return None
-                    self.page.wait_for_timeout(min(25,max(1,(end-time.monotonic())*1000)))
+                panel_probe()
+                try:return read_reply(self.page,self.settings,text)
+                except RuntimeError as error:
+                    if str(error)!='reply_name_unconfirmed':raise UIUnsafe(str(error)) from error
+                    # Match the original non-recovery path: an owned panel
+                    # with the exact quote but no name yields unknown. Do
+                    # not exhaust the deadline before closing our preview.
+                    return {'name':None}
             reading=run_ui(self.a,'author_read',lambda:None,name_probe,lambda error:panel_probe())
+            if reading['name'] is None:
+                self.close(panel,expected_quote=text,expected_panel=panel_identity)
+                owned=False
+                confirm_final()
+                return AuthorResult(None,'reply_name_absent')
             self.save('reply-reading.json',{'key':key.source_message_id,**reading})
             self.close(panel,expected_quote=text,expected_name=reading['name'],expected_panel=panel_identity)
             owned=False

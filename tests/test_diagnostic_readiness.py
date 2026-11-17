@@ -89,7 +89,7 @@ def test_worker_uses_startup_transition_and_only_writes_copy(tmp_path):
     original=(source/'messages.sqlite3').read_bytes()
     ready=json.dumps(html()).replace('</','<\\/') # Do not close the outer HTML script inside a JS string.
     settings['fixture_html']=SHELL+'<script>setTimeout(()=>{document.open();document.write('+ready+');document.close()},250)</script>'
-    value=supervise(settings,Limits(seconds=20,unique=2),root/'attempts/test/result.json')
+    value=supervise(settings,Limits(seconds=20,unique=2,transition_ms=100),root/'attempts/test/result.json')
     assert value['messages_read']==2 and value['coverage']=='unknown' and value['stop_reason']=='unique_limit'
     assert (source/'messages.sqlite3').read_bytes()==original
 

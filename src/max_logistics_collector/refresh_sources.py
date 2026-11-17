@@ -1,6 +1,7 @@
 """Explicit sources: synthetic demo never falls back to the live MAX adapter."""
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -84,33 +85,63 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
     from .own_text_check import own_reading
     from .reply_author import ReplyAuthorResolver
     class RefreshAdapter(SafeReplyAdapter):
+        def __init__(self,*args,**options):
+            from .author_resolution import GroupAuthorContract
+            options.setdefault('author_contract',GroupAuthorContract(
+                group_sequence='.scrollListContent',group_item='.item',group_card='.messageWrapper',
+                group_first='.messageWrapper--first',group_last='.messageWrapper--last'))
+            super().__init__(*args,**options)
         def _budget(self):
             if cancel.is_set():raise RefreshCancelled()
             return super()._budget()
         def _fields(self,node,*,day=None,day_raw=None):
             # Reuse observed direct-own-slot evidence, including captions; quoted/technical branches are never own text.
-            text,_=own_reading(node)
+            from .ui_recovery import UIFieldUnavailable
+            try:text,_=own_reading(node)
+            except UIFieldUnavailable as error:
+                if self.diagnostics is not None:
+                    try:
+                        # Reuse the bounded private fragment helper. No parser
+                        # relaxation without the actual unsupported structure.
+                        selector='.bubble > .bubbleContent > .meta' if str(error)=='unsupported_meta_structure' else '.bubble > .bubbleContent'
+                        from .diagnostic_trace import failure_scope
+                        with failure_scope(self.diagnostics,error):
+                            self.diagnostics.clock_failure(stage='own_structure',selector=selector,raw=None,count=None,
+                                context={'day':None if day is None else day.isoformat()},rule=str(error),node=node)
+                    except BaseException as diagnostic:error.add_note('own_structure_capture_failed: '+type(diagnostic).__name__)
+                raise
             author=ReplyAuthorResolver(self).own_header(node)
             return TextReading('complete',text),author,self._clock_text(node,day,day_raw)
     return RefreshAdapter(page,contract,scope,period,offset,**kwargs)
 
 
 class MaxSource:
-    label = 'MAX - настроенный профиль, полнота DOM-обхода не подтверждена'
+    label = 'MAX - проверяется доступная через интерфейс история'
+    coverage_basis = 'available_ui_history'
     def __init__(self, config):
         self.scope = RunScope('max', 'max_link', config['chat_id'])
         raw = config.get('browser_workspace')
         if not isinstance(raw, str) or not Path(raw).is_absolute():
             raise ValueError('Нужен явно выбранный существующий профиль MAX.')
         self.root = Path(raw)
+        # Legacy diagnostic_period is not an authority for a user's request.
+        # The GUI-selected period is the sole input to open()/the worker.
 
     @contextmanager
     def open(self, period, cancel, progress):
+        from .refresh_process import supervised_open
+        with supervised_open(self,period,cancel,progress) as batches:
+            yield batches
+
+    @contextmanager
+    def open_in_process(self, period, cancel, progress):
+        """Legacy inline reader test seam; ordinary GUI always uses open()."""
         # All imports/startup are lazy. No browser is opened by UI creation or Excel.
         from .history_probe import workspace_path, load_probe_config
         from .max_browser import browser_session
         from .access import session_gate
-        from .private_diagnostics import PrivateDiagnostics
+        from .reply_diagnostics import ReplyDiagnostics
+        from .refresh_diagnostic import Budget,Limits,wait_for_history,select_chat,read_existing,bounded_adapter
         from .private_files import private_directory
         from uuid import uuid4
         root = workspace_path(self.root)
@@ -119,23 +150,19 @@ class MaxSource:
             raise ValueError('refresh_profile_scope_or_zone_changed')
         directory = root / 'reports' / ('refresh-' + str(uuid4()))
         private_directory(directory, exclusive=True)
-        diagnostics = PrivateDiagnostics(directory)
-        deadline = time.monotonic() + 300
+        diagnostics = ReplyDiagnostics(directory)
+        limits=Limits();deadline=time.monotonic()+limits.seconds;budget=Budget(limits,deadline,cancel)
+        contract=replace(contract,timeout_ms=limits.operation_ms,max_scrolls=limits.scrolls)
         with session_gate(profile_dir=root, mode='maintenance', timeout=0):
             if cancel.is_set():
                 raise RefreshCancelled()
             with browser_session(root / 'browser-profile', config['chat_url'], deadline=deadline) as page:
-                adapter = make_max_adapter(page, contract, scope, period, offset, cancel=cancel,expected_title=config['chat_title'],
-                    deadline=deadline, scroll_limit=min(contract.max_scrolls, 200), diagnostics=diagnostics,
-                    require_period_guide=True, ui_zone='Europe/Moscow')
+                wait_for_history(page,contract,budget,diagnostics,config['chat_title'],allow_chat_list=True)
+                adapter=bounded_adapter(page,contract,scope,period,offset,budget=budget,diagnostics=diagnostics,title=config['chat_title'])
                 try:
+                    select_chat(adapter,budget,diagnostics)
                     adapter.preflight()
-                    def batches():
-                        for observation in adapter.read_pass(1):
-                            yield Batch((observation,))
-                        # No DOM exhaustion/time/continuity proof exists. Never promote this to complete, even when empty.
-                        yield Batch(errors=('DOM-источник не доказывает полноту периода. Подтверждённая граница не продвинута.',))
-                    yield batches()
+                    yield read_existing(adapter,budget,record=lambda value:diagnostics.event('existing_reader',detail=value))
                 except BaseException as error:
                     diagnostics.failure('message_refresh', error, page)
                     raise

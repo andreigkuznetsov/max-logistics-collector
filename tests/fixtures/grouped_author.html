@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8">
+<!-- Minimal anonymized topology from the supplied private HTML. CSS models
+     readable local cards / the known edited-clock LF, not MAX styling. -->
+<style>
+.history{height:430px;width:600px;overflow:auto}.messageWrapper{height:auto;min-height:50px}
+.image{display:block;width:60px;height:40px}.edited{display:block}
+.bubbleContent>.text{white-space:pre-wrap}[contenteditable]{width:300px;height:25px}
+</style>
+<h1 id="title">Некачественная загрузка</h1>
+<div class="history scrollListScrollable"><div class="content scrollListContent">
+ <div class="item" data-index="98"><div class="capsuleSeparator"><span class="capsule">2026-11-12</span></div></div>
+ <div class="item" data-index="99"><div class="capsuleSeparator"><span class="capsule">2026-11-13</span></div></div>
+ <div class="item" data-index="100"><div class="block">
+  <div class="messageWrapper messageWrapper--first" data-id="GROUP-A1"><div class="message"><div class="message"><div><div class="bordersWrapper"><div class="bubble"><div class="bubbleContent">
+   <div class="header"><button class="header"><span class="name"><span class="name"><span class="text">AUTHOR-A</span></span></span></button></div>
+   <div class="text">1311GOJMOI1 Synthetic loading observation</div>
+   <span class="meta"><div class="meta meta--text"><span class="text" role="button"><span class="edited">ред.</span>10:02</span></div></span>
+  </div></div></div></div></div></div></div>
+ </div></div>
+ <div class="item" data-index="101"><div class="block">
+  <div class="messageWrapper" data-id="GROUP-A2"><div class="message"><div class="message"><div><div class="bordersWrapper"><div class="bubble"><div class="bubbleContent">
+   <div class="media"><div class="grid"><button class="tile"><div class="image-placeholder"><img class="image"></div></button></div></div>
+   <span class="meta meta--bubbled"><div class="meta meta--bubbled-inside"><span class="text" role="button">10:02</span></div></span>
+  </div></div></div></div></div></div></div>
+ </div></div>
+ <div class="item" data-index="102"><div class="block">
+  <div class="messageWrapper messageWrapper--last" data-id="GROUP-A3"><div class="message"><div class="message"><div><div class="bordersWrapper"><div class="bubble"><div class="bubbleContent">
+   <div class="media"><div class="grid"><button class="tile"><div class="image-placeholder"><img class="image"></div></button></div></div>
+   <span class="meta meta--bubbled"><div class="meta meta--bubbled-inside"><span class="text" role="button">11:08</span></div></span>
+  </div></div></div></div></div></div></div>
+ </div></div>
+ <div class="item" data-index="103"><div class="block">
+  <div class="messageWrapper messageWrapper--first messageWrapper--last" data-id="GROUP-B1"><div class="message"><div class="message"><div><div class="bordersWrapper"><div class="bubble"><div class="bubbleContent">
+   <div class="header"><button class="header"><span class="name"><span class="text">AUTHOR-B</span></span></button></div>
+   <div class="text">1311GOJMOI2 Separate synthetic group</div>
+   <span class="meta"><div class="meta meta--text"><span class="text">11:09</span></div></span>
+  </div></div></div></div></div></div></div>
+ </div></div>
+</div></div>
+<div data-testid="composer"><div role="textbox" data-lexical-editor="true" contenteditable="true"><p><br></p></div></div>
+<script>
+window.syntheticClip='SYNTHETIC-OLD';window.copyCalls=0;
+Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async x=>{window.syntheticClip=x},readText:async()=>window.syntheticClip}});
+document.querySelector('.history').addEventListener('contextmenu',e=>{
+ const n=e.target.closest('.messageWrapper');if(!n)return;e.preventDefault();window.copyCalls++;
+ const b=document.createElement('button');b.textContent='Скопировать ссылку на сообщение';
+ b.onclick=async()=>{await navigator.clipboard.writeText('https://max.ru/c/SYNTHETIC-CHAT-V1/'+n.dataset.id);b.remove()};document.body.append(b);
+});
+</script>

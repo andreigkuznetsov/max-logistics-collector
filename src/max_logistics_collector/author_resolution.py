@@ -3,6 +3,21 @@ from dataclasses import dataclass
 
 from .experiment import ExperimentError
 from .storage import AuthorReading
+from .reply_author import OWN_HEADER_JS
+
+
+@dataclass(frozen=True)
+class GroupAuthorContract:
+    """Only the existing sequence proof; no avatar/profile input is enabled."""
+    group_sequence: str
+    group_item: str
+    group_card: str
+    group_first: str
+    group_last: str
+
+    def __post_init__(self):
+        if any(not isinstance(v,str) or not v.strip() for v in self.__dict__.values()):
+            raise ExperimentError('incomplete_author_group_contract')
 
 
 @dataclass(frozen=True)
@@ -58,34 +73,50 @@ def one(root,selector,*,optional=False,reason='author_element_not_unique'):
 
 
 _SEQUENCE_OWNER_JS='''(target,c)=>{
+    const ownHeader='''+OWN_HEADER_JS+''';
+    const fail=reason=>({owner:null,reason});
     const root=target.closest(c.root),item=target.closest(c.item);
-    if(!target.isConnected || !root || !item || item.parentElement!==root)return null;
+    if(!target.isConnected)return fail('group_target_detached');
+    if(!root || !item || item.parentElement!==root)return fail('group_sequence_not_confirmed');
     const cardOf=p=>{
-        if(!p || p.parentElement!==root || !p.matches(c.item) || p.querySelector(c.day))return null;
+        if(!p || p.parentElement!==root || !p.matches(c.item))return null;
         const cards=[...p.querySelectorAll(c.card)];
+        const days=[...p.querySelectorAll(c.day)];
+        // Observed first item of a day contains its separator BEFORE the first
+        // card. A separator inside a continuation or after a card is a break.
+        if(days.length && (days.length!==1 || cards.length!==1 || !cards[0].matches(c.first) ||
+                !(days[0].compareDocumentPosition(cards[0]) & Node.DOCUMENT_POSITION_FOLLOWING)))return null;
         return cards.length===1 && cards[0].closest(c.item)===p && cards[0].matches(c.message)?cards[0]:null;
     };
     let start=item,owner=null;
     for(let count=0;count<100;count++){
-        const card=cardOf(start);if(!card)return null;
+        const card=cardOf(start);if(!card)return fail('group_item_not_confirmed');
         if(card.matches(c.first)){owner=card;break;}
         const previous=start.previousElementSibling,previousCard=cardOf(previous);
-        if(!previousCard || previousCard.matches(c.last))return null;
+        if(!previousCard || previousCard.matches(c.last))return fail('group_beginning_not_loaded');
         start=previous;
     }
-    if(!owner || owner===target || (c.owner && owner!==c.owner))return null;
+    if(!owner)return fail('group_beginning_not_loaded');
+    if(owner===target)return fail('group_owner_header_unavailable');
+    if(c.owner && owner!==c.owner)return fail('group_owner_changed');
     const members=[];let previousIndex=null,ended=false;
     for(let p=start,count=0;p && count<100;p=p.nextElementSibling,count++){
         const card=cardOf(p),raw=p.getAttribute('data-index');
-        if(!card || (members.length && card.matches(c.first)) || !/^[0-9]+$/.test(raw||''))return null;
+        if(!card)return fail('group_item_not_confirmed');
+        if(members.length && card.matches(c.first))return fail('group_end_not_loaded');
+        if(!/^[0-9]+$/.test(raw||''))return fail('group_index_not_confirmed');
         const index=Number(raw);
-        if(!Number.isSafeInteger(index) || (previousIndex!==null && index!==previousIndex+1))return null;
-        const headers=c.author?[...card.querySelectorAll(c.author)]:[];
-        if(headers.length>1 || (c.name && headers.some(h=>h.innerText.trim() && h.innerText.trim()!==c.name.trim())))return null;
+        if(!Number.isSafeInteger(index) || (previousIndex!==null && index!==previousIndex+1))return fail('group_index_gap');
+        const reading=c.own_header?ownHeader(card):null;
+        const headers=!reading && c.author?[...card.querySelectorAll(c.author)]:[];
+        if(reading && (reading.reason==='own_body_not_unique' || reading.count>1 ||
+                (c.name && reading.name && reading.name!==c.name.trim())))return fail('group_header_conflict');
+        if(headers.length>1 || (c.name && headers.some(h=>h.innerText.trim() && h.innerText.trim()!==c.name.trim())))return fail('group_header_conflict');
         previousIndex=index;members.push(card);
         if(card.matches(c.last)){ended=true;break;}
     }
-    return ended && members.length>1 && members.includes(target)?owner:null;
+    if(!ended)return fail('group_end_not_loaded');
+    return members.length>1 && members.includes(target)?{owner,reason:null}:fail('group_target_not_in_group');
 }'''
 
 
@@ -209,9 +240,12 @@ class AuthorResolver:
         a=self.a;c=self.c;a._budget();self.group_unknown_reason='group_sequence_not_confirmed'
         options={'root':c.group_sequence,'item':c.group_item,'card':c.group_card,
             'message':a.contract.message,'day':a.contract.day,'first':c.group_first,
-            'last':c.group_last,'author':a.contract.author,'owner':None,'name':None}
-        proof=node.evaluate_handle(_SEQUENCE_OWNER_JS,options);owner=proof.as_element()
-        if owner is None:proof.dispose();return None
+            'last':c.group_last,'author':a.contract.author,'own_header':isinstance(c,GroupAuthorContract),'owner':None,'name':None}
+        proof=node.evaluate_handle(_SEQUENCE_OWNER_JS,options)
+        owner_handle=proof.get_property('owner');owner=owner_handle.as_element()
+        if owner is None:
+            self.group_unknown_reason=proof.evaluate('p=>p.reason')
+            owner_handle.dispose();proof.dispose();return None
         try:
             owner_day=a._day_for(owner)
             if owner_day!=a._day_for(node):
@@ -221,7 +255,7 @@ class AuthorResolver:
             owner_key=a._copy_key(owner)
             if owner_key==key:raise ExperimentError('author_group_target_ambiguous')
             evidence=self.known_authors.get(owner_key)
-            if evidence is None or evidence[0].origin not in ('profile','message_header'):
+            if evidence is None or evidence[0].origin not in ('profile','message_header','reply_panel'):
                 self.group_unknown_reason='group_owner_author_not_confirmed_in_pass';return None
             if evidence[1]!=owner_fingerprint:raise ExperimentError('author_group_owner_changed')
             name=evidence[0].name
@@ -230,17 +264,35 @@ class AuthorResolver:
                 raise ExperimentError('author_group_changed')
             current=a._fields(node)
             if (current[0],current[2],a._day_for(node))!=fingerprint:raise ExperimentError('author_group_changed')
+            # Owner-copy can move/recycle virtual cards too. A connected node
+            # with equal body/time is not the target's identity (see #73).
+            if a._copy_key(node)!=key:raise ExperimentError('author_group_target_changed')
+            current=a._fields(node)
+            if ((current[0],current[2],a._day_for(node))!=fingerprint or
+                    not owner.evaluate('n=>n.isConnected') or a._fields(owner)!=owner_fields or a._day_for(owner)!=owner_day):
+                raise ExperimentError('author_group_changed')
             options.update(owner=owner,name=name)
             after=node.evaluate_handle(_SEQUENCE_OWNER_JS,options)
+            after_owner=after.get_property('owner')
             try:
-                if after.as_element() is None:raise ExperimentError('author_group_changed')
-            finally:after.dispose()
+                if after_owner.as_element() is None:raise ExperimentError('author_group_changed')
+            finally:after_owner.dispose();after.dispose()
             a._event('author_sequence_group_evidence',pass_number=self.pass_number,
                 source_message_id=key.source_message_id,owner_source_message_id=owner_key.source_message_id,
                 owner_origin=evidence[0].origin)
             self.group_unknown_reason=None
             return name
-        finally:proof.dispose()
+        finally:owner_handle.dispose();proof.dispose()
+
+    def resolve_group(self,node,key,fingerprint,own_author):
+        """The reader has just copied this target and confirmed its fields/day."""
+        if own_author is not None:
+            self.record(key,'message_header');return own_author
+        inherited=self._group_name(node,key,fingerprint)
+        if inherited:
+            self.record(key,'group_continuation');return AuthorReading(inherited,'group_continuation')
+        self.record(key,reason=self.group_unknown_reason or 'group_sequence_not_confirmed')
+        return None
 
     def _profile_root(self):
         self.a._budget()
