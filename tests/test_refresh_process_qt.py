@@ -56,16 +56,46 @@ def test_windows_qt_stays_responsive_during_worker_hang_and_recovery(tmp_path):
     dialog.reject();parent.close();app.processEvents()
 
 
-def test_diagnostic_interval_is_visible_and_selected_without_hidden_override(tmp_path):
+def test_legacy_diagnostic_attribute_cannot_lock_user_dates_or_override_selection(tmp_path):
+    from datetime import UTC,datetime,date
+    from PySide6.QtCore import QDate
     from PySide6.QtWidgets import QLabel,QPushButton,QDateEdit
+    from max_logistics_collector.storage import RequestedPeriod
     app=QApplication.instance() or QApplication([])
     s=source(tmp_path,fault('after'));s.diagnostic_period=PERIOD
-    d=request_dialog(None,(),s);d.show();app.processEvents()
-    assert '10:00 - 12:00' in d.findChild(QLabel,'refreshDiagnosticInterval').text()
-    assert '10:00' in d.findChild(QLabel,'refreshInterval').text() and '12:00' in d.findChild(QLabel,'refreshInterval').text()
-    assert all(e.minimumDate()==e.maximumDate() for e in d.findChildren(QDateEdit))
+    now=datetime(2026,11,17,9,12,34,tzinfo=UTC)
+    d=request_dialog(None,(),s,clock=lambda:now);d.show();app.processEvents()
+    left=d.findChild(QDateEdit,'messageDateFrom');right=d.findChild(QDateEdit,'messageDateTo')
+    assert (left.date().toPython(),right.date().toPython())==(date(2026,11,8),date(2026,11,17))
+    assert d.findChild(QLabel,'refreshDiagnosticInterval') is None
+    for editor in (left,right):
+        assert editor.minimumDate()<QDate(2026,11,1)
+        assert editor.maximumDate()==editor.calendarWidget().maximumDate()==QDate(2026,11,17)
+        assert editor.calendarWidget().minimumDate()<QDate(2026,11,1)
+    left.setDate(QDate(2026,11,4));right.setDate(QDate(2026,11,7))
+    assert d.findChild(QLabel,'refreshInterval').text()=='Будут проверены сообщения с 04.11.2026 по 07.11.2026 включительно'
     d.findChild(QPushButton,'startMessageRefresh').click()
-    assert d.period==PERIOD
+    assert d.period==RequestedPeriod('2026-11-04T00:00:00+03:00','2026-11-08T00:00:00+03:00')
+    d.close();app.processEvents()
+
+
+def test_user_dates_error_and_today_cutoff_are_recomputed_at_click(tmp_path):
+    from datetime import UTC,datetime
+    from PySide6.QtCore import QDate
+    from PySide6.QtWidgets import QLabel,QPushButton,QDateEdit
+    from max_logistics_collector.storage import RequestedPeriod
+    app=QApplication.instance() or QApplication([]);s=source(tmp_path,{})
+    now=[datetime(2026,11,17,9,12,34,tzinfo=UTC)]
+    d=request_dialog(None,(),s,clock=lambda:now[0]);d.show();app.processEvents()
+    left=d.findChild(QDateEdit,'messageDateFrom');right=d.findChild(QDateEdit,'messageDateTo')
+    left.setDate(QDate(2026,11,17));right.setDate(QDate(2026,11,16))
+    button=d.findChild(QPushButton,'startMessageRefresh')
+    assert not button.isEnabled() and 'Дата начала позже даты окончания' in d.findChild(QLabel,'refreshRequestError').text()
+    button.click();assert d.period is None
+    right.setDate(QDate(2026,11,17));left.setDate(QDate(2026,11,16))
+    now[0]=datetime(2026,11,17,9,16,45,tzinfo=UTC)
+    button.click()
+    assert d.period==RequestedPeriod('2026-11-16T00:00:00+03:00',now[0])
     d.close();app.processEvents()
 
 

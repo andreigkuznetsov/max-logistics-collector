@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 from .message_refresh import Batch, RefreshCancelled
-from .storage import RunScope, MessageKey, MessageObservation, TextReading, AuthorReading, MessageTimeReading, RequestedPeriod
+from .storage import RunScope, MessageKey, MessageObservation, TextReading, AuthorReading, MessageTimeReading
 from .storage.models import _utc
 from .refresh_state import ZONE
 
@@ -124,13 +124,8 @@ class MaxSource:
         if not isinstance(raw, str) or not Path(raw).is_absolute():
             raise ValueError('Нужен явно выбранный существующий профиль MAX.')
         self.root = Path(raw)
-        self.diagnostic_period=None
-        if config.get('diagnostic_period') is not None:
-            value=config['diagnostic_period']
-            if not isinstance(value,list) or len(value)!=2:raise ValueError('invalid_diagnostic_period')
-            self.diagnostic_period=RequestedPeriod(*value)
-            if self.diagnostic_period.requested_from.astimezone(ZONE).date()!=self.diagnostic_period.requested_to.astimezone(ZONE).date():
-                raise ValueError('Диагностический интервал должен находиться внутри одного дня')
+        # Legacy diagnostic_period is not an authority for a user's request.
+        # The GUI-selected period is the sole input to open()/the worker.
 
     @contextmanager
     def open(self, period, cancel, progress):

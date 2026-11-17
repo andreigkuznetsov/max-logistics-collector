@@ -47,23 +47,16 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     row=QHBoxLayout();layout.addLayout(row)
     start,end=QDateEdit(),QDateEdit();start.setObjectName('messageDateFrom');end.setObjectName('messageDateTo')
     today=clock().astimezone(ZONE).date()
-    diagnostic=getattr(source,'diagnostic_period',None)
     for editor in (start,end):
         editor.setCalendarPopup(True);editor.setDisplayFormat('dd.MM.yyyy');editor.setMaximumDate(QDate(today.year,today.month,today.day))
         editor.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
     earlier=today-timedelta(days=9)
     start.setDate(QDate(earlier.year,earlier.month,earlier.day));end.setDate(QDate(today.year,today.month,today.day))
-    if diagnostic:
-        a,b=(x.astimezone(ZONE) for x in (diagnostic.requested_from,diagnostic.requested_to))
-        if a.date()!=b.date():raise ValueError('Диагностическое окно поддерживает один день')
-        for editor in (start,end):
-            fixed=QDate(a.year,a.month,a.day);editor.setMinimumDate(fixed);editor.setMaximumDate(fixed);editor.setDate(fixed)
     row.setSpacing(8)
     left_label=QLabel('с');left_label.setBuddy(start)
     right_label=QLabel('по');right_label.setBuddy(end)
     row.addWidget(left_label);row.addWidget(start);row.addWidget(right_label);row.addWidget(end);row.addStretch()
     preview=label('refreshInterval');label('refreshNoExcel','Excel не создаётся')
-    if diagnostic:label('refreshDiagnosticInterval','Диагностический интервал по Москве: '+a.strftime('%d.%m.%Y, %H:%M')+' - '+b.strftime('%H:%M')+'. Работа с тестовой копией.')
     label('refreshTimezone',ZONE_NAME)
     error=label('refreshRequestError');error.setStyleSheet(RED)
     tools=QWidget();tools.setObjectName('refreshMaintenance');tools_layout=QVBoxLayout(tools);tools_layout.setContentsMargins(0,0,0,0);layout.addWidget(tools)
@@ -78,16 +71,15 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
     dialog.cancel_button=cancel;dialog.period=None;dialog.mode='selected'
     context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None,current_result=None,backup_reading_complete=False)
-    def plan():return diagnostic or selected_period(start.date().toPython(),end.date().toPython(),clock())
+    def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
     def render():
         current=clock().astimezone(ZONE).date()
         for editor in (start,end):
-            editor.setMaximumDate(QDate(a.year,a.month,a.day) if diagnostic else QDate(current.year,current.month,current.day))
+            editor.setMaximumDate(QDate(current.year,current.month,current.day))
         if dialog.busy:return
         try:
             plan()
             text='Будут проверены сообщения с '+start.date().toString('dd.MM.yyyy')+' по '+end.date().toString('dd.MM.yyyy')+' включительно'
-            if diagnostic:text='Будут проверены сообщения с '+a.strftime('%d.%m.%Y %H:%M')+' по '+b.strftime('%d.%m.%Y %H:%M')+' (конец не включён)'
             preview.setText(text);error.clear();update.setEnabled(context['allow'])
             if source is None:error.setText('Сбор недоступен: источник обновления не настроен. Автоматического переключения на MAX нет.')
             elif not can_start:error.setText('Только просмотр сохранённых проверок. Сбор в этом режиме недоступен.')
@@ -98,7 +90,9 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
                     error.setText(backup_notice(backup,reading_complete=context['backup_reading_complete']))
                 else:error.clear()
         except (ValueError,ValidationError,OverflowError):
-            error.setText('Проверьте порядок дат сообщений. Будущие даты недоступны.');preview.clear();update.setEnabled(False)
+            error.setText('Дата начала позже даты окончания. Исправьте период сообщений.'
+                if start.date()>end.date() else 'Проверьте даты сообщений. Будущие даты недоступны.')
+            preview.clear();update.setEnabled(False)
         error.setVisible(bool(error.text()))
     def render_gap():
         index=gap_picker.currentIndex()

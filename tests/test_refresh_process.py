@@ -27,6 +27,24 @@ def fault(mode):return dict(_fault_worker=['tests.refresh_worker_fakes','scenari
 def attempts(s):return sorted((s.root/'reports').glob('refresh-supervised-*/supervisor-*/attempt.json'))
 
 
+@pytest.mark.parametrize('left,right',[
+    ('2026-11-04T00:00:00+03:00','2026-11-08T00:00:00+03:00'),
+    ('2026-11-16T00:00:00+03:00','2026-11-17T12:16:45+03:00')])
+def test_selected_period_reaches_spawned_worker_despite_legacy_config(tmp_path,left,right):
+    from max_logistics_collector.storage import RequestedPeriod
+    period=RequestedPeriod(left,right)
+    options=dict(_fault_worker=['tests.refresh_worker_fakes','selected_period_echo'],seconds=30,
+        _expected_period=[period.requested_from.isoformat(),period.requested_to.isoformat()])
+    original=source(tmp_path,{})
+    s=MaxSource(dict(chat_id=original.scope.chat_id,browser_workspace=str(original.root),
+        diagnostic_period=['2026-11-13T07:00:00Z','2026-11-13T09:00:00Z']))
+    assert not hasattr(s,'diagnostic_period')
+    s._test_options=options
+    with s.open(period,Event(),lambda value:None) as batches:values=list(batches)
+    assert [interval for batch in values for interval in batch.checked]==[(period.requested_from,period.requested_to)]
+    assert len(attempts(s))==1 and json.loads(attempts(s)[0].read_text())['worker_reaped']
+
+
 def test_missing_browser_is_permanent_configuration_error_not_four_restarts(tmp_path,monkeypatch):
     monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH',str(tmp_path/'not-installed'))
     s=source(tmp_path,dict(seconds=30));r=execute(prepare_workspace(tmp_path/'data'),s,PERIOD)

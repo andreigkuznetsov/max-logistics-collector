@@ -4,6 +4,12 @@ from pathlib import Path
 from max_logistics_collector.message_refresh import Batch
 from max_logistics_collector.storage import MessageKey,MessageObservation,TextReading,MessageTimeReading
 
+
+def selected_period_echo(settings,period,cancel,deadline,trace,checkpoint):
+    """Check the real spawned worker argument, without browser or database IO."""
+    assert [period.requested_from.isoformat(),period.requested_to.isoformat()]==settings['_expected_period']
+    yield Batch(checked=((period.requested_from,period.requested_to),))
+
 def scenario(settings,period,cancel,deadline,trace,checkpoint):
     attempt=int(Path(settings['directory']).name.rsplit('-',1)[1])
     mode=settings['_fault_mode']
