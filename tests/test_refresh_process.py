@@ -92,8 +92,14 @@ def test_cancel_during_recovery_never_starts_next_browser(tmp_path):
     s=source(tmp_path,fault('after'));cancel=Event()
     def progress(value):
         if value['stage'].startswith('Восстанавливаем'):cancel.set()
-    r=execute(prepare_workspace(tmp_path/'data'),s,PERIOD,cancel=cancel,progress=progress)
+    w=prepare_workspace(tmp_path/'data')
+    r=execute(w,s,PERIOD,cancel=cancel,progress=progress)
     assert r.status=='cancelled' and r.messages_read==1 and len(attempts(s))==1
+    assert r.stop_reason=='cancelled'
+    from max_logistics_collector.offline_snapshot import read_saved
+    from max_logistics_collector.refresh_state import receipt
+    run=next(row for row in read_saved(w).collection_runs if row.id==r.run_id)
+    assert receipt(run)['stop_reason']=='cancelled'
 
 def test_bounded_result_io_failure_never_claims_success(tmp_path):
     options=fault('ok');options['_result_io_hang']='write_result'
