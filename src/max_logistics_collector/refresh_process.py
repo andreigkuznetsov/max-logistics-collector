@@ -1,0 +1,364 @@
+"""Owned browser worker for ordinary GUI refresh; Store stays in its owner thread.
+
+Shared bounded CRC mailbox is acknowledged only AFTER execute() saved a batch.
+The existing Windows Job and protocol telemetry bound a stuck browser call.
+"""
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from datetime import datetime
+from pathlib import Path
+import multiprocessing as mp
+import sys
+import time
+
+from .message_refresh import Batch, RefreshCancelled
+
+
+def outcome(error):
+    # UI retries wrap the useful static parser code; keep it across IPC instead
+    # of reporting only UIExhausted. Never forward arbitrary exception text.
+    if type(error).__name__=='UIExhausted' and getattr(error,'cause',None) is not None:
+        nested=outcome(error.cause)
+        if nested['code'] in ('unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure',
+                              'unsupported_reactions_structure','unsupported_attachment_structure','unrecognized_body_child'):
+            return nested
+    text=str(error);kind=type(error).__name__
+    auth=kind in ('AuthRequired','UIAuthenticationRequired') or text.startswith('manual_auth_required')
+    if kind=='Error' and "Executable doesn't exist at" in text:
+        return dict(auth=False,retryable=False,code='browser_executable_missing')
+    retryable=(kind in ('TimeoutError','TargetClosedError') or text=='history_traversal_progress_unconfirmed') and not auth
+    # Only static contract codes cross IPC; never Playwright's raw error text.
+    codes={'time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
+        'history_item_gap','window_overlap_missing','window_overlap_changed','window_overlap_reordered',
+        'window_overlap_ambiguous','history_loading_not_finished','window_changed_during_reading',
+        'unknown_history_item','duplicate_identity_in_window','message_order_unconfirmed',
+        'empty_history_without_identity_anchors','message_time_changed_between_windows',
+        'checkpoint_not_found_in_return_window','period_boundary_not_observed',
+        'history_traversal_progress_unconfirmed','target_chat_lost','identity_card_not_visible',
+        'unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure',
+        'unsupported_reactions_structure','unsupported_attachment_structure','unrecognized_body_child'}
+    return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else text if text in codes else kind)
+
+
+def exception_scope(trace):
+    """Preserve active failure BEFORE nested captures/protocol teardown can hang.
+
+    A successfully returned helper clears its provisional outcome, so a handled
+    transient error does not poison a later independent browser call. Fatal outer
+    outcomes are separate. Authorization is always terminal and never captured.
+    """
+    stack=[]
+    def publish(result):
+        trace.emit('point','capture_outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']))
+    @contextmanager
+    def scope(name,details=None):
+        error=(details or {}).get('error') or sys.exception()
+        if error is None:
+            yield;return
+        result=outcome(error);stack.append(result);publish(result)
+        try:
+            if result['auth']:
+                trace.emit('point','outcome','authorization_required',state=dict(auth_detected=True,retryable=False))
+                raise error
+            yield
+        finally:
+            stack.pop()
+            if stack:publish(stack[-1])
+            else:trace.emit('clear','capture_outcome','capture_finished')
+    return scope
+
+
+def encode(batch):
+    def obs(o):
+        d=asdict(o);d['observed_at']=o.observed_at.isoformat();return d
+    return dict(observations=[obs(o) for o in batch.observations],
+        checked=[(a.isoformat(),b.isoformat()) for a,b in batch.checked],
+        errors=list(batch.errors),checkpoint=batch.checkpoint)
+
+
+def decode(value):
+    from .storage import (MessageKey,MessageObservation,TextReading,AuthorReading,MessageTimeReading)
+    from .storage.observations import AvailabilityReading,SourceEditEvidence
+    observations=[]
+    for raw in value.get('observations',[]):
+        d=dict(raw);d['key']=MessageKey(**d['key']);d['text']=TextReading(**d['text'])
+        for field,model in [('author',AuthorReading),('message_time',MessageTimeReading),('availability',AvailabilityReading)]:
+            if d.get(field) is not None:d[field]=model(**d[field])
+        if d.get('source_edit') is not None:
+            s=dict(d['source_edit'])
+            if s.get('edited_time') is not None:s['edited_time']=MessageTimeReading(**s['edited_time'])
+            d['source_edit']=SourceEditEvidence(**s)
+        observations.append(MessageObservation(**d))
+    return Batch(tuple(observations),tuple((datetime.fromisoformat(a),datetime.fromisoformat(b)) for a,b in value.get('checked',[])),
+                 tuple(value.get('errors',[])),value.get('checkpoint'))
+
+
+class RecoveryCounter:
+    """Only an acknowledged extension beyond the old frontier resets failures."""
+    def __init__(self):self.failures=0;self.generation=0
+    def committed(self,checkpoint):
+        generation=checkpoint.get('proof',{}).get('generation',0)
+        if generation>self.generation:self.generation=generation;self.failures=0
+    def recover(self):
+        if self.failures>=3:return False
+        self.failures+=1;return True
+
+
+def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
+    from playwright.sync_api import sync_playwright
+    from .history_probe import load_probe_config
+    from .max_browser import parse_offset
+    from .access import session_gate
+    from .diagnostic_trace import attach_signals,observed_diagnostics
+    from .refresh_diagnostic import Limits,Budget,bounded_adapter,wait_for_history,select_chat
+    from .observed_history import read_observed
+    from .chat_navigation import ChatNavigator
+    root=Path(settings['root'])
+    cfg,contract,scope,offset=load_probe_config(root)
+    if scope.chat_id!=settings['chat_id'] or offset.utcoffset(None).total_seconds()!=10800:
+        raise ValueError('refresh_profile_scope_or_zone_changed')
+    limits=Limits(seconds=settings.get('seconds',1800),scrolls=200,unique=10000,copies=30000,
+                  transition_ms=settings.get('transition_ms',15000))
+    budget=Budget(limits,deadline,cancel);budget.telemetry=trace
+    contract=replace(contract,timeout_ms=30000,max_scrolls=200)
+    directory=Path(settings['directory'])
+    from .private_files import private_directory
+    private_directory(directory,exclusive=True)
+    diag=observed_diagnostics(directory,trace)
+    with session_gate(profile_dir=root,mode='maintenance',timeout=0):
+        with trace.span('phase','driver_start'):
+            with trace.span('call','PlaywrightManager.start'):engine=trace.wrap(sync_playwright().start())
+        try:
+            with trace.span('phase','browser_launch'):
+                context=engine.chromium.launch_persistent_context(str(root/'browser-profile'),headless=True,channel='chromium',
+                    accept_downloads=False,permissions=['clipboard-read','clipboard-write'],timeout=budget.ms(),
+                    args=['--disable-background-networking'])
+            try:
+                context.set_default_timeout(budget.ms())
+                if settings.get('_fixture_html'):
+                    html=settings['_fixture_html']
+                    if settings.get('_fixture_hang_once') and directory.name=='browser-01':
+                        html+='<script>document.addEventListener("contextmenu",e=>{if(e.target.closest("[data-id=GROUP-A2]"))while(true){}},true)</script>'
+                    context.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=html))
+                with trace.span('phase','page_create'):page=context.new_page();attach_signals(page,trace)
+                with trace.span('phase','navigation'):page.goto(cfg['chat_url'],wait_until='domcontentloaded',timeout=budget.ms())
+                with trace.span('phase','readiness_wait'):wait_for_history(page,contract,budget,diag,cfg['chat_title'],allow_chat_list=True)
+                adapter=bounded_adapter(page,contract,scope,period,offset,budget=budget,diagnostics=diag,title=cfg['chat_title'])
+                with trace.span('phase','chat_selection'):select_chat(adapter,budget,diag)
+                if checkpoint:
+                    # Reuse the shipped addressed route, then insist on a freshly
+                    # copied checkpoint identity in the complete return window.
+                    from urllib.parse import quote
+                    key=checkpoint['position']['key']
+                    link='https://max.ru/c/'+quote(scope.chat_id,safe='')+'/'+quote(key,safe='')
+                    with trace.span('phase','checkpoint_return'):
+                        nav=ChatNavigator(adapter,deadline=min(deadline,time.monotonic()+90),save=lambda v:diag.event('resume_navigation',report=v))
+                        from .storage import MessageTimeReading
+                        local=datetime.fromisoformat(checkpoint['position']['instant']).astimezone(offset)
+                        expected=MessageTimeReading('Контрольная точка',local.isoformat(timespec='minutes')[:-6],'minute','+03:00')
+                        nav.open_message(link,'',expected_time=expected,match_saved_text=False)
+                    adapter.deadline=deadline
+                else:
+                    with trace.span('phase','seek_latest'):adapter._seek_newest(adapter._timeline())
+                    adapter.latest_prepared=True
+                with trace.span('phase','period_reading'):
+                    from .refresh_authors import with_authors
+                    yield from with_authors(adapter,read_observed(adapter,budget,checkpoint=checkpoint,record=lambda v:diag.event('period_proof',detail=v)))
+            except BaseException as error:
+                result=outcome(error)
+                trace.emit('point','outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']))
+                if result['auth']:
+                    trace.emit('point','state','authorization_required',state=dict(auth_detected=True))
+                else:
+                    diag.failure('refresh_worker',error,page if 'page' in locals() else None)
+                raise
+            finally:
+                with trace.span('phase','browser_close'):context.close()
+        finally:
+            with trace.span('phase','driver_stop'):engine.stop()
+
+
+def _worker(settings,period,cancel,deadline,go,ready,buffer,length,crc,channel,checkpoint):
+    from .diagnostic_trace import Trace
+    from .diagnostic_result_io import put
+    trace=Trace(channel,deadline)
+    trace.exception_scope=exception_scope(trace)
+    def send(value):
+        if cancel.is_set():raise RefreshCancelled()
+        put(buffer,length,crc,value);ready.set()
+        while ready.is_set():
+            if cancel.wait(.02):raise RefreshCancelled()
+            if time.monotonic()>=deadline:raise TimeoutError('refresh_deadline')
+    try:
+        if not go.wait(max(0,deadline-time.monotonic())):return
+        checked=[]
+        if settings.get('_fault_worker'):
+            # Private test seam, never loaded from a user source JSON.
+            import importlib
+            target=importlib.import_module(settings['_fault_worker'][0])
+            iterator=getattr(target,settings['_fault_worker'][1])(settings,period,cancel,deadline,trace,checkpoint)
+        else:iterator=_browser_batches(settings,period,cancel,deadline,trace,checkpoint)
+        for batch in iterator:
+            checked.extend(batch.checked)
+            packet=encode(replace(batch,checked=()))
+            send(dict(kind='batch',batch=packet))
+        send(dict(kind='done',checked=[(a.isoformat(),b.isoformat()) for a,b in checked]))
+    except RefreshCancelled:
+        pass
+    except BaseException as error:
+        try:send(dict(kind='error',error_type=type(error).__name__,**outcome(error)))
+        except BaseException:pass
+
+
+@contextmanager
+def supervised_open(source,period,cancel,progress):
+    from .diagnostic_trace import Channel,Collector
+    from .diagnostic_result_io import get,ResultIO
+    from .refresh_diagnostic import _job
+    from ctypes import wintypes as w
+    from .private_files import private_directory
+    from uuid import uuid4
+    from .history_probe import workspace_path,load_probe_config
+    root=workspace_path(source.root)
+    cfg,contract,scope,offset=load_probe_config(root)
+    if scope!=source.scope or offset.utcoffset(None).total_seconds()!=10800:
+        raise ValueError('refresh_profile_scope_or_zone_changed')
+    directory=root/'reports'/('refresh-supervised-'+str(uuid4()))
+    private_directory(directory,exclusive=True)
+    settings=dict(root=str(root),directory=str(directory/'browser-01'),seconds=1800,chat_id=scope.chat_id)
+    settings.update(getattr(source,'_test_options',{}))
+    deadline=time.monotonic()+settings['seconds'];ctx=mp.get_context('spawn')
+    counter=RecoveryCounter();checkpoint=None;attempt=0
+    source.notice=None;source.observed_end_at=None
+    source.diagnostics_saved=None
+    source.stop_reason=None
+    def batches():
+        nonlocal checkpoint,attempt
+        while True:
+            if cancel.is_set():raise RefreshCancelled()
+            if time.monotonic()>=deadline:
+                source.stop_reason='refresh_deadline'
+                source.notice='Истекло время обновления. Прочитанные сообщения сохранены; полнота периода не подтверждена.'
+                yield Batch(errors=(source.notice,));return
+            attempt+=1
+            settings['directory']=str(directory/('browser-'+str(attempt).zfill(2)))
+            go=ctx.Event();stop=ctx.Event();ready=ctx.Event()
+            buffer=ctx.RawArray('B',8*1024*1024);length=ctx.RawValue('I',0);crc=ctx.RawValue('I',0)
+            channel=Channel(ctx);collector=Collector(channel,deadline)
+            journal=directory/('supervisor-'+str(attempt).zfill(2));private_directory(journal,exclusive=True)
+            io=ResultIO(ctx,deadline,time.monotonic(),journal/'attempt.json',_job,
+                        test_hang=settings.get('_result_io_hang'))
+            try:io_ready=io.begin()
+            except BaseException:
+                io.close();raise
+            if not io_ready:
+                source.diagnostics_saved=False
+                source.notice='Не удалось подготовить сохранение диагностики. Чтение MAX не запускалось.'
+                io.close();raise RuntimeError('refresh_diagnostics_unavailable')
+            if cancel.is_set():io.close();raise RefreshCancelled()
+            try:k,job=_job()
+            except BaseException:
+                io.close();raise
+            process=ctx.Process(target=_worker,args=(settings,period,stop,deadline,go,ready,buffer,length,crc,channel,checkpoint))
+            reason=None;retryable=False;done=None;packet=None
+            start=time.monotonic();last_traversal=start
+            try:
+                process.start()
+                if not k.AssignProcessToJobObject(job,w.HANDLE(process.sentinel)):
+                    raise OSError('browser_worker_job_admission_failed')
+                if cancel.is_set():raise RefreshCancelled()
+                go.set()
+                while True:
+                    if cancel.is_set():raise RefreshCancelled()
+                    now=time.monotonic();collector.poll()
+                    known_outcome=collector.outcome or collector.capture_outcome
+                    if known_outcome is not None and known_outcome.get('state',{}).get('auth_detected'):
+                        reason='authorization_required';break
+                    if collector.last_state is not None and collector.last_state.get('state',{}).get('auth_detected'):
+                        reason='authorization_required';break
+                    if collector.last_traversal is not None:
+                        last_traversal=max(last_traversal,collector.last_traversal['monotonic'])
+                    if ready.is_set():
+                        packet=get(buffer,length,crc)
+                        if packet['kind']=='batch':
+                            batch=decode(packet['batch'])
+                            # generator resumes only after execute() commits ALL
+                            # observations in this batch. Failed writes close us.
+                            yield batch
+                            old_generation=counter.generation
+                            if batch.checkpoint:
+                                checkpoint=batch.checkpoint;counter.committed(checkpoint)
+                                source.observed_end_at=checkpoint.get('proof',{}).get('end_at')
+                            if batch.observations or counter.generation>old_generation:last_traversal=time.monotonic()
+                        elif packet['kind']=='done':done=packet
+                        else:
+                            reason='authorization_required' if packet['auth'] else packet['code'];retryable=packet['retryable']
+                            if known_outcome is not None:
+                                reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
+                        ready.clear()
+                        if done is not None or reason is not None:break
+                    if not process.is_alive():
+                        if ready.is_set():continue
+                        reason='browser_worker_interrupted';retryable=True
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
+                        break
+                    call=collector.last_started_call
+                    completed=collector.last_completed_call
+                    call_pending=call is not None and (completed is None or completed['seq']<call['seq'])
+                    if collector.guard_deadline is not None and now>=collector.guard_deadline:
+                        reason='diagnostic_timeout';retryable=True
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
+                        break
+                    if call_pending and now-call['monotonic']>settings.get('call_watchdog_s',35):
+                        reason='browser_call_stalled';retryable=True
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
+                        break
+                    if now-last_traversal>settings.get('progress_watchdog_s',180):
+                        reason='reading_not_advancing';retryable=True
+                        if known_outcome is not None:reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
+                        break
+                    if now>=deadline-2:reason='refresh_deadline';break
+                    process.join(.02)
+            finally:
+                stop.set();ready.clear()
+                try:
+                    if process.pid is not None:
+                        process.join(.2)
+                        # Only this newborn worker and its descendants belong to job.
+                        if process.is_alive():k.TerminateJobObject(job,1)
+                finally:k.CloseHandle(job)
+                if process.pid is not None:process.join(2)
+                collector.poll()
+                if cancel.is_set():reason='cancelled'
+                base=dict(reason=reason,worker_exitcode=process.exitcode,
+                    worker_reaped=process.pid is None or not process.is_alive(),checkpoint=checkpoint,failures=counter.failures,
+                    telemetry=collector.summary())
+                try:
+                    persisted=io.finish(base,'browser_attempt_diagnostics',dict(events=list(collector.events)),2,None)
+                finally:io.close()
+                if persisted is None:
+                    source.diagnostics_saved=False
+                    source.notice='Не удалось подтвердить сохранение диагностики. Прочитанные сообщения сохранены; обновление остановлено.'
+                    raise RuntimeError('refresh_diagnostics_unconfirmed')
+                source.diagnostics_saved=True
+                if process.is_alive():raise RuntimeError('browser_worker_not_reaped')
+            if done is not None:
+                source.stop_reason=None
+                yield Batch(checked=tuple((datetime.fromisoformat(a),datetime.fromisoformat(b)) for a,b in done['checked']));return
+            if cancel.is_set():raise RefreshCancelled()
+            source.stop_reason=reason
+            if reason=='authorization_required':
+                source.notice='Нужен вход в MAX. Откройте браузер для авторизации и затем повторите обновление. Автоматический перезапуск не выполнялся.'
+                yield Batch(errors=(source.notice,));return
+            if reason=='browser_executable_missing':
+                source.notice='Не найден подготовленный браузер Chromium. Проверьте установку браузера и путь к его кэшу. MAX не прочитан; автоматический перезапуск не выполнялся.'
+                yield Batch(errors=(source.notice,));return
+            if retryable and time.monotonic()<deadline and counter.recover():
+                progress(dict(stage='Восстанавливаем соединение с MAX. Попытка '+str(counter.failures)+' из 3',counts={}))
+                continue
+            source.notice=(('Три восстановления подряд не продвинули чтение. ' if retryable and counter.failures==3 else 'Чтение MAX остановлено. ')+
+                'Прочитанные сообщения сохранены. Полнота периода не подтверждена.')
+            yield Batch(errors=(source.notice+' Причина: '+str(reason)+'.',));return
+    stream=batches()
+    try:yield stream
+    finally:stream.close()

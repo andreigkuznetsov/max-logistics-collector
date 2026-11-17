@@ -146,6 +146,8 @@ def prepare_export(snapshot,*,ui_offset=None,generated_at=None,period=None):
     monthly=prepare_monthly(selected,period,generated_at.astimezone(offset),_expand)
     sheets.update(monthly.sheets)
     metadata.extend([('Лист «'+name+'»','Только принятые по дате рейса: '+scope) for name in (TERMINALS,REGIONS)])
+    from .refresh_state import freshness_rows
+    metadata.extend(freshness_rows(getattr(snapshot,'collection_runs',()),backup_state=getattr(snapshot,'collection_backup',None)))
     return ExportBook(projection,sheets,generated_at,summary,monthly)
 
 

@@ -67,3 +67,5 @@ class FlightSnapshot:
     terminal_codes: frozenset[str]
     decisions: dict
     directory: dict
+    collection_runs: tuple = ()
+    collection_backup: dict | None = None

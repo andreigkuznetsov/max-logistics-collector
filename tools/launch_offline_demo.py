@@ -2,6 +2,7 @@
 from hashlib import sha256
 from importlib import import_module, invalidate_caches
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -11,6 +12,10 @@ MODULES=('offline_desktop','offline_excel','export_parameters','monthly_summary'
 def pin_runtime(root):
     root=Path(root).resolve(strict=True);src=(root/'runtime/src').resolve(strict=True)
     manifest=json.loads((root/'runtime-manifest.json').read_text(encoding='utf-8'))
+    if manifest.get('browsers_path'):
+        browsers=Path(manifest['browsers_path']).resolve(strict=True)
+        if not browsers.is_dir():raise RuntimeError('Не найден подготовленный кэш браузера')
+        os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(browsers)
     package=src/'max_logistics_collector'
     if any(p.name=='__pycache__' or p.suffix in ('.pyc','.pyo') for p in package.rglob('*')):
         raise RuntimeError('В runtime найден кэш Python. Используйте проверенную копию демо.')
@@ -50,8 +55,10 @@ def main(root=None):
             sys_path=sys.path,window_label=label)
         diag=root/'diagnostics';diag.mkdir(exist_ok=True)
         (diag/'last-launch.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
-        return modules['offline_desktop'].main(['--workspace',str(root/'saved'),
-            '--ui-offset','+03:00','--edit-flights','--demo-label',label])
+        options=['--workspace',str(root/'saved'),'--ui-offset','+03:00','--edit-flights']
+        if not manifest.get('max_refresh_enabled',False):options.append('--synthetic-refresh-only')
+        options.extend(['--demo-label',label])
+        return modules['offline_desktop'].main(options)
     except Exception as error:
         print('Демо не запущено: '+str(error),file=sys.stderr)
         return 1

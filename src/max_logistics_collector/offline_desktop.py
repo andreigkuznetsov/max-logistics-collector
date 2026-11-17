@@ -6,7 +6,7 @@ from .offline_snapshot import read_saved
 from .desktop_style import CONTROL_STYLE
 
 
-def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None):
+def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None, refresh_source=None):
     from .application_ui import configure_application,about_button,header_actions
     configure_application()
     from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
@@ -57,6 +57,15 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
     class Window(QMainWindow):
         def __init__(self):
             super().__init__()
+            self.refresh_busy=False
+            self._reopened_controller=None
+            self.last_refresh_result=None
+            self.refresh_source=refresh_source
+            self.refresh_configuration_error='Источник обновления не настроен. Excel работает по сохранённым данным.'
+            if self.refresh_source is None and controller is not None:
+                from .refresh_sources import load_source
+                try:self.refresh_source=load_source(controller.workspace)
+                except Exception:pass
             self.setObjectName('offlineFlights')
             self.setWindowTitle('MAX · Сохранённые сообщения с рейсом')
             self.resize(1280, 820)
@@ -71,13 +80,17 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.catalog_button=QPushButton('Справочник терминалов')
             self.catalog_button.setObjectName('openTerminalDirectory')
             self.export_button=QPushButton('Выгрузить Excel');self.export_button.setObjectName('exportExcel')
+            self.refresh_button=QPushButton('Обновить сообщения');self.refresh_button.setObjectName('refreshMessages')
+            self.refresh_button.setEnabled(controller is not None or snapshot_loader is not None)
+            self.refresh_button.setToolTip(self.refresh_source.label if self.refresh_source else self.refresh_configuration_error)
+            self.refresh_button.clicked.connect(self.open_refresh)
             self.export_button.setToolTip('Период по дате рейса или весь сохранённый набор; поиск и вкладка не ограничивают выгрузку')
             loader=controller.saved_snapshot if controller else snapshot_loader
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
-            self.export_button.clicked.connect(lambda:export_current(self,loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory))
+            self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
             self.about_button=about_button(self)
-            heading.addWidget(header_actions((self.catalog_button,self.export_button,self.about_button)))
+            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
             layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
@@ -155,6 +168,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             footer.setWordWrap(True)
             footer.setObjectName('footer')
             layout.addWidget(footer)
+            self.freshness_label=footer
+            self.render_freshness()
             self.search.textChanged.connect(self.search_changed)
             self.tabs.currentChanged.connect(self.tab_changed)
             self.setStyleSheet('QMainWindow{background:#f4f7f8;color:#183541} QLabel#title{font-size:25px;font-weight:600} '
@@ -226,6 +241,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             return item.data(Qt.ItemDataRole.UserRole) if item else None
 
         def update_actions(self):
+            if self.refresh_busy:
+                for button in (self.correct_button,self.undo_button,self.exclude_button,self.undo_exclusion_button,self.add_terminal_button):
+                    if button is not None:button.setEnabled(False)
+                return
             if self.correct_button is None:
                 return
             entry = self.selected_entry()
@@ -243,6 +262,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.add_terminal_button.setVisible(can_add);self.add_terminal_button.setEnabled(can_add)
 
         def open_catalog(self):
+            if self.refresh_busy:return
             from .terminal_desktop import make_directory_dialog
             make_directory_dialog(self,controller,self.load_projection,directory=self.directory_snapshot).exec()
 
@@ -266,6 +286,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.update_visible()
 
         def open_decision(self, undo):
+            if self.refresh_busy:return
             entry = self.selected_entry()
             if entry is None or (undo and not entry.correction) or (not undo and self.tabs.currentIndex()!=1):
                 return
@@ -274,6 +295,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog.exec()
 
         def open_exclusion(self, undo):
+            if self.refresh_busy:return
             entry = self.selected_entry()
             if entry is None or (undo and not entry.exclusion) or (not undo and
                     (self.tabs.currentIndex() not in (0,1) or not controller.can_exclude)):
@@ -352,6 +374,125 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             layout.addWidget(close)
             dialog.exec()
 
+        def refresh_runs(self):
+            return getattr(self.refresh_snapshot(),'collection_runs',())
+
+        def refresh_snapshot(self):
+            loader=controller.saved_snapshot if controller else snapshot_loader
+            return loader() if loader else None
+
+        def render_freshness(self,snapshot=None):
+            from .refresh_presentation import history,backup_notice
+            snapshot=self.refresh_snapshot() if snapshot is None else snapshot;runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
+            state=history(runs,self.refresh_source.scope if self.refresh_source else None,backup_state=backup_state)
+            brief=[state['lines'][0]]
+            if state['status']:brief.append(state['status'])
+            if state['gaps']:brief.append('Есть непроверенные периоды - откройте «Обновить сообщения»')
+            backup_pending=backup_state is not None and backup_state['state']!='ready'
+            if backup_pending:brief.append(backup_notice(backup_state,reading_complete=state['backup_reading_complete'],saved=False))
+            if self.refresh_source:brief.insert(0,self.refresh_source.label)
+            self.freshness_label.setText(' · '.join(brief))
+            failed=self.last_refresh_result and self.last_refresh_result.status!='success'
+            self.freshness_label.setStyleSheet('color:#b42318' if failed or backup_pending or state['status'] else 'color:#526a76')
+            if failed and not backup_pending and not state['status']:self.freshness_label.setText(self.freshness_label.text()+' · '+{'error':'Ошибка обновления','incomplete':'Неполное обновление','cancelled':'Обновление отменено'}[self.last_refresh_result.status])
+
+        def refresh_maintenance(self,dialog,snapshot=None):
+            # Keep the existing explicit recovery/retry operations inside the same window.
+            snapshot=self.refresh_snapshot() if snapshot is None else snapshot;runs=getattr(snapshot,'collection_runs',());backup_state=getattr(snapshot,'collection_backup',None)
+            while dialog.maintenance_layout.count():
+                item=dialog.maintenance_layout.takeAt(0)
+                if item.widget():item.widget().hide();item.widget().deleteLater()
+            from .refresh_state import receipt
+            pending=tuple(r.id for r in runs if r.status=='running' and receipt(r))
+            if pending and controller:
+                from .message_refresh import recovery_stamp,recover
+                from PySide6.QtWidgets import QMessageBox
+                stamp=recovery_stamp(controller.workspace)
+                restore=QPushButton('Завершить прерванные попытки')
+                dialog.maintenance_layout.addWidget(restore)
+                def resolve():
+                    if QMessageBox.question(dialog,'Подтвердить прерывание','Завершить выбранные незавершённые обновления '+', '.join(map(str,pending))+'? Данные и история сохранятся. Покрытие не повышается.')!=QMessageBox.StandardButton.Yes:return
+                    self.launch_refresh(lambda cancel,progress:recover(controller.workspace,pending,stamp,confirm=True,cancel=cancel,progress=progress),dialog=dialog)
+                restore.clicked.connect(resolve)
+            if controller:
+                backup_pending=backup_state is not None and backup_state['state']!='ready'
+                if backup_pending:
+                    from .message_refresh import retry_backup
+                    retry=QPushButton('Повторить резервное копирование');dialog.maintenance_layout.addWidget(retry)
+                    workspace=controller.workspace
+                    def retry_copy():
+                        self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress),dialog=dialog)
+                    retry.clicked.connect(retry_copy)
+
+        def open_refresh(self):
+            if self.refresh_busy:return
+            from .refresh_dialog import request_dialog
+            from .message_refresh import execute
+            snapshot=self.refresh_snapshot()
+            if snapshot is None:return
+            workspace=controller.workspace if controller else None
+            def start(dialog):
+                period=dialog.period;source=self.refresh_source
+                offset=controller.ui_offset
+                self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress,ui_offset=offset),dialog=dialog)
+            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start,can_start=controller is not None)
+            self.refresh_maintenance(dialog,snapshot)
+            dialog.exec()
+
+        def launch_refresh(self,operation,*,dialog=None):
+            nonlocal controller
+            if self.refresh_busy or controller is None:return
+            if dialog is None:
+                from .refresh_dialog import request_dialog
+                snapshot=self.refresh_snapshot()
+                dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup)
+            workspace=controller.workspace;offset=controller.ui_offset
+            controller.close()
+            self.refresh_busy=True
+            for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
+            self.update_actions()
+            from .refresh_dialog import start_job
+            # Read/verify the large saved view once in the job thread, after the
+            # writer has closed. Never transfer a SQLite connection across threads.
+            def operation_with_view(cancel,progress):
+                result=operation(cancel,progress)
+                progress(dict(stage='Подготовка сохранённого результата',counts={}))
+                snapshot=read_saved(workspace)
+                from .flight_corrections import project_snapshot
+                return result,snapshot,project_snapshot(snapshot,ui_offset=offset)
+            def complete(value):
+                nonlocal controller
+                prepared=isinstance(value,tuple)
+                result,snapshot,projection=value if prepared else (value,None,None)
+                self.last_refresh_result=result
+                try:
+                    if not prepared:raise ValueError('saved_view_not_prepared')
+                    from .flight_corrections import CorrectionSession
+                    controller=CorrectionSession(workspace,ui_offset=offset)
+                    self._reopened_controller=controller
+                    from .desktop_workspace import digest
+                    # A different writer between job release and re-acquiring the
+                    # managed gate invalidates the detached view. Fail closed.
+                    if digest(controller.workspace/'messages.sqlite3')!=snapshot.sha256:raise ValueError('saved_view_changed_before_reopen')
+                    self.refresh_busy=False
+                    self.load_projection(projection)
+                    for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(True)
+                    self.update_actions();self.render_freshness(snapshot)
+                    dialog.finish(result,snapshot.collection_runs,snapshot.collection_backup)
+                    self.refresh_maintenance(dialog,snapshot)
+                except Exception:
+                    self.refresh_busy=False
+                    self.freshness_label.setStyleSheet('color:#b42318')
+                    self.freshness_label.setText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Автоматического повтора нет.')
+                    dialog.finish(result,(),dict(state='unknown'),safe=False)
+            start_job(self,operation_with_view,complete,dialog=dialog)
+
+        def closeEvent(self,event):
+            if self.refresh_busy:
+                self._refresh_job[3].set();event.ignore();return
+            if self._reopened_controller:self._reopened_controller.close()
+            super().closeEvent(event)
+
     return Window()
 
 
@@ -361,11 +502,24 @@ def main(argv=None):
     parser.add_argument('--ui-offset', help='Явно подтверждённое смещение UI, например +03:00; без него неизвестный пояс не подтверждается')
     parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8/v9/v10')
     parser.add_argument('--demo-label', help='Метка отдельной демосборки в заголовке окна')
+    parser.add_argument('--synthetic-refresh-only',action='store_true',help='Запретить живой MAX в подготовленном офлайн-демо')
     args = parser.parse_args(argv)
     controller = None
     try:
         from PySide6.QtWidgets import QApplication
         from .flight_corrections import CorrectionSession, project_snapshot
+        source=None
+        from pathlib import Path
+        if (Path(args.workspace)/'refresh-source.json').exists():
+            from .refresh_sources import load_source,SyntheticSource
+            try:source=load_source(args.workspace)
+            except Exception:
+                if args.synthetic_refresh_only:raise
+            if args.synthetic_refresh_only and not isinstance(source,SyntheticSource):
+                raise ValueError('Живой MAX запрещён в офлайн-демо. Источник изменён, запуск отказал.')
+            if source is not None and args.ui_offset not in (None,'+03:00'):
+                raise ValueError('Источник обновления использует подтверждённый пояс Москва UTC+03:00.')
+            if source is not None:args.ui_offset='+03:00'
         if args.edit_flights:
             controller = CorrectionSession(args.workspace, ui_offset=args.ui_offset)
             projection = controller.projection()
@@ -376,9 +530,10 @@ def main(argv=None):
         configure_process_identity()
         app = QApplication.instance() or QApplication(sys.argv[:1])
         window = make_window(projection, controller, directory=saved.directory if controller is None else None,
-            snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace)
+            snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace,refresh_source=source)
         if args.demo_label:
             window.setWindowTitle(window.windowTitle()+' - '+args.demo_label)
+        if source is not None:window.setWindowTitle(window.windowTitle()+' - '+source.label)
         window.show()
         return app.exec()
     except ImportError:

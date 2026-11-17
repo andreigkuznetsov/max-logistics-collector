@@ -8,7 +8,7 @@ import sqlite3
 import math
 import re
 
-from .private_files import private_directory, PrivateDirectoryError
+from .private_files import private_directory, check_private, PrivateDirectoryError
 
 from . import managed, backup, backup_catalog as catalog
 from .restore_candidate import _exists
@@ -35,6 +35,7 @@ class BackupState:
     run_id: int | None
     latest_backup_id: str | None
     running_run_ids: tuple[int, ...] = field(repr=False)
+    unbacked_run_ids: tuple[int, ...] = field(default=(),repr=False)
 
 
 @dataclass(frozen=True)
@@ -86,44 +87,50 @@ class CollectionSession:
         if unresolved:
             raise CollectionError('Unresolved SQLite transaction; close collection and reopen before inspecting results')
 
-    def _inspect(self, timeout):
+    def _inspect(self, timeout, *, read_only=False):
         self._check()
-        owner, root, deadline = catalog._context(self._store, timeout)
+        owner, root, deadline = catalog._context(self._store, timeout,read_only=read_only)
         with self._store._read():
             rows = self._store._connection.execute('SELECT * FROM runs ORDER BY id').fetchall()
         running = tuple(row[0] for row in rows if row[7] == 'running')
+        succeeded=tuple(row[0] for row in rows if row[7]=='succeeded')
+        if not root.exists():
+            return BackupState('initial_required',None,None,running,succeeded),None,set()
         if not _exists(root / 'index.json'):
             if any(root.iterdir()):
                 raise CollectionError('Missing backup index in nonempty catalog')
-            return BackupState('initial_required', None, None, running), None, set()
+            return BackupState('initial_required', None, None, running,succeeded), None, set()
         index = catalog._read(self._store, owner, root, deadline)
         if index['latest'] is None:
-            return BackupState('initial_required', None, None, running), index, set()
+            return BackupState('initial_required', None, None, running,succeeded), index, set()
         ref = index['latest']
         folder = root / ref['backup_id']
         manifest, _ = catalog._load(folder / 'manifest.json')
         if (manifest['source_generation'] != owner._descriptor.generation
-                or not self._baseline(index, manifest, ref)):
-            return BackupState('initial_required', None, ref['backup_id'], running), index, set()
+                or not self._baseline(index, manifest, ref,read_only=read_only)):
+            return BackupState('initial_required', None, ref['backup_id'], running,succeeded), index, set()
         with backup._owned_connection(owner, folder / 'database.sqlite3', 'ro', deadline) as connection:
             covered = set(connection.execute('SELECT * FROM runs ORDER BY id').fetchall())
         missing = [r[0] for r in rows if r[7] == 'succeeded' and r not in covered]
         state = BackupState('backup_required' if missing else 'ready',
-                            max(missing) if missing else None, ref['backup_id'], running)
+                            max(missing) if missing else None, ref['backup_id'], running,tuple(missing))
         deadline.check()
         return state, index, covered
 
-    def _control_root(self):
+    def _control_root(self, *, read_only=False):
         owner = self._store._owner
         descriptor_hash = catalog._hash(catalog._json(asdict(owner._descriptor)))
         root = owner._profile_root
         for name in ('collection-workflow', owner._descriptor.storage_id, descriptor_hash):
             root = root / name
-            private_directory(root)
+            if read_only:
+                if root.is_symlink() or root.is_junction():raise CollectionError('Control links are not supported')
+                if root.exists():check_private(root)
+            else:private_directory(root)
         return root, descriptor_hash
 
-    def _baseline(self, index, manifest, ref):
-        root, descriptor_hash = self._control_root()
+    def _baseline(self, index, manifest, ref, *, read_only=False):
+        root, descriptor_hash = self._control_root(read_only=read_only)
         path = root / 'baseline.json'
         if _exists(path):
             value, _ = catalog._load(path)
@@ -156,7 +163,7 @@ class CollectionSession:
                         or original['index_generation'] != generation):
                     raise CollectionError('Initial receipt does not refer to an initial snapshot')
             return True
-        if manifest['trigger'] != 'initial':
+        if read_only or manifest['trigger'] != 'initial':
             return False
         value = {'format':1, 'storage_id':self._store._owner._descriptor.storage_id,
                  'descriptor_sha256':descriptor_hash, **ref, 'index_generation':index['generation']}
@@ -182,8 +189,8 @@ class CollectionSession:
             os.rename(temporary, path)  # Windows exclusive atomic publication; never choose temps
         return False
 
-    def backup_status(self, *, timeout=30.0):
-        return _safe(lambda: self._inspect(timeout)[0])
+    def backup_status(self, *, timeout=30.0, read_only=False):
+        return _safe(lambda: self._inspect(timeout,read_only=read_only)[0])
 
     def retry_backup(self, *, timeout=30.0):
         """Inspect durable DB/index first; publish only if a snapshot is still owed."""
@@ -200,7 +207,7 @@ class CollectionSession:
                                               run_id=state.run_id, timeout=timeout)
         return _safe(operation)
 
-    def start_run(self, scope, adapter, requested_period=None, *, timeout=30.0):
+    def start_run(self, scope, adapter, requested_period=None, *, timeout=30.0, context_reason=None):
         def operation():
             state = self.backup_status(timeout=timeout)
             if state.running_run_ids:
@@ -213,7 +220,7 @@ class CollectionSession:
                 state = self.backup_status(timeout=timeout)
             if state.state != 'ready':
                 raise BackupRequiredError('Verified backup required before another collection')
-            return self._store.start_run(scope, adapter, requested_period)
+            return self._store.start_run(scope, adapter, requested_period,context_reason=context_reason)
         return _safe(operation)
 
     def finish_run(self, run_id, status, coverage_status='unknown', coverage_reason=None,
@@ -292,12 +299,11 @@ class CollectionSession:
             with self._store._read():
                 ids = [r[0] for r in self._store._connection.execute('SELECT id FROM runs ORDER BY id')]
                 runs = [self._store._fetch_run(i) for i in ids]
-            intervals = sorted((r.requested_from, r.requested_to) for r in runs
+            from .refresh_state import confirmed
+            intervals = sorted(interval for r in runs
                 if (r.source_system,r.identity_namespace,r.chat_id,r.adapter) == (
                     scope.source_system,scope.identity_namespace,scope.chat_id,kind)
-                and r.status == 'succeeded' and r.coverage_status == 'complete'
-                and r.coverage_reason and r.coverage_reason.strip()
-                and r.requested_from is not None and r.requested_to is not None)
+                for interval in confirmed(r))
             merged = []
             for start, end in intervals:
                 if merged and start <= merged[-1][1]:

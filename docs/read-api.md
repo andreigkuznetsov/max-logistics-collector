@@ -142,3 +142,22 @@ source_revision/expected_decision/operation_key и один flight_decisions/sta
 предыдущее решение. Undo возвращает его и применяет текущие правила проекции,
 без принудительного выбора прежней вкладки. Прежние kind/payload/reasons/IDs
 не меняются, новой DB-схемы/миграции нет. Подробный [контракт](manual-exclusions.md).
+
+## Обновление сообщений117
+
+Store.start_run и CollectionSession.start_run принимают optional keyword
+context_reason: строка контекста записывается в coverage_reason атомарно с
+running/unknown. Без keyword прежнее поведение не меняется. Новое поле
+FlightSnapshot.collection_runs - detached tuple RunRecord из той же транзакции,
+что messages/decisions/directory, с default=(). Прежние четырёхпозиционные
+конструкторы сохраняются. OfflineSnapshot тоже передаёт collection_runs.
+Операция execute, typed partial, backup и [ограничения источника](message-refresh.md)
+описаны отдельно; Qt/Excel не создают второй механизм сбора.
+
+FlightSnapshot/OfflineSnapshot дополнены optional collection_backup. Его чтение
+через CorrectionSession.saved_snapshot/read_saved использует B5 backup_status с
+read_only=True под той же owning managed сессией. Каталоги/initial receipt не
+создаются; known unbacked_run_ids не выдаются за last successful update.
+BackupState дополнен unbacked_run_ids с default=(); прежний run_id по-прежнему
+указывает максимальный непокрытый succeeded run. Низкоуровневый SQL snapshot
+сохраняет default collection_backup=None; он сам не доказывает публикацию backup.

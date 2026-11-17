@@ -386,7 +386,8 @@ class Store:
                 if not versions:raise StorageError('У сообщения отсутствует текущая версия.')
                 messages.append(MessageRecord(**values,current_version=versions[0]))
             validate(self)
-            return FlightSnapshot(tuple(messages),known_codes(self),decision_snapshot(self),directory_snapshot(self))
+            runs=tuple(self._fetch_run(row[0]) for row in self._connection.execute('SELECT id FROM runs ORDER BY id'))
+            return FlightSnapshot(tuple(messages),known_codes(self),decision_snapshot(self),directory_snapshot(self),runs)
 
     def list_message_keys(self):
         with self._read():
@@ -424,7 +425,7 @@ class Store:
             raise _sql_error(exc) from exc
 
     def start_run(self, scope: RunScope, adapter: str | Adapter,
-                  requested_period: RequestedPeriod | None = None) -> int:
+                  requested_period: RequestedPeriod | None = None, *, context_reason=None) -> int:
         """Создать running/unknown с неизменяемой областью и UTC-временем часов."""
         if not isinstance(scope, RunScope) or (
                 requested_period is not None and not isinstance(requested_period, RequestedPeriod)):
@@ -433,15 +434,17 @@ class Store:
             adapter = Adapter(adapter)
         except (ValueError, TypeError) as exc:
             raise ValidationError("Неизвестный адаптер запуска.") from exc
+        if context_reason is not None:
+            _nonempty(context_reason, meaningful=True)
         with self._write():
             started = self._service_time()
             cursor = self._connection.execute(
                 "INSERT INTO runs(source_system,identity_namespace,chat_id,adapter,started_at,"
-                "requested_from,requested_to,status,coverage_status) VALUES(?,?,?,?,?,?,?,'running','unknown')",
+                "requested_from,requested_to,status,coverage_status,coverage_reason) VALUES(?,?,?,?,?,?,?,'running','unknown',?)",
                 (scope.source_system, scope.identity_namespace, scope.chat_id, str(adapter),
                  _utc_text(started),
                  _utc_text(requested_period.requested_from) if requested_period else None,
-                 _utc_text(requested_period.requested_to) if requested_period else None),
+                 _utc_text(requested_period.requested_to) if requested_period else None,context_reason),
             )
             result = cursor.lastrowid
         return result

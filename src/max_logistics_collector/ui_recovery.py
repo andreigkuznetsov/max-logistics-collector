@@ -122,10 +122,11 @@ def run_ui(adapter,name,action,probe,restore=lambda error:None,*,deadline=None,b
     cap=adapter._budget() if budget_ms is None else budget_ms
     # Opt-in full-window lookup policy. Keep the total cap and native guards;
     # a fresh scan must finish all candidates before asserting uniqueness.
-    weights=getattr(adapter,'lookup_attempt_weights',(1,1,1)) if name in ('message_lookup','recheck_field_lookup') else (1,1,1)
+    weights=(getattr(adapter,'copy_attempt_weights',(1,1,1)) if name=='copy_link' else
+             getattr(adapter,'lookup_attempt_weights',(1,1,1)) if name in ('message_lookup','recheck_field_lookup') else (1,1,1))
     if (not isinstance(weights,tuple) or len(weights)!=3
         or any(type(w) is not int or w<=0 for w in weights)):
-        raise ValueError('invalid_lookup_attempt_weights')
+        raise ValueError('invalid_copy_attempt_weights' if name=='copy_link' else 'invalid_lookup_attempt_weights')
     end=min(deadline or float('inf'),time.monotonic()+cap/1000,
             adapter.deadline if adapter.deadline is not None else float('inf'))
     state={'deadline':end,'slice':end,'id':str(uuid4())};token=_active.set(state);last=None;used=0

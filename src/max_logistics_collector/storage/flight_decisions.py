@@ -120,6 +120,30 @@ def decision_kind(value):
     return 'exclude' if value.get('kind') == 'exclude' else 'apply'
 
 
+def author_only_revisions(store, mid):
+    """A narrow derived proof, never rewrite a decision or accept a text revert.
+
+    Only the last adjacent transition NULL author -> confirmed author qualifies.
+    Every source/time/availability/edit field must remain exactly equal.
+    """
+    rows = store._version_records(store._connection.execute(
+        'SELECT * FROM message_versions WHERE message_id=? ORDER BY revision DESC LIMIT 2', (mid,)))
+    if len(rows) != 2:
+        return ()
+    after, before = rows
+    ignored = {'revision', 'created_by_observation_id', 'recorded_at', 'author_name', 'author_name_origin'}
+    if (before.author_name is not None or not after.author_name or
+            after.revision != before.revision + 1 or
+            {k:v for k,v in vars(before).items() if k not in ignored} !=
+            {k:v for k,v in vars(after).items() if k not in ignored}):
+        return ()
+    return (before.revision, after.revision)
+
+
+def same_source_revision(store, mid, source, current):
+    return source == current or (source, current) == author_only_revisions(store, mid)
+
+
 def _exclude_eligible(record, previous, codes, ui_offset):
     original = classify([record], codes, ui_offset=ui_offset)
     if original.not_included:
@@ -197,7 +221,12 @@ def snapshot(store):
     if not _enabled(store):
         return dict(history=[], states={})
     validate(store)
-    return dict(history=_history(store), states={r[0]:dict(revision=r[1], active_id=r[2]) for r in store._connection.execute('SELECT message_id,revision,active_id FROM flight_decision_state')})
+    states = {r[0]:dict(revision=r[1], active_id=r[2]) for r in store._connection.execute('SELECT message_id,revision,active_id FROM flight_decision_state')}
+    for mid, state in states.items():
+        compatible = author_only_revisions(store, mid)
+        if compatible:
+            state['author_only_revisions'] = compatible
+    return dict(history=_history(store), states=states)
 
 
 def _begin(store, key, number, reason, operation_key, source_revision, expected_decision, ui_offset, actor, kind, target_kind=None):
@@ -253,9 +282,10 @@ def apply(store,key,number,*,reason,operation_key,source_revision,expected_decis
             raise DecisionError('В собственном тексте текущей версии нет кандидата для исправления.')
         if before is None and original.accepted:
             raise DecisionError('Запись уже принята. Исправляйте запись из уточнения.')
-        if before and before['source_revision']==source_revision and decision_kind(before)=='exclude':
+        compatible = before and same_source_revision(store, record.id, before['source_revision'], source_revision)
+        if compatible and decision_kind(before)=='exclude':
             raise DecisionError('Сначала отмените действующее исключение.')
-        if before and before['source_revision']==source_revision:
+        if compatible:
             try:
                 checked_number(record,before['number'],_codes(store),ui_offset)
             except DecisionError:
@@ -284,5 +314,8 @@ def exclude(store,key,*,reason,operation_key,source_revision,expected_decision,u
         record,before,req,retry = _begin(store,key,None,reason,operation_key,source_revision,expected_decision,ui_offset,actor,'exclude')
         if retry:
             return retry
+        if (before and decision_kind(before)=='exclude' and
+                same_source_revision(store,record.id,before['source_revision'],source_revision)):
+            raise DecisionError('Сообщение уже исключено. Сначала отмените исключение.')
         _exclude_eligible(record,before,_codes(store),ui_offset)
         return _append(store,record,req,operation_key,before,None,_basis(store,record,ui_offset))
