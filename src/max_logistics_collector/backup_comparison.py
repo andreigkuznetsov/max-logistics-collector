@@ -40,6 +40,7 @@ class Comparison:
     counts: tuple[int, ...]
     date_summary: str
     details: str
+    report_details: str
 
 
 def _latest_messages(connection, existing):
@@ -120,7 +121,7 @@ def differences(current, copied, *, ui_offset=None):
     dates = set()
     unknown_dates = False
 
-    def describe(key, message):
+    def describe(key, message, prefix=''):
         nonlocal unknown_dates
         day, sent = _clock(message, ui_offset)
         if day is None:
@@ -131,7 +132,7 @@ def differences(current, copied, *, ui_offset=None):
         number = (f"Номер из ручного решения: {message['number']}" if message['number']
                   else 'Номер в тексте: ' + ', '.join(fragments) if fragments else 'Номер рейса: неизвестно')
         author = message['manual_author'] or message['author_name']
-        return f"{sent} | Автор: {_value(author)} | {number} | ID: {_identity(key)}"
+        return f"{prefix}{sent} | Автор: {_value(author)} | {number}", key
 
     def display_field(message, field):
         if field in ('message_time_value', 'source_edited_at_value'):
@@ -148,37 +149,37 @@ def differences(current, copied, *, ui_offset=None):
         for event in sorted(events, key=lambda event: (event[5], _identity(event))):
             *key, operation, stamp, kind, value, actor, reason = event
             key = tuple(key)
-            lines = [f'{moscow_time(stamp)} | {ACTIONS[kind]}']
+            lines = [(f'{moscow_time(stamp)} | {ACTIONS[kind]}', None)]
             if key in messages:
                 lines.append(describe(key, messages[key]))
                 if key in opposite and any(messages[key][f'message_time_{suffix}'] !=
                                            opposite[key][f'message_time_{suffix}']
                                            for suffix in ('value', 'precision', 'zone')):
-                    lines.append('На другой стороне: ' + describe(key, opposite[key]))
+                    lines.append(describe(key, opposite[key], 'На другой стороне: '))
             else:
                 unknown_dates = True
-                lines.append('ID решения: ' + operation)
+                lines.append(('', (operation,)))
             for label, field in (('Значение', value), ('Оператор', actor), ('Причина', reason)):
                 if field is not None:
-                    lines.append(f'{label}: {field}')
+                    lines.append((f'{label}: {field}', None))
             for _ in range(events[event]):
-                yield '\n'.join(lines)
+                yield lines
 
-    missing = [describe(key, left[key]) for key in sorted(left.keys() - right.keys())]
-    returned = [describe(key, right[key]) for key in sorted(right.keys() - left.keys())]
+    missing = [[describe(key, left[key])] for key in sorted(left.keys() - right.keys())]
+    returned = [[describe(key, right[key])] for key in sorted(right.keys() - left.keys())]
     changed = []
     for key in sorted(left.keys() & right.keys()):
         old, new = left[key], right[key]
         fields = [field for field in FIELDS if old[field] != new[field]]
         if not fields:
             continue
-        changes = [f'{FIELDS[field]}:\n  Сейчас: {display_field(old, field)}\n  В копии: {display_field(new, field)}'
+        changes = [(f'{FIELDS[field]}:\n  Сейчас: {display_field(old, field)}\n  В копии: {display_field(new, field)}', None)
                    for field in fields]
-        changed.append('\n'.join(['Сейчас: ' + describe(key, old), 'В копии: ' + describe(key, new), *changes]))
+        changed.append([describe(key, old, 'Сейчас: '), describe(key, new, 'В копии: '), *changes])
     current_events = list(event_lines(before - after, left, right))
     copied_events = list(event_lines(after - before, right, left))
     groups = (missing, returned, changed, current_events, copied_events)
-    titles = ('Отсутствуют в копии', 'Появятся после восстановления', 'Версия отличается',
+    titles = ('После восстановления не будут отображаться', 'Появятся после восстановления', 'Версия отличается',
               'Ручные решения только в текущей БД', 'Ручные решения только в копии')
     date_summary = 'Даты отправки для повторного сбора: '
     if dates:
@@ -190,6 +191,20 @@ def differences(current, copied, *, ui_offset=None):
         date_summary += 'неизвестны' if unknown_dates else 'различий нет'
     if unknown_dates and dates:
         date_summary += ' (часть дат неизвестна)'
-    details = '\n\n'.join(f'{title} ({len(lines)})\n' + ('\n\n'.join(lines) if lines else 'Нет')
-                         for title, lines in zip(titles, groups, strict=True))
-    return Comparison(tuple(map(len, groups)), date_summary, details)
+    def render(include_ids):
+        def render_row(row):
+            lines = []
+            for value, key in row:
+                if include_ids and key is not None:
+                    value = f'{value} | ID: {_identity(key)}' if value else f'ID решения: {key[0]}'
+                if value:
+                    lines.append(value)
+            return '\n'.join(lines)
+
+        sections = [
+            f'{title} ({len(rows)})\n' + '\n\n'.join(map(render_row, rows))
+            for title, rows in zip(titles, groups, strict=True) if rows
+        ]
+        return '\n\n'.join(sections) or 'Различий нет.'
+
+    return Comparison(tuple(map(len, groups)), date_summary, render(False), render(True))

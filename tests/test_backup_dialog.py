@@ -121,7 +121,9 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
                 'Автор указан вручную', 'After backup', 'Номер рейса исправлен', '0711GOJMOI6',
                 'Исправление номера отменено', 'Сообщение исключено', 'Исключение отменено',
                 'повторный сбор не восстановит.'))
-            assert report.toPlainText() in text
+            assert 'Выбранная копия: Предыдущая\n' in text
+            assert 'ID:' not in report.toPlainText() and 'ID:' in text
+            assert 'После восстановления не будут отображаться' not in report.toPlainText()
             option = 'Восстановить' if answer == QMessageBox.StandardButton.Yes else 'Отмена'
             if answer == QMessageBox.StandardButton.Yes:
                 @guarded
@@ -306,6 +308,8 @@ def test_comparison_copies_scrolled_rows_and_unknown_result(tmp_path):
         assert comparison.counts == (70, 1, 1, 0, 0)
         assert comparison.date_summary.endswith('16.11.2026')
         assert '16.11.2026 04:15 | Автор' in comparison.details
+        same = differences(current._connection, current._connection)
+        assert same.details == same.report_details == 'Различий нет.'
 
     app = QApplication.instance() or QApplication([])
     errors = []
@@ -323,8 +327,13 @@ def test_comparison_copies_scrolled_rows_and_unknown_result(tmp_path):
                 buttons['Скопировать отчёт'].click()
                 assert app.activeModalWidget() is dialog
                 copied_report = app.clipboard().text()
-                assert report.toPlainText() in copied_report
+                assert 'Выбранная копия: Предыдущая\n' in copied_report
+                assert 'synthetic-copy' not in copied_report
+                assert 'ID:' not in report.toPlainText()
                 if result is not None:
+                    assert 'После восстановления не будут отображаться (70)' in report.toPlainText()
+                    assert 'Ручные решения только' not in report.toPlainText()
+                    assert 'current-69' not in report.toPlainText()
                     for value in ('current-69', 'copy-only', 'текущая версия', 'версия копии',
                                   '16.11.2026', 'Синтетический автор', '1511GOJMOI3'):
                         assert value in copied_report

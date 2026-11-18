@@ -233,7 +233,7 @@ def confirm_comparison(parent, choice, current_at, comparison):
     box.resize(810, 630)
     layout = QVBoxLayout(box)
     summary = (
-        f'Выбранная копия: {slot_name(choice)} ({choice.backup_id})\n'
+        f'Выбранная копия: {slot_name(choice)}\n'
         f'Копия создана: {choice.moscow_time}\n'
         f'Последнее изменение текущих данных: {moscow_time(current_at)}\n'
         f'Данные в копии обновлены: {moscow_time(choice.data_at)}\n'
@@ -241,7 +241,7 @@ def confirm_comparison(parent, choice, current_at, comparison):
     )
     if comparison is None:
         summary += '\n\nСравнение не выполнено. Точные различия и даты повторного сбора неизвестны.'
-        details = 'Подробности сравнения недоступны.'
+        details = report_details = 'Подробности сравнения недоступны.'
     else:
         missing, returned, changed, current_only, copy_only = comparison.counts
         summary += (
@@ -251,6 +251,7 @@ def confirm_comparison(parent, choice, current_at, comparison):
             + comparison.date_summary
         )
         details = comparison.details
+        report_details = comparison.report_details
     guidance = (
         'После восстановления откроются данные выбранной копии. Можно повторно собрать сообщения '
         'за указанные даты отправки и сверить результат со списком. Сообщения, которых больше нет '
@@ -288,7 +289,7 @@ def confirm_comparison(parent, choice, current_at, comparison):
     cancel.setFocus()
 
     def copy_report():
-        QApplication.clipboard().setText(summary + '\n\nПодробности сравнения\n' + details + '\n\n' + guidance)
+        QApplication.clipboard().setText(summary + '\n\nПодробности сравнения\n' + report_details + '\n\n' + guidance)
         feedback.setText('Отчёт скопирован.')
 
     copy.clicked.connect(copy_report)
