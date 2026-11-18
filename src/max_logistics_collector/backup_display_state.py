@@ -47,26 +47,6 @@ def last_data_change(connection):
     return latest.isoformat() if latest else None
 
 
-def differences(current, copied):
-    def messages(connection):
-        return {tuple(r[:4]):tuple(r[4:]) for r in connection.execute("""
-            SELECT m.source_system,m.identity_namespace,m.chat_id,m.source_message_id,v.*
-            FROM messages m JOIN message_versions v ON v.message_id=m.id
-            WHERE v.revision=(SELECT MAX(revision) FROM message_versions WHERE message_id=m.id)
-        """)}
-    def events(connection):
-        existing = tables(connection)
-        return {(table, *row) for table in DECISIONS if table in existing
-                for row in connection.execute(f'SELECT * FROM {table}')}
-    if current.execute('PRAGMA user_version').fetchone() != copied.execute('PRAGMA user_version').fetchone():
-        return None
-    left, right = messages(current), messages(copied)
-    before, after = events(current), events(copied)
-    return (len(left.keys()-right.keys()), len(right.keys()-left.keys()),
-            sum(left[k]!=right[k] for k in left.keys()&right.keys()),
-            len(before-after), len(after-before))
-
-
 def restore_status(store):
     """Follow durable, hash-bound requests, including cancelled later switches."""
     owner = store._owner

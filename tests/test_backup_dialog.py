@@ -2,7 +2,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QListWidget, QMessageBox, QPlainTextEdit, QPushButton
 
 from max_logistics_collector import restore_activation
 from max_logistics_collector.collection_workflow import CollectionSession
@@ -83,6 +83,13 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
     CollectionSession(store).retry_backup()
     row = next(r for r in controller.projection().accepted if r.key == row.key)
     controller.set_manual_author(row, 'After backup')
+    def entry(key, group):
+        return next(item for item in getattr(controller.projection(), group) if item.key[-1] == key)
+
+    controller.undo(entry('CORRECTED', 'accepted'), 'Отмена тестового исправления', str(uuid4()))
+    controller.apply(entry('CORRECTED', 'clarification'), '0711GOJMOI6', 'Тестовое исправление', str(uuid4()))
+    controller.undo_exclusion(entry('EXCLUDED', 'excluded'), 'Отмена тестового исключения', str(uuid4()))
+    controller.exclude(entry('EXCLUDED', 'accepted'), 'Тестовое исключение', str(uuid4()))
     from max_logistics_collector.backup_dialog import inspect_backups
     _, pair = inspect_backups(store)
     source_backup_time = pair[1].moscow_time
@@ -100,13 +107,21 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         @guarded
         def accept():
             box = app.activeModalWidget()
-            assert isinstance(box, QMessageBox)
-            assert date_label in box.text()
-            assert all(label in box.text() for label in ('Последнее изменение текущих данных',
-                                                         'Копия создана', 'Данные в копии обновлены'))
-            buttons = {button.text(): button for button in box.buttons()}
-            assert box.defaultButton() is buttons['Отмена']
-            assert 'Сообщения только в текущей БД' in box.text()
+            assert isinstance(box, QDialog) and box.objectName() == 'confirmBackupRestore'
+            buttons = {button.text(): button for button in box.findChildren(QPushButton)}
+            assert buttons['Отмена'].isDefault()
+            report = box.findChild(QPlainTextEdit, 'comparisonDetails')
+            assert report.isReadOnly()
+            buttons['Скопировать отчёт'].click()
+            assert app.activeModalWidget() is box
+            assert box.findChild(QLabel, 'comparisonCopyFeedback').text() == 'Отчёт скопирован.'
+            text = app.clipboard().text()
+            assert all(label in text for label in (date_label, 'Последнее изменение текущих данных',
+                'Копия создана', 'Данные в копии обновлены', 'Сообщения только в текущей БД',
+                'Автор указан вручную', 'After backup', 'Номер рейса исправлен', '0711GOJMOI6',
+                'Исправление номера отменено', 'Сообщение исключено', 'Исключение отменено',
+                'повторный сбор не восстановит.'))
+            assert report.toPlainText() in text
             option = 'Восстановить' if answer == QMessageBox.StandardButton.Yes else 'Отмена'
             if answer == QMessageBox.StandardButton.Yes:
                 @guarded
@@ -256,3 +271,62 @@ def test_pending_restore_is_not_cancelled_without_separate_consent(tmp_path, mon
     assert backup_dialog.restore_selected(tmp_path, 'sid', tmp_path/'original', choice,
         expected, migrate=True, confirm_cancel=lambda: False) == 'pending'
     assert not cancelled
+
+def test_comparison_copies_scrolled_rows_and_unknown_result(tmp_path):
+    from datetime import UTC, datetime
+    from max_logistics_collector.backup_comparison import differences
+    from max_logistics_collector.backup_dialog import BackupChoice, confirm_comparison
+    from max_logistics_collector.refresh_sources import SyntheticSource
+    from max_logistics_collector.storage import open_store
+    from max_logistics_collector.synthetic_demo import chat_fixture
+
+    now = datetime(2026, 11, 19, tzinfo=UTC)
+    source = SyntheticSource(chat_fixture())
+    with (open_store(tmp_path/'current.sqlite3', create=True, clock=lambda: now) as current,
+          open_store(tmp_path/'copy.sqlite3', create=True, clock=lambda: now) as copied):
+        def populate(store, changed, other_ids):
+            run = store.start_run(source.scope, 'browser')
+            for key, text in [('both', changed), *other_ids]:
+                record = dict(id=key, created_at='2026-11-15T23:15:00-02:00',
+                              text=text, author='Синтетический автор')
+                store.observe(run, key, source.observation(record, now))
+            store.finish_run(run, 'succeeded')
+
+        populate(current, '1511GOJMOI1 текущая версия',
+                 [(f'current-{i:02}', '1511GOJMOI2 Только сейчас') for i in range(70)])
+        populate(copied, '1511GOJMOI1 версия копии', [('copy-only', '1511GOJMOI3 Только в копии')])
+        comparison = differences(current._connection, copied._connection)
+        assert comparison.counts == (70, 1, 1, 0, 0)
+        assert comparison.date_summary.endswith('16.11.2026')
+
+    app = QApplication.instance() or QApplication([])
+    errors = []
+    choice = BackupChoice('synthetic-copy', 'digest', now.isoformat(), True, now.isoformat(), 'previous')
+    for result in (comparison, None):
+        def check():
+            dialog = app.activeModalWidget()
+            try:
+                report = dialog.findChild(QPlainTextEdit, 'comparisonDetails')
+                buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
+                assert buttons['Отмена'].isDefault()
+                if result is not None:
+                    assert report.verticalScrollBar().maximum() > 0
+                    assert report.verticalScrollBar().value() == 0
+                buttons['Скопировать отчёт'].click()
+                assert app.activeModalWidget() is dialog
+                copied_report = app.clipboard().text()
+                assert report.toPlainText() in copied_report
+                if result is not None:
+                    for value in ('current-69', 'copy-only', 'текущая версия', 'версия копии',
+                                  '16.11.2026', 'Синтетический автор', '1511GOJMOI3'):
+                        assert value in copied_report
+                else:
+                    assert 'Сравнение не выполнено' in copied_report
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                dialog.reject()
+
+        QTimer.singleShot(20, check)
+        assert not confirm_comparison(None, choice, now.isoformat(), result)
+        assert not errors, errors

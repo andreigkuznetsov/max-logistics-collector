@@ -5,7 +5,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import backup, backup_catalog as catalog
-from .backup_display_state import differences, last_data_change, moscow_time, restore_status
+from .backup_display_state import last_data_change, moscow_time, restore_status
+from .backup_comparison import differences
 from .managed import _load as load_registration
 from .restore_activation import activate_candidate, activation_status, cancel_activation
 from .restore_candidate import restore_preparation
@@ -18,7 +19,7 @@ class BackupChoice:
     created_at: str
     verified: bool
     data_at: str | None = None
-    delta: tuple[int, ...] | None = None
+    slot: str = ''
 
     @property
     def moscow_time(self):
@@ -43,16 +44,15 @@ def inspect_backups(store):
             verified = False
         else:
             verified = True
-        data_at, delta = None, None
+        data_at = None
         if verified:
             try:
                 with backup._owned_connection(owner,folder/'database.sqlite3','ro',deadline) as copy:
                     data_at = last_data_change(copy)
-                    delta = differences(store._connection,copy)
             except Exception:
-                data_at, delta = None, None
+                data_at = None
         choices.append(BackupChoice(ref['backup_id'], ref['manifest_sha256'], manifest['created_at'],
-                                    verified, data_at, delta))
+                                    verified, data_at, slot))
     return root, tuple(choices)
 
 
@@ -131,8 +131,8 @@ def make_backup_dialog(parent, store, restore):
         label.setText({0:'Проверенных резервных копий нет.',
                        1:'Доступна только одна проверенная резервная копия.',
                        2:'Доступны две проверенные резервные копии.'}[count])
-        for index, choice in enumerate(choices):
-            slot = 'Последняя' if index == 0 else 'Предыдущая'
+        for choice in choices:
+            slot = slot_name(choice)
             rows.addItem(slot + ': создана ' + choice.moscow_time + ' (Москва) - ' +
                          ('проверена' if choice.verified else 'проверка не пройдена') +
                          '\nДанные в копии обновлены: ' + moscow_time(choice.data_at) + ' (Москва)')
@@ -164,30 +164,20 @@ def make_backup_dialog(parent, store, restore):
         if index < 0 or not choices[index].verified:
             return
         choice = choices[index]
-        message = (
-            'Последнее изменение текущих данных: ' + moscow_time(current_at) + '\n'
-            'Копия создана: ' + choice.moscow_time + '\n'
-            'Данные в копии обновлены: ' + moscow_time(choice.data_at) + '\n'
-            'Время указано по Москве.\n\n'
-            'Будут открыты данные из выбранной копии. Изменения, которых нет в копии, '
-            'не появятся в восстановленной БД.')
-        if choice.delta is None:
-            message += '\nТочные различия неизвестны.'
-        else:
-            missing, returned, changed, current_only, copy_only = choice.delta
-            message += (f'\nСообщения только в текущей БД: {missing}, только в копии: {returned}, '
-                        f'с разной последней версией: {changed}.'
-                        f'\nСобытия ручных решений только в текущей БД: {current_only}, только в копии: {copy_only}.')
-        box = QMessageBox(dialog)
-        box.setObjectName('confirmBackupRestore')
-        box.setWindowTitle('Подтверждение восстановления')
-        box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(message)
-        apply = box.addButton('Восстановить', QMessageBox.ButtonRole.AcceptRole)
-        cancel = box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(cancel);box.setEscapeButton(cancel)
-        box.exec()
-        if box.clickedButton() is not apply:
+        comparison = None
+        current_snapshot_at = current_at
+        try:
+            owner, _, deadline = catalog._context(store, 30, read_only=True)
+            folder_for_choice = folder / choice.backup_id
+            catalog._validate_attempt(store, owner, folder_for_choice, deadline,
+                                      {'backup_id': choice.backup_id, 'manifest_sha256': choice.manifest_sha256})
+            with (backup._owned_connection(owner, folder_for_choice/'database.sqlite3', 'ro', deadline) as copy,
+                  backup._source_snapshot(store, deadline) as current):
+                current_snapshot_at = last_data_change(current)
+                comparison = differences(current, copy)
+        except Exception:
+            pass
+        if not confirm_comparison(dialog, choice, current_snapshot_at, comparison):
             return
         migrate = expected['format'] == 1
         if migrate and QMessageBox.question(
@@ -225,3 +215,84 @@ def make_backup_dialog(parent, store, restore):
             dialog.accept()
     choose.clicked.connect(confirm)
     return dialog
+
+
+def slot_name(choice):
+    return 'Последняя' if choice.slot == 'latest' else 'Предыдущая'
+
+
+def confirm_comparison(parent, choice, current_at, comparison):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (
+        QApplication, QDialog, QDialogButtonBox, QGroupBox, QLabel, QPlainTextEdit, QVBoxLayout,
+    )
+
+    box = QDialog(parent)
+    box.setObjectName('confirmBackupRestore')
+    box.setWindowTitle('Подтверждение восстановления')
+    box.resize(810, 630)
+    layout = QVBoxLayout(box)
+    summary = (
+        f'Выбранная копия: {slot_name(choice)} ({choice.backup_id})\n'
+        f'Копия создана: {choice.moscow_time}\n'
+        f'Последнее изменение текущих данных: {moscow_time(current_at)}\n'
+        f'Данные в копии обновлены: {moscow_time(choice.data_at)}\n'
+        'Время указано по Москве.'
+    )
+    if comparison is None:
+        summary += '\n\nСравнение не выполнено. Точные различия и даты повторного сбора неизвестны.'
+        details = 'Подробности сравнения недоступны.'
+    else:
+        missing, returned, changed, current_only, copy_only = comparison.counts
+        summary += (
+            f'\n\nСообщения только в текущей БД: {missing}, только в копии: {returned}, '
+            f'с разной последней версией: {changed}.\n'
+            f'Ручные решения только в текущей БД: {current_only}, только в копии: {copy_only}.\n'
+            + comparison.date_summary
+        )
+        details = comparison.details
+    guidance = (
+        'После восстановления откроются данные выбранной копии. Можно повторно собрать сообщения '
+        'за указанные даты отправки и сверить результат со списком. Сообщения, которых больше нет '
+        'в доступной истории MAX, могут не вернуться. Ручные решения, отсутствующие в копии, '
+        'повторный сбор не восстановит.'
+    )
+
+    def label(value):
+        widget = QLabel(value)
+        widget.setTextFormat(Qt.TextFormat.PlainText)
+        widget.setWordWrap(True)
+        widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        return widget
+
+    layout.addWidget(label(summary))
+    group = QGroupBox('Подробности сравнения')
+    body = QVBoxLayout(group)
+    report = QPlainTextEdit()
+    report.setObjectName('comparisonDetails')
+    report.setReadOnly(True)
+    report.setPlainText(details)
+    body.addWidget(report)
+    layout.addWidget(group, 1)
+    layout.addWidget(label(guidance))
+    feedback = label('')
+    feedback.setObjectName('comparisonCopyFeedback')
+    layout.addWidget(feedback)
+    buttons = QDialogButtonBox()
+    copy = buttons.addButton('Скопировать отчёт', QDialogButtonBox.ButtonRole.ActionRole)
+    apply = buttons.addButton('Восстановить', QDialogButtonBox.ButtonRole.AcceptRole)
+    cancel = buttons.addButton('Отмена', QDialogButtonBox.ButtonRole.RejectRole)
+    copy.setAutoDefault(False)
+    apply.setAutoDefault(False)
+    cancel.setDefault(True)
+    cancel.setFocus()
+
+    def copy_report():
+        QApplication.clipboard().setText(summary + '\n\nПодробности сравнения\n' + details + '\n\n' + guidance)
+        feedback.setText('Отчёт скопирован.')
+
+    copy.clicked.connect(copy_report)
+    buttons.accepted.connect(box.accept)
+    buttons.rejected.connect(box.reject)
+    layout.addWidget(buttons)
+    return box.exec() == QDialog.DialogCode.Accepted
