@@ -58,8 +58,6 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
         for value, basis in suggestions:
             number.addItem(value + ' · ' + basis, value)
         number.setCurrentIndex(-1)
-        number.currentIndexChanged.connect(lambda index: number.setEditText(number.itemData(index)) if index >= 0 else None)
-        number.activated.connect(lambda index: number.setEditText(number.itemData(index)))
         if len(suggestions) > 1:
             explanation = 'Выберите номер из списка. Рядом с каждым номером указано основание.'
         elif suggestions:
@@ -98,6 +96,40 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
         counter.setText(str(len(value))+' / 255')
         apply_button.setEnabled(bool(value.strip()) and len(value)<=255 and '\0' not in value)
     reason.textChanged.connect(reason_changed)
+    if number is not None:
+        reasons = {
+            'Исправлено оформление': 'Исправлено оформление номера рейса',
+            'Найден в сохранённых сообщениях':
+                'Номер найден в сохранённых сообщениях за ту же дату рейса и по тому же маршруту',
+        }
+        automatic_reason = ''
+        reason_edited = False
+
+        def mark_reason_edited():
+            nonlocal reason_edited
+            reason_edited = True
+
+        def select_suggestion(index):
+            nonlocal automatic_reason
+            if index < 0:
+                return
+            value, basis = suggestions[index]
+            number.setEditText(value)
+            if not reason_edited and reason.text() == automatic_reason:
+                automatic_reason = reasons.get(basis, '')
+                reason.setText(automatic_reason)
+
+        def edit_number(value):
+            nonlocal automatic_reason
+            if automatic_reason and not reason_edited and reason.text() == automatic_reason:
+                reason.clear()
+                automatic_reason = ''
+
+        reason.textEdited.connect(mark_reason_edited)
+        number.lineEdit().textEdited.connect(edit_number)
+        number.currentIndexChanged.connect(select_suggestion)
+        number.activated.connect(select_suggestion)
+
     def confirm():
         apply_button.setEnabled(False); error.clear()
         try:
