@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 
-from .storage.errors import StorageError
+from .storage.errors import ManualAuthorTimestampError, StorageError
 from .storage.health import validate_history
 from .storage.schema import SCHEMA_VERSION
 from .storage.sqlite import _check_schema, _check_sidecars
@@ -243,7 +243,7 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
         deadline.check()
         return result
     except (sqlite3.Error, OSError, ValueError, TypeError, StorageError) as exc:
-        if isinstance(exc, (BackupError, ManagedCleanupError)):
+        if isinstance(exc, (BackupError, ManagedCleanupError, ManualAuthorTimestampError)):
             raise
         if deadline.expired():
             raise BackupTimeoutError('Backup deadline expired') from None

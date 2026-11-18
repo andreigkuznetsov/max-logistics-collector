@@ -5,6 +5,13 @@ class StorageError(Exception):
     """Ошибка SQLite или файловой системы."""
 
 
+class ManualAuthorTimestampError(StorageError):
+    """Safe diagnostic for an invalid manual author event timestamp."""
+
+    def __init__(self):
+        super().__init__('Некорректная дата и время события ручного указания автора.')
+
+
 class StorageBusyError(StorageError):
     """База заблокирована либо имеет журнал, требующий отдельного рассмотрения."""
 

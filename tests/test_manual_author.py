@@ -116,3 +116,92 @@ def test_manual_author_qt_search_excel_restart_and_backup(tmp_path):
         row = next(row for row in updated.accepted if row.key == entry.key)
         assert row.record.effective_author_name == 'Source Author'
         assert [event[1] for event in row.record.manual_author_history] == ['Test Author', 'New Author', None]
+
+
+
+def test_backup_and_restore_refuse_invalid_manual_author_timestamp(tmp_path):
+    from dataclasses import replace
+    import hashlib
+    import json
+    import sqlite3
+    from contextlib import closing
+    from uuid import uuid4
+    import pytest
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTextEdit
+    from max_logistics_collector import backup_catalog
+    from max_logistics_collector.flight_corrections import project_snapshot
+    from max_logistics_collector.restore_candidate import restore_preparation
+    from max_logistics_collector.storage.errors import ManualAuthorTimestampError
+
+    workspace = prepare_workspace(tmp_path / 'fixture')
+    assert main(['--workspace', str(workspace), '--prepare-manual-authors', str(tmp_path / 'v10.sqlite3')]) == 0
+    control = workspace / 'control'
+    valid_id, invalid_id = str(uuid4()), str(uuid4())
+    with CorrectionSession(workspace, ui_offset='+03:00') as session:
+        entry = session.projection().accepted[0]
+        session.set_manual_author(entry, 'Backup author')
+        sid = session.store.storage_identity()['storage_id']
+        session.store.publish_backup(valid_id)
+
+    root = control / 'backups' / sid
+    folder = root / valid_id
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    with restore_preparation(sid, profile_dir=control) as restore:
+        selected = restore.inspect_backup(valid_id)
+        good = restore.prepare_backup(selected, str(uuid4()), confirm_data_loss=True)
+    with open_store(good.path) as store:
+        projection = project_snapshot(store.saved_flight_snapshot(), ui_offset='+03:00')
+    app = QApplication.instance() or QApplication([])
+    window = make_window(projection)
+    table = window.tables[0]
+    row = next(i for i in range(table.rowCount())
+               if table.item(i, 0).data(Qt.ItemDataRole.UserRole).key == entry.key)
+    histories = []
+
+    def read_history():
+        dialog = app.activeModalWidget()
+        try:
+            histories.append(dialog.findChild(QTextEdit, 'decisionHistory').toPlainText())
+        finally:
+            dialog.reject()
+
+    QTimer.singleShot(0, read_history)
+    window.open_detail(0, row)
+    window.close()
+    assert histories and 'Автор указан' in histories[0] and 'Backup author' in histories[0]
+
+    def corrupt(path):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("UPDATE manual_author_events SET recorded_at='garbage'")
+            db.commit()
+
+    index_path = root / 'index.json'
+    index_before = index_path.read_bytes()
+    # Corrupt after the managed gate opens so the test exercises publication.
+    with CorrectionSession(workspace, ui_offset='+03:00') as session:
+        corrupt(workspace / 'messages.sqlite3')
+        with pytest.raises(ManualAuthorTimestampError, match='Некорректная дата и время'):
+            session.store.publish_backup(invalid_id)
+    assert index_path.read_bytes() == index_before
+    assert not (root / invalid_id).exists()
+
+    # Model an already published legacy backup with consistent file metadata.
+    # Updating the file and manifest hashes forces the restore path to reach
+    # semantic validation instead of rejecting an outer checksum first.
+    database = folder / 'database.sqlite3'
+    corrupt(database)
+    manifest_path = folder / 'manifest.json'
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest.update(sha256=digest(database), file_size=database.stat().st_size)
+    manifest_path.write_bytes(backup_catalog._json(manifest))
+    manifest_hash = digest(manifest_path)
+    index = json.loads(index_before)
+    index['latest']['manifest_sha256'] = manifest_hash
+    index_path.write_bytes(backup_catalog._json(index))
+    attempt = str(uuid4())
+    with restore_preparation(sid, profile_dir=control) as restore:
+        with pytest.raises(ManualAuthorTimestampError, match='Некорректная дата и время'):
+            restore.prepare_backup(replace(selected, manifest_sha256=manifest_hash),
+                                   attempt, confirm_data_loss=True)
+    assert not (control / 'restore-candidates' / sid / attempt / 'ready.json').exists()

@@ -1,10 +1,11 @@
 """Read-only history checks on a private, schema-validated memory or backup copy."""
 
 from dataclasses import asdict
+from datetime import timedelta
 import json
 
-from .errors import StorageError
-from .models import RunScope, RequestedPeriod, _nonempty
+from .errors import ManualAuthorTimestampError, StorageError, ValidationError
+from .models import RunScope, RequestedPeriod, _nonempty, _utc
 from .observations import (
     MessageKey, MessageObservation, TextReading, AuthorReading, MessageTimeReading,
     AvailabilityReading, SourceEditEvidence,
@@ -135,5 +136,12 @@ def validate_history(connection):
         if schema_version in (7,8,9,10,11):
             from .flight_decisions import validate as validate_flights
             validate_flights(store)
+        if schema_version == 11:
+            for (recorded_at,) in connection.execute('SELECT recorded_at FROM manual_author_events'):
+                try:
+                    # Moscow display adds three hours to the normalized UTC instant.
+                    _utc(recorded_at) + timedelta(hours=3)
+                except (ValidationError, OverflowError):
+                    raise ManualAuthorTimestampError() from None
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         raise StorageError('Invalid stored application representation') from exc
