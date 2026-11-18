@@ -484,7 +484,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     from .desktop_workspace import digest
                     # A different writer between job release and re-acquiring the
                     # managed gate invalidates the detached view. Fail closed.
-                    if digest(controller.workspace/'messages.sqlite3')!=snapshot.sha256:raise ValueError('saved_view_changed_before_reopen')
+                    if digest(controller.active_database)!=snapshot.sha256:raise ValueError('saved_view_changed_before_reopen')
                     self.refresh_busy=False
                     self.load_projection(projection)
                     for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(True)

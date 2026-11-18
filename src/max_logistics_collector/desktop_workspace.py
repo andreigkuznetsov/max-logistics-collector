@@ -89,6 +89,7 @@ class DesktopSession:
         try:
             active=Path(self.store.storage_identity()['active']['path']).resolve()
             if active!=database:raise CaseError('Регистрация указывает не на рабочую копию.')
+            self.active_database=active
             if enable_cases:
                 self.store.enable_cases(self.workspace/('before-cases-'+str(uuid4())+'.sqlite3'))
             self.schema_version=self.store._connection.execute('PRAGMA user_version').fetchone()[0]
