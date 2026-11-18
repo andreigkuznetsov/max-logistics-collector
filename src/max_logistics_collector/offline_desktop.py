@@ -443,7 +443,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             from .flight_corrections import CorrectionSession
             from PySide6.QtCore import QTimer
 
-            def restore(choice):
+            def restore(choice, expected, *, migrate, confirm_cancel):
                 nonlocal controller
                 workspace, offset = controller.workspace, controller.ui_offset
                 previous = controller.active_database
@@ -453,7 +453,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 except Exception:
                     outcome = 'unavailable'
                 else:
-                    outcome = restore_selected(workspace, sid, previous, choice)
+                    outcome = restore_selected(workspace, sid, previous, choice, expected,
+                                               migrate=migrate, confirm_cancel=confirm_cancel)
                     if outcome == 'unchanged':
                         try:
                             current = CorrectionSession(workspace,ui_offset=offset)
@@ -461,9 +462,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                                 current.close()
                                 raise ValueError('unexpected_active_database')
                             controller = self._reopened_controller = current
+                            self.load_projection(current.projection())
                         except Exception:
                             outcome = 'unavailable'
-                if outcome in ('restored','unavailable'):
+                if outcome != 'unchanged':
                     for button in (self.refresh_button,self.export_button,self.catalog_button,self.about_button):
                         button.setEnabled(False)
                 return outcome

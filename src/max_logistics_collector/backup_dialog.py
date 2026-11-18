@@ -1,6 +1,6 @@
 """Published backup selection and explicit managed restoration in Qt."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -46,7 +46,7 @@ def inspect_backups(store):
     return root, tuple(choices)
 
 
-def restore_selected(workspace, sid, previous, choice):
+def restore_selected(workspace, sid, previous, choice, expected, *, migrate, confirm_cancel):
     """Resolve the actual outcome, including a lost response during activation."""
     control = workspace/'control'
     operation = str(uuid4())
@@ -54,11 +54,13 @@ def restore_selected(workspace, sid, previous, choice):
     try:
         with restore_preparation(sid, profile_dir=control) as restore:
             fresh = restore.inspect_backup(choice.backup_id)
+            if fresh.expected_descriptor != expected:
+                return 'unavailable'
             if (fresh.manifest_sha256, fresh.created_at) != (choice.manifest_sha256, choice.created_at):
                 return 'unchanged'
             candidate = restore.prepare_backup(fresh, str(uuid4()), confirm_data_loss=True)
         result = activate_candidate(sid, candidate.attempt_id, operation, candidate.report_sha256,
-                                    confirm_restore=True, confirm_format_migration=True, profile_dir=control)
+                                    confirm_restore=True, confirm_format_migration=migrate, profile_dir=control)
         if result.state == 'active':
             return 'restored'
     except Exception:
@@ -66,6 +68,8 @@ def restore_selected(workspace, sid, previous, choice):
     if candidate is not None:
         try:
             if activation_status(sid, operation, profile_dir=control).state == 'pending':
+                if not confirm_cancel():
+                    return 'pending'
                 cancel_activation(sid, operation, confirm_cancel=True, profile_dir=control)
         except Exception:
             pass
@@ -87,6 +91,7 @@ def make_backup_dialog(parent, store, restore):
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QListWidget, QPushButton, QVBoxLayout, QMessageBox
 
+    expected = asdict(store._owner._descriptor)
     dialog = QDialog(parent)
     dialog.setObjectName('backupCopies')
     dialog.setWindowTitle('Резервные копии')
@@ -149,7 +154,22 @@ def make_backup_dialog(parent, store, restore):
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        result = restore(choice)
+        migrate = expected['format'] == 1
+        if migrate and QMessageBox.question(
+                dialog, 'Обновление формата регистрации',
+                'Для активации нужно обновить формат регистрации БД с v1 до v2. '
+                'Прежняя версия программы не сможет открыть эту регистрацию. Продолжить?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        def confirm_cancel():
+            return QMessageBox.question(
+                dialog, 'Незавершённое восстановление',
+                'Активация не завершилась. Отменить переключение и сохранить текущую БД активной?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+
+        result = restore(choice, expected, migrate=migrate, confirm_cancel=confirm_cancel)
         if result == 'restored':
             QMessageBox.information(dialog, 'Восстановление завершено',
                                     'Перезапустите приложение, чтобы открыть восстановленную БД.')
@@ -158,6 +178,11 @@ def make_backup_dialog(parent, store, restore):
             QMessageBox.warning(dialog, 'Восстановление не выполнено',
                                 'Текущая БД сохранена. Заново откройте список и проверьте выбранную копию.')
             dialog.reject()
+        elif result == 'pending':
+            QMessageBox.warning(dialog, 'Восстановление ожидает решения',
+                                'Прежний файл БД сохранён. Переключение не завершено. '
+                                'Перед открытием приложения завершите или отмените операцию восстановления.')
+            dialog.accept()
         else:
             QMessageBox.warning(dialog, 'Состояние восстановления требует проверки',
                                 'Не удалось подтвердить активную БД. Приложение будет закрыто. '

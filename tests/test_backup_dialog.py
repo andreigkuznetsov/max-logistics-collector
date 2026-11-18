@@ -82,7 +82,7 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
     controller.set_manual_author(row, 'After backup')
     source_hash = sha256(original.read_bytes()).hexdigest()
 
-    def restore_choice(answer, result_title=None):
+    def restore_choice(answer, result_title=None, *, approve_format=True):
         dialog = app.activeModalWidget()
         assert dialog.objectName() == 'backupCopies'
         choices = dialog.findChild(QListWidget, 'backupList')
@@ -95,15 +95,39 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
             box = app.activeModalWidget()
             assert isinstance(box, QMessageBox)
             assert date_label in box.text() and 'Изменения после' in box.text()
-            if result_title:
+            if answer == QMessageBox.StandardButton.Yes:
                 @guarded
-                def result():
+                def verify_result():
                     notice = app.activeModalWidget()
                     assert notice.windowTitle() == result_title
                     if result_title == 'Восстановление завершено':
                         assert 'Перезапустите приложение' in notice.text()
                     notice.accept()
-                QTimer.singleShot(100, result)
+
+                @guarded
+                def result():
+                    notice = app.activeModalWidget()
+                    if result_title == 'Восстановление не выполнено':
+                        assert notice.windowTitle() == 'Незавершённое восстановление'
+                        QTimer.singleShot(100, verify_result)
+                        notice.button(QMessageBox.StandardButton.Yes).click()
+                    else:
+                        verify_result()
+
+                @guarded
+                def format_consent():
+                    migration = app.activeModalWidget()
+                    assert migration.windowTitle() == 'Обновление формата регистрации'
+                    if approve_format:
+                        QTimer.singleShot(100, result)
+                    option = QMessageBox.StandardButton.Yes if approve_format else QMessageBox.StandardButton.No
+                    migration.button(option).click()
+
+                from max_logistics_collector.managed import _load
+                if _load(workspace/'control').format == 1:
+                    QTimer.singleShot(100, format_consent)
+                else:
+                    QTimer.singleShot(100, result)
             box.button(answer).click()
 
         QTimer.singleShot(10, accept)
@@ -114,6 +138,11 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
     open_dialog(lambda: restore_choice(QMessageBox.StandardButton.No))
     assert controller.active_database == original and not controller.closed
     assert sha256(original.read_bytes()).hexdigest() == source_hash
+
+    registration = workspace/'control/store.json'
+    original_registration = registration.read_bytes()
+    open_dialog(lambda: restore_choice(QMessageBox.StandardButton.Yes, approve_format=False))
+    assert registration.read_bytes() == original_registration and not controller.closed
 
     publish = restore_activation._publish
     # Raise after an actual pending transition, only on the intended activation.
@@ -140,3 +169,67 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         assert restarted.tables[0].rowCount() == 0
         restarted.close()
     assert sha256(original.read_bytes()).hexdigest() == source_hash
+
+
+
+def test_restore_refuses_changed_registration_before_preparing(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from max_logistics_collector import backup_dialog
+
+    choice = backup_dialog.BackupChoice('chosen', 'manifest', '2026-11-18T00:00:00Z', True)
+    expected = {'generation': 1, 'active': {'path': 'original'}}
+    inspected = []
+    prepared = []
+
+    class Restore:
+        def inspect_backup(self, bid):
+            inspected.append(bid)
+            return SimpleNamespace(expected_descriptor={'generation': 2, 'active': {'path': 'other'}},
+                                   manifest_sha256=choice.manifest_sha256, created_at=choice.created_at)
+
+        def prepare_backup(self, *args, **kwargs):
+            prepared.append(True)
+
+    @contextmanager
+    def open_restore(*args, **kwargs):
+        yield Restore()
+
+    monkeypatch.setattr(backup_dialog, 'restore_preparation', open_restore)
+    assert backup_dialog.restore_selected(tmp_path, 'sid', tmp_path/'original', choice,
+        expected, migrate=True, confirm_cancel=lambda: False) == 'unavailable'
+    assert inspected == ['chosen'] and not prepared
+
+
+
+def test_pending_restore_is_not_cancelled_without_separate_consent(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from max_logistics_collector import backup_dialog
+
+    expected = {'generation': 1}
+    choice = backup_dialog.BackupChoice('chosen', 'manifest', '2026-11-18T00:00:00Z', True)
+
+    class Restore:
+        def inspect_backup(self, bid):
+            return SimpleNamespace(expected_descriptor=expected, manifest_sha256='manifest',
+                                   created_at=choice.created_at)
+
+        def prepare_backup(self, *args, **kwargs):
+            return SimpleNamespace(attempt_id='attempt', report_sha256='ready')
+
+    @contextmanager
+    def open_restore(*args, **kwargs):
+        yield Restore()
+
+    def activation(*args, **kwargs):
+        raise OSError('synthetic fault after pending')
+
+    cancelled = []
+    monkeypatch.setattr(backup_dialog, 'restore_preparation', open_restore)
+    monkeypatch.setattr(backup_dialog, 'activate_candidate', activation)
+    monkeypatch.setattr(backup_dialog, 'activation_status', lambda *a, **k: SimpleNamespace(state='pending'))
+    monkeypatch.setattr(backup_dialog, 'cancel_activation', lambda *a, **k: cancelled.append(True))
+    assert backup_dialog.restore_selected(tmp_path, 'sid', tmp_path/'original', choice,
+        expected, migrate=True, confirm_cancel=lambda: False) == 'pending'
+    assert not cancelled
