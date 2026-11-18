@@ -98,6 +98,7 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     reason.textChanged.connect(reason_changed)
     if number is not None:
         reasons = {
+            'Номер из сообщения': 'Номер рейса указан в исходном сообщении',
             'Исправлено оформление': 'Исправлено оформление номера рейса',
             'Найден в сохранённых сообщениях':
                 'Номер найден в сохранённых сообщениях за ту же дату рейса и по тому же маршруту',

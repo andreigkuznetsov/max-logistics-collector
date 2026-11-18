@@ -50,7 +50,8 @@ def test_qt_suggestion_reason_changes_only_while_automatic():
     entry = SimpleNamespace(record=message, link='https://example.invalid/', message_date='2026-11-13',
                             message_time='12:00')
     suggestions = (('1311MOIVGD1', 'Исправлено оформление'),
-                   ('1311MOIVGD2', 'Найден в сохранённых сообщениях'))
+                   ('1311MOIVGD2', 'Найден в сохранённых сообщениях'),
+                   ('1311MOIVGD4', 'Номер из сообщения'))
     writes = []
     def apply(entry, value, reason, operation_key):
         writes.append((value, reason))
@@ -67,6 +68,8 @@ def test_qt_suggestion_reason_changes_only_while_automatic():
     assert reason.text() == 'Исправлено оформление номера рейса'
     combo.setCurrentIndex(1)
     assert reason.text() == 'Номер найден в сохранённых сообщениях за ту же дату рейса и по тому же маршруту'
+    combo.setCurrentIndex(2)
+    assert reason.text() == 'Номер рейса указан в исходном сообщении'
     QTest.keyClicks(combo.lineEdit(), '3')
     assert reason.text() == '' and not writes
     combo.setCurrentIndex(0)
