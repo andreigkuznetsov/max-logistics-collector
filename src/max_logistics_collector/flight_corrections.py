@@ -80,13 +80,13 @@ class CorrectionSession(DesktopSession):
         offset_value(ui_offset)
         super().__init__(workspace)
         self.ui_offset = ui_offset
-        if self.schema_version not in (7,8,9,10):
+        if self.schema_version not in (7,8,9,10,11):
             self.close()
             raise DecisionError('Для записи исправлений явно подготовьте отдельную копию v7/v8/v9/v10.')
 
     @property
     def can_exclude(self):
-        return self.schema_version in (8,9,10)
+        return self.schema_version in (8,9,10,11)
 
     @staticmethod
     def _expected(entry):
@@ -102,7 +102,7 @@ class CorrectionSession(DesktopSession):
 
     @property
     def can_add_terminal(self):
-        return self.schema_version==10
+        return self.schema_version in (10,11)
 
     def directory(self):
         return self.store.terminal_directory_snapshot()
@@ -118,6 +118,44 @@ class CorrectionSession(DesktopSession):
     def change_membership(self, **values):
         receipt=self.store.change_terminal_membership(**values)
         return self.projection(),receipt
+
+    def set_manual_author(self, entry, name):
+        history = entry.record.manual_author_history
+        self.store.set_manual_author(self._key(entry), name, expected_event=history[-1][0] if history else None)
+        return self.projection()
+
+    def number_suggestions(self, entry):
+        from .saved_flights import STRICT
+
+        state = self.saved_snapshot()
+        codes = state.terminal_codes
+        saved = classify(state.messages, codes, ui_offset=self.ui_offset).accepted
+        suggestions = {}
+        incomplete = []
+        for fragment in entry.fragments:
+            normalized = ''.join(fragment.split()).upper()
+            try:
+                checked_number(entry.record, normalized, codes, self.ui_offset)
+            except DecisionError:
+                matches = []
+                for row in saved:
+                    number = row.number_text
+                    match = STRICT.fullmatch(number)
+                    if match is None or number[:match.start('sequence')] != normalized:
+                        continue
+                    try:
+                        checked = checked_number(entry.record, number, codes, self.ui_offset)
+                    except DecisionError:
+                        continue
+                    if checked.flight_date == row.flight_date:
+                        matches.append(number)
+                for number in sorted(set(matches)):
+                    suggestions.setdefault(number, 'Найден в сохранённых сообщениях')
+                if not matches:
+                    incomplete.append(normalized)
+            else:
+                suggestions[normalized] = 'Исправлено оформление' if fragment != normalized else 'Номер из сообщения'
+        return tuple(suggestions.items()), tuple(dict.fromkeys(incomplete))
 
     def apply(self, entry, number, reason, operation_key):
         result = self.store.correct_flight(self._key(entry),number,reason=reason,operation_key=operation_key,

@@ -18,7 +18,7 @@ from .errors import (
     DatabaseNotFoundError, StorageBusyError, StorageError,
     UnsupportedSchemaError, ValidationError, RunNotFoundError, RunStateError,
 )
-from .schema import DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION, REPLY_DDL, REPLY_SCHEMA_VERSION
+from .schema import MANUAL_AUTHOR_DDL, DDL, SCHEMA_VERSION, AUTHOR_DDL, AUTHOR_SCHEMA_VERSION, CATALOG_DDL, CATALOG_SCHEMA_VERSION, REPLY_DDL, REPLY_SCHEMA_VERSION
 from .schema import CASE_DDL, CASE_SCHEMA_VERSION, FLIGHT_DDL, FLIGHT_SCHEMA_VERSION, EXCLUSION_DDL, EXCLUSION_SCHEMA_VERSION, DIRECTORY_DDL, DIRECTORY_SCHEMA_VERSION, STRUCTURE_DDL, STRUCTURE_SCHEMA_VERSION
 from .models import (
     Adapter, CoverageStatus, RequestedPeriod, RunRecord, RunScope, RunStatus,
@@ -61,7 +61,8 @@ def _expected_schema(version=SCHEMA_VERSION) -> list[tuple]:
             FLIGHT_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+FLIGHT_DDL,
             EXCLUSION_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL,
             DIRECTORY_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL+DIRECTORY_DDL,
-            STRUCTURE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL+DIRECTORY_DDL+STRUCTURE_DDL}
+            STRUCTURE_SCHEMA_VERSION:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL+DIRECTORY_DDL+STRUCTURE_DDL,
+            11:AUTHOR_DDL+CATALOG_DDL+REPLY_DDL+CASE_DDL+EXCLUSION_DDL+DIRECTORY_DDL+STRUCTURE_DDL+MANUAL_AUTHOR_DDL}
         for statement in statements[version]:
             connection.execute(statement)
         return _schema(connection)
@@ -75,7 +76,7 @@ def _check_schema(connection: sqlite3.Connection, *, check_journal_mode: bool = 
     actual = _schema(connection)
     if version == 0 and not actual:
         return True
-    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION, DIRECTORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION) or actual != _expected_schema(version):
+    if version not in (SCHEMA_VERSION, AUTHOR_SCHEMA_VERSION, CATALOG_SCHEMA_VERSION, REPLY_SCHEMA_VERSION, CASE_SCHEMA_VERSION, FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION, DIRECTORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION,11) or actual != _expected_schema(version):
         raise UnsupportedSchemaError("Неподдерживаемая версия или структура SQLite-БД.")
     if check_journal_mode and connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
         raise UnsupportedSchemaError("Поддерживается только DELETE journal.")
@@ -226,7 +227,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (CASE_SCHEMA_VERSION,FLIGHT_SCHEMA_VERSION,EXCLUSION_SCHEMA_VERSION,DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION):return
+            if version in (CASE_SCHEMA_VERSION,FLIGHT_SCHEMA_VERSION,EXCLUSION_SCHEMA_VERSION,DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION,11):return
             if version!=REPLY_SCHEMA_VERSION:raise UnsupportedSchemaError('Требуется явное расширение до v4.')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
                 raise RunStateError('Перед расширением схемы завершите активный запуск.')
@@ -238,7 +239,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version = self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION, DIRECTORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION):
+            if version in (FLIGHT_SCHEMA_VERSION, EXCLUSION_SCHEMA_VERSION, DIRECTORY_SCHEMA_VERSION, STRUCTURE_SCHEMA_VERSION,11):
                 return
             if version != CASE_SCHEMA_VERSION:
                 raise UnsupportedSchemaError('Для исправлений требуется подготовленная копия v5.')
@@ -253,7 +254,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version = self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (EXCLUSION_SCHEMA_VERSION,DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION):
+            if version in (EXCLUSION_SCHEMA_VERSION,DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION,11):
                 return
             if version != FLIGHT_SCHEMA_VERSION:
                 raise UnsupportedSchemaError('Для исключений требуется подготовленная копия v7.')
@@ -294,7 +295,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version in (DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION):return
+            if version in (DIRECTORY_SCHEMA_VERSION,STRUCTURE_SCHEMA_VERSION,11):return
             if version!=EXCLUSION_SCHEMA_VERSION:
                 raise UnsupportedSchemaError('Для справочника требуется отдельная подготовленная копия v8.')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
@@ -311,7 +312,7 @@ class Store:
         with self._write():
             _check_schema(self._connection)
             version=self._connection.execute('PRAGMA user_version').fetchone()[0]
-            if version==10:return
+            if version in (10,11):return
             if version!=9:raise UnsupportedSchemaError('Для структуры нужна подготовленная отдельная копия v9.')
             if self._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():raise RunStateError('Сначала завершите активный запуск.')
             for statement in STRUCTURE_DDL:self._connection.execute(statement)
@@ -319,6 +320,45 @@ class Store:
             from .structure import initialize
             initialize(self)
             _check_schema(self._connection)
+
+    def _enable_manual_authors(self):
+        with self._write():
+            _check_schema(self._connection)
+            version = self._connection.execute('PRAGMA user_version').fetchone()[0]
+            if version == 11:
+                return
+            if version != 10:
+                raise UnsupportedSchemaError('Для ручных авторов нужна копия v10.')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
+                raise RunStateError('Сначала завершите активный запуск.')
+            for statement in MANUAL_AUTHOR_DDL:
+                self._connection.execute(statement)
+            self._connection.execute('PRAGMA user_version=11')
+            _check_schema(self._connection)
+
+    def set_manual_author(self, key, name, *, expected_event):
+        if name is not None:
+            name = name.strip()
+            if not name or '\0' in name:
+                raise ValidationError('Укажите имя автора.')
+        with self._write():
+            if self._connection.execute('PRAGMA user_version').fetchone()[0] != 11:
+                raise UnsupportedSchemaError('Ручное указание автора требует копии v11.')
+            if self._connection.execute("SELECT 1 FROM runs WHERE status='running'").fetchone():
+                raise RunStateError('Сначала завершите активный запуск.')
+            row = self._connection.execute(
+                'SELECT id FROM messages WHERE source_system=? AND identity_namespace=? AND chat_id=? AND source_message_id=?',
+                (key.source_system, key.identity_namespace, key.chat_id, key.source_message_id)).fetchone()
+            if row is None:
+                raise ValidationError('Сообщение не найдено.')
+            previous = self._connection.execute(
+                'SELECT id,name FROM manual_author_events WHERE message_id=? ORDER BY id DESC LIMIT 1', row).fetchone()
+            if (previous[0] if previous else None) != expected_event:
+                raise ValidationError('Ручное имя изменилось. Откройте подробности заново.')
+            if (previous[1] if previous else None) != name:
+                self._connection.execute(
+                    'INSERT INTO manual_author_events(message_id,name,recorded_at) VALUES(?,?,?)',
+                    (row[0], name, _utc_text(_now_utc())))
 
     def preview_catalog_baseline(self,bundle):
         from .structure import baseline_plan
@@ -347,7 +387,7 @@ class Store:
         with self._read():return known_codes(self)
 
     def add_directory_terminal(self, **values):
-        if self._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+        if self._connection.execute('PRAGMA user_version').fetchone()[0] in (10,11):
             from .structure import add_terminal
             return add_terminal(self,**values)
         from .directory import add
@@ -378,13 +418,19 @@ class Store:
         from .flight_decisions import snapshot as decision_snapshot
         with self._read():
             messages=[]
+            history = {}
+            if self._connection.execute('PRAGMA user_version').fetchone()[0] == 11:
+                for event_id, mid, name, timestamp in self._connection.execute(
+                        'SELECT id,message_id,name,recorded_at FROM manual_author_events ORDER BY id'):
+                    history.setdefault(mid, []).append((event_id, name, timestamp))
             cursor=self._connection.execute('SELECT * FROM messages ORDER BY id')
             for row in cursor.fetchall():
                 values=self._record_values(cursor,row,('first_seen_at','last_seen_at','last_present_at'))
                 versions=self._version_records(self._connection.execute(
                     'SELECT * FROM message_versions WHERE message_id=? ORDER BY revision DESC LIMIT 1',(values['id'],)))
                 if not versions:raise StorageError('У сообщения отсутствует текущая версия.')
-                messages.append(MessageRecord(**values,current_version=versions[0]))
+                messages.append(MessageRecord(**values,current_version=versions[0],
+                                              manual_author_history=tuple(history.get(values['id'], ()))))
             validate(self)
             runs=tuple(self._fetch_run(row[0]) for row in self._connection.execute('SELECT id FROM runs ORDER BY id'))
             return FlightSnapshot(tuple(messages),known_codes(self),decision_snapshot(self),directory_snapshot(self),runs)

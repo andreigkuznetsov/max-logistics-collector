@@ -52,7 +52,7 @@ def request(code,name,country,organization_state='unknown',region_code=None,divi
 
 
 def enabled(store):
-    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10)
+    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10,11)
 
 
 def legacy_at(store,import_id=_CURRENT):
@@ -95,7 +95,7 @@ def known_codes(store,import_id=_CURRENT,addition_id=_CURRENT,structure_revision
         if addition_id is _CURRENT:
             addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
         codes.update(r[0] for r in store._connection.execute('SELECT code FROM directory_terminals WHERE operation_id<=?',(addition_id,)))
-    if store._connection.execute('PRAGMA user_version').fetchone()[0]==10 and structure_revision is not None:
+    if store._connection.execute('PRAGMA user_version').fetchone()[0] in (10,11) and structure_revision is not None:
         from .structure import state_at
         revision=None if structure_revision is _CURRENT else structure_revision
         codes.update(state_at(store,revision)[0]['terminals'])
@@ -127,7 +127,7 @@ def legacy_snapshot(store,*,import_id=_CURRENT,addition_id=_CURRENT):
 
 
 def snapshot(store):
-    if store._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+    if store._connection.execute('PRAGMA user_version').fetchone()[0] in (10,11):
         from .structure import snapshot as current
         return current(store)
     return legacy_snapshot(store)

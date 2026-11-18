@@ -126,7 +126,7 @@ def manage(store, *, operation_key, entity_kind, mode, code, values=None, reason
     code = (_terminal_code(code) if entity_kind == 'terminal' else
             _text(code, 'Укажите код.') if entity_kind == 'country' and mode != 'add' and str(code).startswith('legacy:') else _code(code))
     with store._write():
-        if store._connection.execute('PRAGMA user_version').fetchone()[0]!=10:
+        if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (10,11):
             raise CatalogError('Редактор требует явно подготовленную отдельную копию v10.')
         req = dict(kind='directory_edit', entity_kind=entity_kind, mode=mode, code=code,
                    values=deepcopy(values or {}), reason=_text(reason, 'Укажите причину изменения.', 255),

@@ -19,7 +19,7 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     label.setObjectName('messageDate')
     label.setTextFormat(Qt.TextFormat.PlainText)
     layout.addWidget(label)
-    author = QLabel('Автор: '+(entry.record.current_version.author_name or 'Автор неизвестен'))
+    author = QLabel('Автор: '+(entry.record.effective_author_name or 'Автор неизвестен'))
     author.setObjectName('messageAuthor'); author.setTextFormat(Qt.TextFormat.PlainText)
     author.setWordWrap(True); layout.addWidget(author)
     text = QTextEdit(); text.setObjectName('originalText'); text.setReadOnly(True)
@@ -51,10 +51,23 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
             '\nПосле отмены прежнее решение будет проверено по текущей версии и справочнику.')
         number = None
     else:
-        note = QLabel('Выберите один номер или введите его вручную. Применение подтверждает только введённый номер.')
+        suggestions, incomplete = controller.number_suggestions(entry)
         number = QComboBox(); number.setObjectName('flightNumber'); number.setEditable(True)
-        number.addItems(entry.fragments)
-        number.setCurrentIndex(-1 if len(entry.fragments)>1 else 0)
+        for value, basis in suggestions:
+            number.addItem(value + ' · ' + basis, value)
+        number.setCurrentIndex(-1)
+        number.currentIndexChanged.connect(lambda index: number.setEditText(number.itemData(index)) if index >= 0 else None)
+        number.activated.connect(lambda index: number.setEditText(number.itemData(index)))
+        if len(suggestions) > 1:
+            explanation = 'Выберите номер из списка. Рядом с каждым номером указано основание.'
+        elif suggestions:
+            explanation = 'Выберите предложенный номер или исправьте его вручную.'
+        else:
+            explanation = 'Введите полный номер рейса.'
+            if len(incomplete) == 1:
+                number.setEditText(incomplete[0])
+                explanation += ' Если отсутствует суффикс, укажите его цифрами.'
+        note = QLabel(explanation)
         # Keep source candidates selectable without rewriting typed spelling on
         # focus loss/Return (Qt's default completer matches without case).
         number.setCompleter(None)
@@ -107,7 +120,9 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
             if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 # Input Return confirms this dialog, never Qt's implicit first
                 # default button (the source link). Keep the same validation.
-                if apply_button.isEnabled():
+                if number is not None and number.view().isVisible():
+                    return False
+                if obj is reason and apply_button.isEnabled():
                     apply_button.click()
                 return True
             return False

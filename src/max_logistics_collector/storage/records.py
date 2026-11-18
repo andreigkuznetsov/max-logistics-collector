@@ -40,6 +40,15 @@ class MessageRecord:
     last_seen_at: datetime
     last_present_at: datetime | None
     current_version: MessageVersionRecord
+    manual_author_history: tuple[tuple[int, str | None, str], ...] = ()
+
+    @property
+    def manual_author_name(self):
+        return self.manual_author_history[-1][1] if self.manual_author_history else None
+
+    @property
+    def effective_author_name(self):
+        return self.manual_author_name or self.current_version.author_name
 
 
 @dataclass(frozen=True)

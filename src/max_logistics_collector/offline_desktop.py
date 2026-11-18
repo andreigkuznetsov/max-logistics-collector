@@ -209,7 +209,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             query = self.queries[index].strip().casefold()
             for entry in self.rows[index]:
                 version = entry.record.current_version
-                values = [entry.message_date, entry.message_time, version.author_name or 'Автор неизвестен',
+                values = [entry.message_date, entry.message_time, entry.record.effective_author_name or 'Автор неизвестен',
                           (version.text or '').replace('\n', ' ')[:220], entry.number_text]
                 if index:
                     values.append(entry.reason_text if index==1 else entry.exclusion_reason)
@@ -319,11 +319,19 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
-            author = QLabel('Автор: ' + (version.author_name or 'не установлен'))
+            manual = entry.record.manual_author_name
+            automatic = version.author_name
+            conflict = bool(manual and automatic and manual.casefold() != automatic.strip().casefold())
+            author = QLabel('Автор: ' + (entry.record.effective_author_name or 'не установлен') +
+                            (' (указан вручную)' if manual else '') +
+                            ('\nАвтоматически считано: ' + automatic if conflict else ''))
             author.setObjectName('messageAuthor')
             author.setTextFormat(Qt.TextFormat.PlainText)
             author.setWordWrap(True)
             layout.addWidget(author)
+            if controller and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
+                from .manual_author_dialog import add_author_controls
+                add_author_controls(dialog, layout, entry, controller, self.load_projection, conflict)
             flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')
             description = ('Причина уточнения: '+entry.reason_text if entry.reasons else
                 'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else

@@ -317,3 +317,14 @@ STRUCTURE_DDL = (
         receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json))
     ) STRICT""",
 )
+
+
+MANUAL_AUTHOR_DDL = (
+    '''CREATE TABLE manual_author_events (
+        id INTEGER PRIMARY KEY,
+        message_id INTEGER NOT NULL REFERENCES messages(id),
+        name TEXT CHECK (name IS NULL OR length(trim(name)) > 0),
+        recorded_at TEXT NOT NULL
+    )''',
+    'CREATE INDEX manual_author_message ON manual_author_events(message_id, id)',
+)

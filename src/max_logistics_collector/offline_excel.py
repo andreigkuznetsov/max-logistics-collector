@@ -78,7 +78,7 @@ def _expand(headers,rows):
 def _message(row):
     return (date.fromisoformat(row.message_date) if row.message_date!='—' else 'не установлена',
             time.fromisoformat(row.message_time) if row.message_time!='—' else 'не установлено',
-            row.record.current_version.author_name or 'не установлен',row.record.current_version.text)
+            row.record.effective_author_name or 'не установлен',row.record.current_version.text)
 
 
 def _terminal(t):

@@ -35,7 +35,7 @@ def _uuid(value):
 
 
 def _enabled(store):
-    if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (5,7,8,9,10):
+    if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (5,7,8,9,10,11):
         raise CaseError('Слой случаев не включён. Требуется явное расширение v4→v5 с резервной копией.')
 
 
