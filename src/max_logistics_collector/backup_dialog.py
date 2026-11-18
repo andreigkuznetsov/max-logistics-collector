@@ -177,16 +177,10 @@ def make_backup_dialog(parent, store, restore, *, ui_offset=None):
                 comparison = differences(current, copy, ui_offset=ui_offset)
         except Exception:
             pass
-        if not confirm_comparison(dialog, choice, current_snapshot_at, comparison):
-            return
         migrate = expected['format'] == 1
-        if migrate and QMessageBox.question(
-                dialog, 'Обновление формата регистрации',
-                'Для активации нужно обновить формат регистрации БД с v1 до v2. '
-                'Прежняя версия программы не сможет открыть эту регистрацию. Продолжить?',
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        if not confirm_comparison(dialog, choice, current_snapshot_at, comparison, migrate=migrate):
             return
+
         def confirm_cancel():
             return QMessageBox.question(
                 dialog, 'Незавершённое восстановление',
@@ -221,7 +215,7 @@ def slot_name(choice):
     return 'Последняя' if choice.slot == 'latest' else 'Предыдущая'
 
 
-def confirm_comparison(parent, choice, current_at, comparison):
+def confirm_comparison(parent, choice, current_at, comparison, *, migrate=False):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
         QApplication, QDialog, QDialogButtonBox, QGroupBox, QLabel, QPlainTextEdit, QVBoxLayout,
@@ -267,6 +261,11 @@ def confirm_comparison(parent, choice, current_at, comparison):
         return widget
 
     layout.addWidget(label(summary))
+    if migrate:
+        layout.addWidget(label(
+            'Для восстановления требуется обновить формат регистрации БД с v1 до v2. '
+            'Прежняя версия программы не сможет открыть обновлённую регистрацию.'
+        ))
     group = QGroupBox('Подробности сравнения')
     body = QVBoxLayout(group)
     report = QPlainTextEdit()
@@ -281,7 +280,8 @@ def confirm_comparison(parent, choice, current_at, comparison):
     layout.addWidget(feedback)
     buttons = QDialogButtonBox()
     copy = buttons.addButton('Скопировать отчёт', QDialogButtonBox.ButtonRole.ActionRole)
-    apply = buttons.addButton('Восстановить', QDialogButtonBox.ButtonRole.AcceptRole)
+    action = 'Обновить формат и восстановить' if migrate else 'Восстановить'
+    apply = buttons.addButton(action, QDialogButtonBox.ButtonRole.AcceptRole)
     cancel = buttons.addButton('Отмена', QDialogButtonBox.ButtonRole.RejectRole)
     copy.setAutoDefault(False)
     apply.setAutoDefault(False)

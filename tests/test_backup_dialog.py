@@ -1,4 +1,5 @@
 from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QTimer
@@ -96,13 +97,20 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
     assert moscow_time(pair[1].data_at) == before_data_at
     source_hash = sha256(original.read_bytes()).hexdigest()
 
-    def restore_choice(answer, result_title=None, *, approve_format=True):
+    registration = workspace/'control/store.json'
+
+    def restore_choice(answer, result_title=None, *, migrate=True):
         dialog = app.activeModalWidget()
         assert dialog.objectName() == 'backupCopies'
         choices = dialog.findChild(QListWidget, 'backupList')
         assert choices.count() == 2 and 'Москва' in choices.item(1).text()
         choices.setCurrentRow(1)
         date_label = choices.item(1).text().split('создана ',1)[1].split(' (Москва)')[0]
+
+        from max_logistics_collector.managed import _load
+        descriptor_before = registration.read_bytes()
+        active = Path(_load(workspace/'control').active.path)
+        database_before = active.read_bytes()
 
         @guarded
         def accept():
@@ -113,18 +121,26 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
             report = box.findChild(QPlainTextEdit, 'comparisonDetails')
             assert report.isReadOnly()
             buttons['Скопировать отчёт'].click()
+            assert registration.read_bytes() == descriptor_before and active.read_bytes() == database_before
+            warning = 'Прежняя версия программы не сможет открыть обновлённую регистрацию.'
+            assert any(warning in label.text() for label in box.findChildren(QLabel)) == migrate
+            action = 'Обновить формат и восстановить' if migrate else 'Восстановить'
+            assert action in buttons
             assert app.activeModalWidget() is box
             assert box.findChild(QLabel, 'comparisonCopyFeedback').text() == 'Отчёт скопирован.'
             text = app.clipboard().text()
-            assert all(label in text for label in (date_label, 'Последнее изменение текущих данных',
-                'Копия создана', 'Данные в копии обновлены', 'Сообщения только в текущей БД',
-                'Автор указан вручную', 'After backup', 'Номер рейса исправлен', '0711GOJMOI6',
-                'Исправление номера отменено', 'Сообщение исключено', 'Исключение отменено',
-                'повторный сбор не восстановит.'))
+            for label in (date_label, 'Последнее изменение текущих данных', 'Копия создана',
+                          'Данные в копии обновлены', 'Сообщения только в текущей БД'):
+                assert label in text
+            if migrate:
+                for label in ('Автор указан вручную', 'After backup', 'Номер рейса исправлен', '0711GOJMOI6',
+                              'Исправление номера отменено', 'Сообщение исключено', 'Исключение отменено'):
+                    assert label in text
             assert 'Выбранная копия: Предыдущая\n' in text
-            assert 'ID:' not in report.toPlainText() and 'ID:' in text
+            assert 'ID:' not in report.toPlainText()
+            assert not migrate or 'ID:' in text
             assert 'После восстановления не будут отображаться' not in report.toPlainText()
-            option = 'Восстановить' if answer == QMessageBox.StandardButton.Yes else 'Отмена'
+            option = action if answer == QMessageBox.StandardButton.Yes else 'Отмена'
             if answer == QMessageBox.StandardButton.Yes:
                 @guarded
                 def verify_result():
@@ -144,20 +160,7 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
                     else:
                         verify_result()
 
-                @guarded
-                def format_consent():
-                    migration = app.activeModalWidget()
-                    assert migration.windowTitle() == 'Обновление формата регистрации'
-                    if approve_format:
-                        QTimer.singleShot(100, result)
-                    option = QMessageBox.StandardButton.Yes if approve_format else QMessageBox.StandardButton.No
-                    migration.button(option).click()
-
-                from max_logistics_collector.managed import _load
-                if _load(workspace/'control').format == 1:
-                    QTimer.singleShot(100, format_consent)
-                else:
-                    QTimer.singleShot(100, result)
+                QTimer.singleShot(100, result)
             buttons[option].click()
 
         QTimer.singleShot(10, accept)
@@ -165,27 +168,12 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         if dialog.isVisible():
             dialog.reject()
 
+    original_registration = registration.read_bytes()
     open_dialog(lambda: restore_choice(QMessageBox.StandardButton.No))
     assert controller.active_database == original and not controller.closed
     assert sha256(original.read_bytes()).hexdigest() == source_hash
+    assert registration.read_bytes() == original_registration
 
-    registration = workspace/'control/store.json'
-    original_registration = registration.read_bytes()
-    open_dialog(lambda: restore_choice(QMessageBox.StandardButton.Yes, approve_format=False))
-    assert registration.read_bytes() == original_registration and not controller.closed
-
-    publish = restore_activation._publish
-    # Raise after an actual pending transition, only on the intended activation.
-    def fault(owner, value, previous):
-        if value.phase == 'active' and value.active.path != str(original):
-            raise OSError('synthetic activation fault')
-        return publish(owner, value, previous)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(restore_activation, '_publish', fault)
-        open_dialog(lambda: restore_choice(QMessageBox.StandardButton.Yes, 'Восстановление не выполнено'))
-    assert window._reopened_controller.active_database == original
-    assert sha256(original.read_bytes()).hexdigest() == source_hash
     open_dialog(lambda: restore_choice(QMessageBox.StandardButton.Yes, 'Восстановление завершено'))
     app.processEvents()
     assert not window.isVisible()
@@ -208,6 +196,35 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         restored.set_manual_author(row,'Updated after restore')
         assert moscow_time(last_data_change(restored.store._connection)) == '01.01.2031 03:00:00'
         assert restore_status(restored.store) == status
+    from max_logistics_collector.managed import _load
+    controller = CorrectionSession(workspace, ui_offset='+03:00')
+    assert _load(workspace/'control').format == 2
+    window = make_window(controller.projection(), controller)
+    window.show()
+    v2_registration = registration.read_bytes()
+    active_v2 = controller.active_database
+    v2_bytes = active_v2.read_bytes()
+    open_dialog(lambda: restore_choice(QMessageBox.StandardButton.No, migrate=False))
+    assert registration.read_bytes() == v2_registration and active_v2.read_bytes() == v2_bytes
+    publish = restore_activation._publish
+    # Raise after an actual pending transition, only on the intended activation.
+    def fault(owner, value, previous):
+        if value.phase == 'active' and value.active.path != str(active_v2):
+            raise OSError('synthetic activation fault')
+        return publish(owner, value, previous)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(restore_activation, '_publish', fault)
+        open_dialog(lambda: restore_choice(QMessageBox.StandardButton.Yes, 'Восстановление не выполнено', migrate=False))
+    assert window._reopened_controller.active_database == active_v2
+    assert active_v2.read_bytes() == v2_bytes
+    open_dialog(lambda: restore_choice(QMessageBox.StandardButton.Yes, 'Восстановление завершено', migrate=False))
+    app.processEvents()
+    assert not window.isVisible()
+    assert _load(workspace/'control').format == 2
+    with CorrectionSession(workspace, ui_offset='+03:00') as restored_v2:
+        assert restored_v2.active_database != active_v2
+        assert restore_status(restored_v2.store) == status
     assert sha256(original.read_bytes()).hexdigest() == source_hash
 
 
