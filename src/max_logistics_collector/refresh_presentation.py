@@ -71,9 +71,16 @@ def backup_notice(backup_state=None,*,stage=None,reading_complete=False,saved=Tr
     if stage=='verification' or state=='unknown':
         text='Не удалось проверить резервную копию.'
     elif state=='initial_required' and stage is None:
-        return 'Перед обновлением нужно создать резервную копию.'
+        copies=backup_state.get('verified_copies',0)
+        if copies==1:return 'Проверена одна резервная копия из двух. Повторите резервное копирование.'
+        if copies==2:return 'Для текущей рабочей БД требуется начальное резервное копирование.'
+        return 'Перед обновлением нужно создать две проверенные резервные копии.'
     elif state=='backup_required' or stage=='creation':
         text='Не удалось завершить создание резервной копии.'
+        if backup_state and backup_state.get('verified_copies')==2:
+            text+=' Две прежние проверенные копии доступны.'
+        elif backup_state and backup_state.get('verified_copies')==1:
+            text+=' Проверена одна резервная копия из двух.'
     else:return ''
     prefix=('Сообщения проверены и сохранены. История сохранена. ' if reading_complete else
             'Сообщения и история сохранены. ') if saved else ''

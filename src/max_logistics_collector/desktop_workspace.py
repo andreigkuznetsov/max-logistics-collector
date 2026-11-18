@@ -54,22 +54,41 @@ def create_copy(source,workspace):
     return workspace
 
 
+def registered_database(workspace, storage_id, registration):
+    """Resolve only the initial database or a managed local restore candidate."""
+    from uuid import UUID
+    if registration.storage_id != storage_id:
+        raise CaseError('Регистрация относится к другому хранилищу.')
+    path = Path(registration.active.path)
+    original = workspace / 'messages.sqlite3'
+    if path != original:
+        parent = workspace / 'control' / 'restore-candidates' / storage_id
+        try:
+            attempt, filename = path.relative_to(parent).parts
+            if str(UUID(attempt)) != attempt or filename != 'candidate.sqlite3':
+                raise ValueError
+        except ValueError:
+            raise CaseError('Регистрация указывает за пределы рабочей копии.') from None
+    for component in (path, *path.parents):
+        if component.is_symlink() or component.is_junction():
+            raise CaseError('Некорректная рабочая БД.')
+    return path.resolve(strict=True)
+
+
 class DesktopSession:
     def __init__(self,workspace,*,enable_cases=False,verification=None,verification_sha256=None):
         self.workspace=outside(workspace);check_private(self.workspace)
         meta=json.loads((self.workspace/'workspace.json').read_text(encoding='utf8'))
         if meta.get('format')!=1 or meta.get('database')!='messages.sqlite3':raise CaseError('Некорректная рабочая папка.')
-        if (self.workspace/'messages.sqlite3').is_symlink() or (self.workspace/'messages.sqlite3').is_junction():raise CaseError('Некорректная рабочая БД.')
         registration=load_registration(self.workspace/'control')
-        if registration.storage_id!=meta['storage_id'] or Path(registration.active.path).resolve()!=(self.workspace/'messages.sqlite3').resolve():
-            raise CaseError('Регистрация указывает не на рабочую копию.')
+        database=registered_database(self.workspace,meta['storage_id'],registration)
         self._manager=managed_open(meta['storage_id'],profile_dir=self.workspace/'control',timeout=0)
         self.store=self._manager.__enter__();self.closed=False
         self._close_error=None
         self.verification={};self.verification_warning='Сверка не загружена'
         try:
             active=Path(self.store.storage_identity()['active']['path']).resolve()
-            if active!=(self.workspace/'messages.sqlite3').resolve():raise CaseError('Регистрация указывает не на рабочую копию.')
+            if active!=database:raise CaseError('Регистрация указывает не на рабочую копию.')
             if enable_cases:
                 self.store.enable_cases(self.workspace/('before-cases-'+str(uuid4())+'.sqlite3'))
             self.schema_version=self.store._connection.execute('PRAGMA user_version').fetchone()[0]

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from .desktop_workspace import outside, digest
+from .desktop_workspace import outside, digest, registered_database
 from .managed import managed_open, _load as load_registration
 from .private_files import check_private
 
@@ -30,12 +30,8 @@ def read_saved(workspace):
     meta = json.loads((workspace/'workspace.json').read_text(encoding='utf8'))
     if meta.get('format') != 1 or meta.get('database') != 'messages.sqlite3':
         raise ValueError('invalid_offline_workspace')
-    database = workspace/'messages.sqlite3'
-    if database.is_symlink() or database.is_junction():
-        raise ValueError('linked_offline_database')
     registration = load_registration(workspace/'control')
-    if registration.storage_id != meta['storage_id'] or Path(registration.active.path).resolve() != database.resolve():
-        raise ValueError('registration_outside_offline_workspace')
+    database = registered_database(workspace, meta['storage_id'], registration)
     with managed_open(meta['storage_id'], profile_dir=workspace/'control', timeout=0) as store:
         if Path(store.storage_identity()['active']['path']).resolve() != database.resolve():
             raise ValueError('registration_outside_offline_workspace')

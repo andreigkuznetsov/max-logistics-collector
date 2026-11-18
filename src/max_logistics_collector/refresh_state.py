@@ -188,7 +188,6 @@ def with_backup_state(store,snapshot):
     from dataclasses import asdict,replace
     from .collection_workflow import CollectionSession,CollectionError
     attempts=tuple(r for r in snapshot.collection_runs if receipt(r))
-    if not attempts:return snapshot
     try:
         state=asdict(CollectionSession(store).backup_status(read_only=True))
     except CollectionError:

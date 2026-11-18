@@ -47,19 +47,19 @@ def test_initial_success_rotation_and_repeat(registered,coverage):
         flow.observe(run,'one',MessageObservation(K,T,TextReading('complete','synthetic')))
         result=flow.finish_run(run,'succeeded',coverage,'basis' if coverage!='unknown' else None)
         assert result.run.status=='succeeded' and result.backup_state=='published'
-        assert index(registered)['generation']==2
+        assert index(registered)['generation']==3
         assert flow.finish_run(run,'succeeded',coverage,'basis' if coverage!='unknown' else None).backup_state=='published'
-        assert index(registered)['generation']==2
+        assert index(registered)['generation']==3
         next_run=flow.start_run(S,'browser',P)
         flow.observe(next_run,'two',MessageObservation(K,T+timedelta(seconds=1),TextReading('complete','synthetic')))
         assert flow.finish_run(next_run,'succeeded').backup_state=='published'
-        assert index(registered)['generation']==3 and index(registered)['previous'] is not None
+        assert index(registered)['generation']==4 and index(registered)['previous'] is not None
         assert len(flow.list_versions(K))==1 and flow.list_run_observations(next_run)[0].result=='no_change'
     with session(registered) as reopened:
         assert reopened.backup_status().state=='ready'
         assert reopened.get_message(K).current_version.text=='synthetic'
-        assert reopened.retry_backup().generation==3
-        assert index(registered)['generation']==3
+        assert reopened.retry_backup().generation==4
+        assert index(registered)['generation']==4
     with pytest.raises(workflow.CollectionError):reopened.backup_status()
 
 @pytest.mark.parametrize('kind',['failed','interrupted','running'])
@@ -72,14 +72,14 @@ def test_non_success_never_rotates_and_running_requires_issue7(registered,kind):
         elif kind=='interrupted':
             # Explicit existing low-level operation only, not implemented by B5.
             flow._store.mark_interrupted(run)
-        assert index(registered)['generation']==1
+        assert index(registered)['generation']==2
     with session(registered) as flow:
         if kind=='running':
             with pytest.raises(workflow.UnresolvedRunError):flow.start_run(S,'browser',P)
             assert flow.get_run(run).status=='running'
         else:assert flow.start_run(S,'browser',P)==2
 
-@pytest.mark.parametrize('fault',['copy','before-index','after-index'])
+@pytest.mark.parametrize('fault',['copy','verify','before-index','after-index'])
 def test_failure_restart_block_and_retry(registered,monkeypatch,fault):
     with session(registered) as flow:
         run=flow.start_run(S,'browser',P)
@@ -89,6 +89,14 @@ def test_failure_restart_block_and_retry(registered,monkeypatch,fault):
         if fault=='copy':
             def fail(*args,**kwargs):raise catalog.CatalogError('SENSITIVE_BACKUP_MARKER')
             monkeypatch.setattr(managed._ManagedStore,'backup_to',fail)
+        elif fault=='verify':
+            from max_logistics_collector import backup
+            original_validate=backup._validate
+            def invalid(connection,expected,deadline):
+                if connection.execute("SELECT 1 FROM runs WHERE status='succeeded'").fetchone():
+                    raise backup.BackupError('Synthetic verification failure')
+                return original_validate(connection,expected,deadline)
+            monkeypatch.setattr(backup,'_validate',invalid)
         else:
             def fail(root,value,**kwargs):
                 if fault=='after-index':original_replace(root,value,**kwargs)
@@ -98,18 +106,19 @@ def test_failure_restart_block_and_retry(registered,monkeypatch,fault):
         assert result.run.status=='succeeded'
         assert result.backup_state==('published' if fault=='after-index' else 'failed')
         assert 'SENSITIVE_BACKUP_MARKER' not in repr(result)
-        assert index(registered)==prior if fault!='after-index' else index(registered)['generation']==2
+        assert index(registered)==prior if fault!='after-index' else index(registered)['generation']==3
     monkeypatch.setattr(catalog,'_replace_index',original_replace)
     monkeypatch.setattr(managed._ManagedStore,'backup_to',original_backup)
+    if fault=='verify':monkeypatch.setattr(backup,'_validate',original_validate)
     with session(registered) as flow:
         assert flow.get_run(run).status=='succeeded'
         if fault!='after-index':
             with pytest.raises(workflow.BackupRequiredError):flow.start_run(S,'browser',P)
         flow.retry_backup()
         assert flow.backup_status().state=='ready'
-        assert index(registered)['generation']==2
+        assert index(registered)['generation']==3
         assert flow.finish_run(run,'succeeded').backup_state=='published'
-        assert index(registered)['generation']==2
+        assert index(registered)['generation']==3
         assert flow.start_run(S,'browser',P)==2
 
 
@@ -122,7 +131,7 @@ def test_initial_failure_requires_explicit_retry_after_restart(registered,monkey
     monkeypatch.setattr(managed._ManagedStore,'backup_to',original)
     with session(registered) as flow:
         with pytest.raises(workflow.BackupRequiredError):flow.start_run(S,'browser',P)
-        assert flow.retry_backup().generation==1
+        assert flow.retry_backup().generation==2
         assert flow.start_run(S,'browser',P)==1
 
 
@@ -179,9 +188,9 @@ with w.managed_collection(sid,profile_dir=profile,clock=lambda:datetime(2030,2,1
             assert flow.backup_status().state==('backup_required' if point=='finish' else 'ready')
             if point=='finish':
                 with pytest.raises(workflow.BackupRequiredError):flow.start_run(S,'browser',P)
-            flow.retry_backup();assert index(registered)['generation']==2
+            flow.retry_backup();assert index(registered)['generation']==3
             assert flow.finish_run(run,'succeeded').backup_state=='published'
-            assert index(registered)['generation']==2
+            assert index(registered)['generation']==3
     finally:
         if child.poll() is None:child.kill();child.communicate(timeout=5)
 
@@ -290,14 +299,14 @@ def test_verification_close_failure_retains_protection(registered,monkeypatch):
         for owner in managed.pending_managed_closes():owner.retry_close()
     with session(registered) as reopened:
         assert reopened.get_run(run).status=='succeeded'
-        assert reopened.retry_backup().generation==2
+        assert reopened.retry_backup().generation==3
 
 def test_unconfirmed_publication_refuses_guess_then_recovers(registered,monkeypatch):
     with session(registered) as flow:
         run=flow.start_run(S,'browser',P)
         original=catalog._read
         def fail(view,owner,root,deadline,**kwargs):
-            if json.loads((root/'index.json').read_bytes())['generation']==2:
+            if json.loads((root/'index.json').read_bytes())['generation']==3:
                 raise catalog.CatalogError('SENSITIVE_UNCONFIRMED')
             return original(view,owner,root,deadline,**kwargs)
         monkeypatch.setattr(catalog,'_read',fail)
@@ -307,9 +316,9 @@ def test_unconfirmed_publication_refuses_guess_then_recovers(registered,monkeypa
         with pytest.raises(workflow.CollectionError):flow.start_run(S,'browser',P)
     monkeypatch.setattr(catalog,'_read',original)
     with session(registered) as flow:
-        assert flow.retry_backup().generation==2
+        assert flow.retry_backup().generation==3
         assert flow.finish_run(run,'succeeded').backup_state=='published'
-        assert index(registered)['generation']==2
+        assert index(registered)['generation']==3
 
 
 def test_initial_marker_publish_failure_preserves_no_false_marker(registered,monkeypatch):
@@ -362,7 +371,7 @@ def test_baseline_must_match_publication_generation_and_trigger(registered,damag
     if damage=='noninitial':
         value.update(index(registered)['latest'])
         value['index_generation']=index(registered)['generation']
-    else:value['index_generation']=2
+    else:value['index_generation']=1
     receipt.write_bytes(catalog._json(value))
     before=index(registered)
     with session(registered) as flow:
@@ -397,7 +406,26 @@ def test_old_finish_retry_cannot_discharge_newer_backup_debt(registered,monkeypa
         assert flow.finish_run(first_run,'succeeded').publication.backup_id==first.publication.backup_id
         with pytest.raises(workflow.BackupRequiredError):flow.start_run(S,'browser',P)
         publication=flow.retry_backup()
-        assert publication.generation==3 and publication.backup_id!=first.publication.backup_id
+        assert publication.generation==4 and publication.backup_id!=first.publication.backup_id
         manifest=json.loads((registered[1]/'backups'/registered[2]/publication.backup_id/'manifest.json').read_bytes())
         assert manifest['trigger_run_id']==second_run
         assert flow.backup_status().state=='ready' and files(folder)==previous_bytes
+
+
+def test_second_initial_publication_failure_keeps_first_and_retry_fills_pair(registered,monkeypatch):
+    original=catalog._replace_index
+    def fail_second(root,value,**kwargs):
+        if value['generation']==2:raise OSError(errno.ENOSPC,'synthetic')
+        return original(root,value,**kwargs)
+    with session(registered) as flow:
+        monkeypatch.setattr(catalog,'_replace_index',fail_second)
+        with pytest.raises(workflow.CollectionError):flow.retry_backup()
+        first=index(registered)['latest']
+        state=flow.backup_status(read_only=True)
+        assert state.state=='initial_required' and state.verified_copies==1
+        assert index(registered)['previous'] is None
+    monkeypatch.setattr(catalog,'_replace_index',original)
+    with session(registered) as flow:
+        flow.retry_backup()
+        assert index(registered)['previous']==first
+        assert flow.backup_status(read_only=True).verified_copies==2
