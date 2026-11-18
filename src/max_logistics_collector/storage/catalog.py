@@ -48,9 +48,9 @@ def apply(store, plan, confirmation):
         if not enabled(store):raise CatalogError('explicit_catalog_migration_required')
         if store._connection.execute("SELECT 1 FROM runs WHERE status='running' LIMIT 1").fetchone():
             raise RunStateError('Catalog import requires no active runs')
-        if store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10):
+        if store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10,11):
             manual={r[0] for r in store._connection.execute('SELECT code FROM directory_terminals')}
-            if store._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+            if store._connection.execute('PRAGMA user_version').fetchone()[0] in (10,11):
                 from .structure import state_at
                 manual.update(k for k,t in state_at(store)[0]['terminals'].items() if t['source']!='import')
             if any(row.code in manual for _,row in plan.rows):
@@ -67,7 +67,7 @@ def apply(store, plan, confirmation):
         for number,row in plan.rows:
             if row.code not in (*plan.additions,*plan.changes):continue
             _insert_version(store, row, import_id, number)
-        if store._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+        if store._connection.execute('PRAGMA user_version').fetchone()[0] in (10,11):
             from .structure import record_import
             record_import(store,import_id)
         return import_id

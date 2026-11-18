@@ -4,7 +4,7 @@ def business_register(diagnostic, terminals):
     catalog={r.code:r for r in terminals}
     sheets={}
     rows=diagnostic['Сообщения']
-    fields=(0,1,2,4,6,7,8,9,10)
+    fields=(0,1,2,4,6,7,8,9,10,11)
     sheets['Сообщения']=[tuple(row[i].replace('; синтаксис и коды проверены','') if i==8 and n>0 else row[i]
         for i in fields) for n,row in enumerate(rows)]
     sheets['Рейсы']=[('Сообщение №','Ссылка на сообщение','Исходное написание',

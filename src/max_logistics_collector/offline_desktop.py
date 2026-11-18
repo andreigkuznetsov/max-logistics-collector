@@ -209,7 +209,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             query = self.queries[index].strip().casefold()
             for entry in self.rows[index]:
                 version = entry.record.current_version
-                values = [entry.message_date, entry.message_time, version.author_name or 'Автор неизвестен',
+                values = [entry.message_date, entry.message_time, entry.record.effective_author_name or 'Автор неизвестен',
                           (version.text or '').replace('\n', ' ')[:220], entry.number_text]
                 if index:
                     values.append(entry.reason_text if index==1 else entry.exclusion_reason)
@@ -314,17 +314,29 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog.setWindowTitle('Полный текст и источник')
             dialog.resize(800, 600)
             layout = QVBoxLayout(dialog)
-            label = QLabel(f'Дата сообщения: {entry.message_date} · {entry.message_time}')
+            from .correction_dialog import display_message_datetime, history_text
+            label = QLabel('Дата сообщения: ' + display_message_datetime(entry.message_date, entry.message_time))
             label.setObjectName('messageTimestamp')
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
-            author = QLabel('Автор: ' + (version.author_name or 'не установлен'))
+            manual = entry.record.manual_author_name
+            automatic = version.author_name
+            conflict = bool(manual and automatic and manual.casefold() != automatic.strip().casefold())
+            author = QLabel('Автор: ' + (entry.record.effective_author_name or 'не установлен') +
+                            (' (указан вручную)' if manual else '') +
+                            ('\nАвтоматически считано: ' + automatic if conflict else ''))
             author.setObjectName('messageAuthor')
             author.setTextFormat(Qt.TextFormat.PlainText)
             author.setWordWrap(True)
-            layout.addWidget(author)
-            flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')
+            author_row = QHBoxLayout()
+            author_row.addWidget(author)
+            layout.addLayout(author_row)
+            if controller and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
+                from .manual_author_dialog import add_author_controls
+                add_author_controls(dialog, author_row, layout, entry, controller, self.load_projection, conflict)
+            author_row.addStretch()
+            flight = 'Дата рейса: ' + (entry.flight_date.strftime('%d.%m.%Y') if entry.flight_date else 'не подтверждена')
             description = ('Причина уточнения: '+entry.reason_text if entry.reasons else
                 'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else
                 'Строгий номер проверен по сохранённой дате и справочнику')
@@ -338,7 +350,6 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             text.setReadOnly(True)
             text.setPlainText(version.text or '')
             layout.addWidget(text, 1)
-            from .correction_dialog import history_text
             history = QTextEdit(); history.setObjectName('decisionHistory'); history.setReadOnly(True)
             history.setPlainText(history_text(entry)); history.setMaximumHeight(165)
             layout.addWidget(history)
@@ -503,7 +514,20 @@ def main(argv=None):
     parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8/v9/v10')
     parser.add_argument('--demo-label', help='Метка отдельной демосборки в заголовке окна')
     parser.add_argument('--synthetic-refresh-only',action='store_true',help='Запретить живой MAX в подготовленном офлайн-демо')
+    parser.add_argument('--prepare-manual-authors', metavar='BACKUP',
+                        help='Подготовить зарегистрированную рабочую копию v10 и сохранить проверенную копию БД в BACKUP')
     args = parser.parse_args(argv)
+    if args.prepare_manual_authors:
+        try:
+            from .desktop_workspace import DesktopSession
+            with DesktopSession(args.workspace) as session:
+                if session.schema_version != 10:
+                    parser.error('Для подготовки ручных авторов требуется рабочая копия v10.')
+                session.store.enable_manual_authors(args.prepare_manual_authors)
+        except Exception as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        return 0
     controller = None
     try:
         from PySide6.QtWidgets import QApplication

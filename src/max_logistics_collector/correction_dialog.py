@@ -1,4 +1,6 @@
 """Explicit confirmation UI. Only the controller writes; dismissing does nothing."""
+from datetime import date, datetime, timedelta, timezone
+from heapq import merge
 from uuid import uuid4
 
 
@@ -15,11 +17,11 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
                           ('Отменить исправление' if undo else 'Исправить номер рейса'))
     dialog.resize(780, 680)
     layout = QVBoxLayout(dialog)
-    label = QLabel('Дата сообщения: '+entry.message_date+' · '+entry.message_time)
+    label = QLabel('Дата сообщения: ' + display_message_datetime(entry.message_date, entry.message_time))
     label.setObjectName('messageDate')
     label.setTextFormat(Qt.TextFormat.PlainText)
     layout.addWidget(label)
-    author = QLabel('Автор: '+(entry.record.current_version.author_name or 'Автор неизвестен'))
+    author = QLabel('Автор: '+(entry.record.effective_author_name or 'Автор неизвестен'))
     author.setObjectName('messageAuthor'); author.setTextFormat(Qt.TextFormat.PlainText)
     author.setWordWrap(True); layout.addWidget(author)
     text = QTextEdit(); text.setObjectName('originalText'); text.setReadOnly(True)
@@ -51,10 +53,21 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
             '\nПосле отмены прежнее решение будет проверено по текущей версии и справочнику.')
         number = None
     else:
-        note = QLabel('Выберите один номер или введите его вручную. Применение подтверждает только введённый номер.')
+        suggestions, incomplete = controller.number_suggestions(entry)
         number = QComboBox(); number.setObjectName('flightNumber'); number.setEditable(True)
-        number.addItems(entry.fragments)
-        number.setCurrentIndex(-1 if len(entry.fragments)>1 else 0)
+        for value, basis in suggestions:
+            number.addItem(value + ' · ' + basis, value)
+        number.setCurrentIndex(-1)
+        if len(suggestions) > 1:
+            explanation = 'Выберите номер из списка. Рядом с каждым номером указано основание.'
+        elif suggestions:
+            explanation = 'Выберите предложенный номер или исправьте его вручную.'
+        else:
+            explanation = 'Введите полный номер рейса.'
+            if len(incomplete) == 1:
+                number.setEditText(incomplete[0])
+                explanation += ' Если отсутствует суффикс, укажите его цифрами.'
+        note = QLabel(explanation)
         # Keep source candidates selectable without rewriting typed spelling on
         # focus loss/Return (Qt's default completer matches without case).
         number.setCompleter(None)
@@ -83,6 +96,41 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
         counter.setText(str(len(value))+' / 255')
         apply_button.setEnabled(bool(value.strip()) and len(value)<=255 and '\0' not in value)
     reason.textChanged.connect(reason_changed)
+    if number is not None:
+        reasons = {
+            'Номер из сообщения': 'Номер рейса указан в исходном сообщении',
+            'Исправлено оформление': 'Исправлено оформление номера рейса',
+            'Найден в сохранённых сообщениях':
+                'Номер найден в сохранённых сообщениях за ту же дату рейса и по тому же маршруту',
+        }
+        automatic_reason = ''
+        reason_edited = False
+
+        def mark_reason_edited():
+            nonlocal reason_edited
+            reason_edited = True
+
+        def select_suggestion(index):
+            nonlocal automatic_reason
+            if index < 0:
+                return
+            value, basis = suggestions[index]
+            number.setEditText(value)
+            if not reason_edited and reason.text() == automatic_reason:
+                automatic_reason = reasons.get(basis, '')
+                reason.setText(automatic_reason)
+
+        def edit_number(value):
+            nonlocal automatic_reason
+            if automatic_reason and not reason_edited and reason.text() == automatic_reason:
+                reason.clear()
+                automatic_reason = ''
+
+        reason.textEdited.connect(mark_reason_edited)
+        number.lineEdit().textEdited.connect(edit_number)
+        number.currentIndexChanged.connect(select_suggestion)
+        number.activated.connect(select_suggestion)
+
     def confirm():
         apply_button.setEnabled(False); error.clear()
         try:
@@ -105,10 +153,10 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     class ConfirmInput(QObject):
         def eventFilter(self, obj, event):
             if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                # Input Return confirms this dialog, never Qt's implicit first
-                # default button (the source link). Keep the same validation.
-                if apply_button.isEnabled():
-                    apply_button.click()
+                # Enter can select an open suggestion. Only the confirmation
+                # button can commit the displayed values.
+                if number is not None and number.view().isVisible():
+                    return False
                 return True
             return False
     dialog._confirm_input = ConfirmInput(dialog)
@@ -124,24 +172,69 @@ def decision_text(value):
     return 'Ручное исключение' if value.get('kind')=='exclude' else value['number']
 
 
+def display_message_datetime(day, clock):
+    try:
+        formatted = date.fromisoformat(day).strftime('%d.%m.%Y')
+    except ValueError:
+        return 'не установлена'
+    return formatted if clock == '—' else f'{formatted} {clock[:5]}'
+
+
+def _history_time(value):
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone(timedelta(hours=3)))
+
+
+def _event_text(timestamp, action, before, after, *, actor=None, reason=None, evidence=None):
+    lines = [f'{timestamp:%d.%m.%Y %H:%M} - {action}',
+             f'Прежнее значение: {before}', f'Новое значение: {after}']
+    if actor:
+        lines.append('Оператор: ' + actor)
+    if reason:
+        lines.append('Причина: ' + reason)
+    if evidence:
+        lines.append(evidence)
+    return '\n'.join(lines)
+
+
 def history_text(entry):
     lines = ['Исходное распознавание: '+('; '.join(entry.fragments) or 'кандидат отсутствует')]
     if entry.correction:
         lines.append('Сохранённое исправление: '+entry.correction['number']+
-                     ' · версия сообщения '+str(entry.correction['source_revision']))
+                     ' - версия сообщения '+str(entry.correction['source_revision']))
     else:
         lines.append('Действующего исправления нет.')
     if entry.exclusion:
-        lines.append('Сохранённое ручное исключение · версия сообщения '+str(entry.exclusion['source_revision'])+
+        lines.append('Сохранённое ручное исключение - версия сообщения '+str(entry.exclusion['source_revision'])+
                      '\nПричина: '+entry.exclusion_reason)
-    events = {event['id']:event for event in entry.history}
+
+    combined = []
+    events = {event['id']: event for event in entry.history}
     for event in entry.history:
-        before = decision_text(event['before'])
-        after = decision_text(event['after'])
-        action = ('Исключение' if event['kind']=='exclude' else 'Применение' if event['kind']=='apply' else
-                  'Отмена исключения' if events[event['undo_of']]['kind']=='exclude' else 'Отмена исправления')
-        lines.append(event['recorded_at']+' · '+event['actor']+' · '+
-                     action+
-                     '\nИсходные кандидаты версии '+str(event['source_revision'])+': '+('; '.join(event['basis']['raw_fragments']) or 'нет')+
-                     '\nДо: '+before+' → После: '+after+'\nПричина: '+event['reason'])
+        kind = event['kind']
+        if kind == 'exclude':
+            action = 'Сообщение исключено из статистики'
+        elif kind == 'apply':
+            action = 'Номер рейса исправлен'
+        elif events[event['undo_of']]['kind'] == 'exclude':
+            action = 'Исключение отменено'
+        else:
+            action = 'Исправление номера рейса отменено'
+        timestamp = _history_time(event['recorded_at'])
+        evidence = ('Исходные кандидаты версии '+str(event['source_revision'])+': '+
+                    ('; '.join(event['basis']['raw_fragments']) or 'нет'))
+        combined.append((timestamp, _event_text(
+            timestamp, action, decision_text(event['before']), decision_text(event['after']),
+            actor=event['actor'], reason=event['reason'], evidence=evidence)))
+    author_events = []
+    previous = None
+    for _, name, stamp in entry.record.manual_author_history:
+        timestamp = _history_time(stamp)
+        action = 'Автор указан' if name is not None else 'Указание автора отменено'
+        effective = name or 'автоматическое имя при наличии'
+        author_events.append((timestamp, _event_text(timestamp, action, previous or 'без ручного указания', effective)))
+        previous = name
+    lines.extend(text for _, text in merge(combined, author_events, key=lambda item: item[0]))
     return '\n\n'.join(lines)

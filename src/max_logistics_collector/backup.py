@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 
-from .storage.errors import StorageError
+from .storage.errors import ManualAuthorTimestampError, StorageError
 from .storage.health import validate_history
 from .storage.schema import SCHEMA_VERSION
 from .storage.sqlite import _check_schema, _check_sidecars
@@ -162,7 +162,7 @@ def _data_digest(connection, deadline):
     digest = hashlib.sha256()
     from .storage.schema import CATALOG_TABLES,REPLY_TABLES,CASE_TABLES,FLIGHT_TABLES,DIRECTORY_TABLES,STRUCTURE_TABLES
     version=connection.execute('PRAGMA user_version').fetchone()[0]
-    for table in _TABLES + (CATALOG_TABLES if version >= 3 else ()) + (REPLY_TABLES if version >= 4 else ()) + (CASE_TABLES if version >= 5 else ()) + (FLIGHT_TABLES if version in (7,8,9,10) else ()) + (DIRECTORY_TABLES if version in (9,10) else ()) + (STRUCTURE_TABLES if version==10 else ()):
+    for table in _TABLES + (CATALOG_TABLES if version >= 3 else ()) + (REPLY_TABLES if version >= 4 else ()) + (CASE_TABLES if version >= 5 else ()) + (FLIGHT_TABLES if version in (7,8,9,10,11) else ()) + (DIRECTORY_TABLES if version in (9,10,11) else ()) + (STRUCTURE_TABLES if version in (10,11) else ()) + (('manual_author_events',) if version == 11 else ()):
         deadline.check()
         digest.update(table.encode('ascii') + b'\0')
         cursor = connection.execute(f'SELECT * FROM {table} ORDER BY rowid')
@@ -243,7 +243,7 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
         deadline.check()
         return result
     except (sqlite3.Error, OSError, ValueError, TypeError, StorageError) as exc:
-        if isinstance(exc, (BackupError, ManagedCleanupError)):
+        if isinstance(exc, (BackupError, ManagedCleanupError, ManualAuthorTimestampError)):
             raise
         if deadline.expired():
             raise BackupTimeoutError('Backup deadline expired') from None

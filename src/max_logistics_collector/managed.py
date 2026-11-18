@@ -91,6 +91,9 @@ class _ManagedStore(Store):
         """Explicit additive v8→v9 after verified backup; no automatic migration."""
         return self._verified_migration(backup_path,self._enable_terminal_directory,timeout=timeout)
 
+    def enable_manual_authors(self, backup_path, *, timeout=30.0):
+        return self._verified_migration(backup_path, self._enable_manual_authors, timeout=timeout)
+
     def enable_catalog_structure(self,backup_path,*,timeout=30.0):
         return self._verified_migration(backup_path,self._enable_catalog_structure,timeout=timeout)
 

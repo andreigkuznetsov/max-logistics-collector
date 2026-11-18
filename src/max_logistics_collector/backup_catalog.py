@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from . import backup
 from .private_files import private_directory, check_private, PrivateDirectoryError
-from .storage.errors import StorageError
+from .storage.errors import ManualAuthorTimestampError, StorageError
 from .storage.sqlite import _check_sidecars
 
 class CatalogError(StorageError):
@@ -151,7 +151,7 @@ def _validate_attempt(view,owner,folder,deadline,expected_ref=None,*,metadata_on
         manifest['storage_id']!=owner._descriptor.storage_id or
         type(manifest['source_generation']) is not int or manifest['source_generation']<1 or
         (owner._descriptor.generation is not None and manifest['source_generation']>owner._descriptor.generation) or
-        type(manifest['schema_version']) is not int or manifest['schema_version'] not in (1,2,3,4,5,7,8,9,10) or
+        type(manifest['schema_version']) is not int or manifest['schema_version'] not in (1,2,3,4,5,7,8,9,10,11) or
         manifest['restore_lineage'] is not None or
         not isinstance(manifest['application_version'],str) or not manifest['application_version'] or
         not isinstance(manifest['sqlite_version'],str) or not manifest['sqlite_version']):
@@ -217,7 +217,7 @@ def _safe_call(operation):
     try: return operation()
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error,StorageError,PrivateDirectoryError) as exc:
         from .managed import ManagedCleanupError
-        if isinstance(exc,(CatalogError,ManagedCleanupError,backup.BackupTimeoutError)): raise
+        if isinstance(exc,(CatalogError,ManagedCleanupError,backup.BackupTimeoutError,ManualAuthorTimestampError)): raise
         raise CatalogError('Backup catalog operation failed; inspect safely and retry by attempt ID') from None
 
 def read_catalog(view,*,timeout=30.0):

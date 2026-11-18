@@ -87,11 +87,11 @@ def _basis(store, record, ui_offset, import_id=_CURRENT, addition_id=_CURRENT, s
                 raw_fragments=list(candidate_fragments(v.text or '')),
                 message_time_value=v.message_time_value, message_time_precision=v.message_time_precision,
                 message_time_zone=v.message_time_zone, ui_offset=ui_offset, catalog_import_id=import_id)
-    if addition_id is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10):
+    if addition_id is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10,11):
         if addition_id is _CURRENT:
             addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
         result['catalog_addition_id']=addition_id
-    if structure_revision is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0]==10:
+    if structure_revision is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0] in (10,11):
         if structure_revision is _CURRENT:
             structure_revision=store._connection.execute('SELECT MAX(id) FROM catalog_structure_events').fetchone()[0]
         result['structure_revision']=structure_revision
@@ -111,7 +111,7 @@ def _history(store):
 
 
 def _enabled(store):
-    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (7, 8, 9, 10)
+    return store._connection.execute('PRAGMA user_version').fetchone()[0] in (7, 8, 9, 10,11)
 
 
 def decision_kind(value):
@@ -174,11 +174,11 @@ def validate(store):
             raise DecisionError('Не подтверждён справочник решения.')
         addition=basis.get('catalog_addition_id')
         if 'catalog_addition_id' in basis:
-            if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (9,10) or (addition is not None and
+            if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (9,10,11) or (addition is not None and
                     (type(addition) is not int or not store._connection.execute('SELECT 1 FROM directory_operations WHERE id=?',(addition,)).fetchone())):
                 raise DecisionError('Не подтверждено основание добавленного терминала.')
         structure=basis.get('structure_revision')
-        if 'structure_revision' in basis and (store._connection.execute('PRAGMA user_version').fetchone()[0]!=10 or type(structure) is not int or not store._connection.execute('SELECT 1 FROM catalog_structure_events WHERE id=?',(structure,)).fetchone()):
+        if 'structure_revision' in basis and (store._connection.execute('PRAGMA user_version').fetchone()[0] not in (10,11) or type(structure) is not int or not store._connection.execute('SELECT 1 FROM catalog_structure_events WHERE id=?',(structure,)).fetchone()):
             raise DecisionError('Не подтверждена версия структуры справочника.')
         if basis != _basis(store, record, basis['ui_offset'], basis['catalog_import_id'],basis.get('catalog_addition_id',_LEGACY),basis.get('structure_revision',_LEGACY)):
             raise DecisionError('Повреждено основание исправления.')
@@ -198,7 +198,7 @@ def validate(store):
             checked_number(record, row['number'], _codes(store, basis['catalog_import_id'],addition,structure), basis['ui_offset'])
             result = dict(decision_id=row['id'], number=row['number'], source_revision=row['source_revision'])
         elif row['kind'] == 'exclude':
-            if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (8,9,10) or row['number'] is not None or row['undo_of'] is not None:
+            if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (8,9,10,11) or row['number'] is not None or row['undo_of'] is not None:
                 raise DecisionError('Повреждено ручное исключение.')
             _exclude_eligible(record, previous, _codes(store, basis['catalog_import_id'],addition,structure), basis['ui_offset'])
             result = dict(decision_id=row['id'], kind='exclude', source_revision=row['source_revision'])
@@ -309,7 +309,7 @@ def undo(store,key,*,reason,operation_key,source_revision,expected_decision,acto
 
 def exclude(store,key,*,reason,operation_key,source_revision,expected_decision,ui_offset=None,actor='local-user'):
     with store._write():
-        if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (8,9,10):
+        if store._connection.execute('PRAGMA user_version').fetchone()[0] not in (8,9,10,11):
             raise DecisionError('Для ручных исключений явно подготовьте отдельную копию v8.')
         record,before,req,retry = _begin(store,key,None,reason,operation_key,source_revision,expected_decision,ui_offset,actor,'exclude')
         if retry:
