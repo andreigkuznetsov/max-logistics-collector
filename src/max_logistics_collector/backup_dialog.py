@@ -1,11 +1,11 @@
 """Published backup selection and explicit managed restoration in Qt."""
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import backup_catalog as catalog
+from . import backup, backup_catalog as catalog
+from .backup_display_state import differences, last_data_change, moscow_time, restore_status
 from .managed import _load as load_registration
 from .restore_activation import activate_candidate, activation_status, cancel_activation
 from .restore_candidate import restore_preparation
@@ -17,11 +17,12 @@ class BackupChoice:
     manifest_sha256: str
     created_at: str
     verified: bool
+    data_at: str | None = None
+    delta: tuple[int, ...] | None = None
 
     @property
     def moscow_time(self):
-        return datetime.fromisoformat(self.created_at).astimezone(
-            timezone(timedelta(hours=3))).strftime('%d.%m.%Y %H:%M:%S')
+        return moscow_time(self.created_at)
 
 
 def inspect_backups(store):
@@ -42,7 +43,16 @@ def inspect_backups(store):
             verified = False
         else:
             verified = True
-        choices.append(BackupChoice(ref['backup_id'], ref['manifest_sha256'], manifest['created_at'], verified))
+        data_at, delta = None, None
+        if verified:
+            try:
+                with backup._owned_connection(owner,folder/'database.sqlite3','ro',deadline) as copy:
+                    data_at = last_data_change(copy)
+                    delta = differences(store._connection,copy)
+            except Exception:
+                data_at, delta = None, None
+        choices.append(BackupChoice(ref['backup_id'], ref['manifest_sha256'], manifest['created_at'],
+                                    verified, data_at, delta))
     return root, tuple(choices)
 
 
@@ -95,8 +105,14 @@ def make_backup_dialog(parent, store, restore):
     dialog = QDialog(parent)
     dialog.setObjectName('backupCopies')
     dialog.setWindowTitle('Резервные копии')
-    dialog.resize(600, 290)
+    dialog.resize(760, 365)
     layout = QVBoxLayout(dialog)
+    status = QLabel(restore_status(store));status.setObjectName('backupRestoreStatus')
+    layout.addWidget(status)
+    current_at = last_data_change(store._connection)
+    changed = QLabel('Последнее изменение данных: ' + moscow_time(current_at) + ' (Москва)')
+    changed.setObjectName('backupCurrentDataTime')
+    layout.addWidget(changed)
     label = QLabel()
     label.setObjectName('backupAvailability')
     label.setWordWrap(True)
@@ -115,9 +131,11 @@ def make_backup_dialog(parent, store, restore):
         label.setText({0:'Проверенных резервных копий нет.',
                        1:'Доступна только одна проверенная резервная копия.',
                        2:'Доступны две проверенные резервные копии.'}[count])
-        for choice in choices:
-            rows.addItem(choice.moscow_time + ' (Москва) - ' +
-                         ('проверена' if choice.verified else 'проверка не пройдена'))
+        for index, choice in enumerate(choices):
+            slot = 'Последняя' if index == 0 else 'Предыдущая'
+            rows.addItem(slot + ': создана ' + choice.moscow_time + ' (Москва) - ' +
+                         ('проверена' if choice.verified else 'проверка не пройдена') +
+                         '\nДанные в копии обновлены: ' + moscow_time(choice.data_at) + ' (Москва)')
 
     actions = QHBoxLayout()
     layout.addLayout(actions)
@@ -146,13 +164,30 @@ def make_backup_dialog(parent, store, restore):
         if index < 0 or not choices[index].verified:
             return
         choice = choices[index]
-        answer = QMessageBox.question(
-            dialog, 'Подтверждение восстановления',
-            f'Восстановить БД из копии от {choice.moscow_time} по Москве?\n\n'
-            'Изменения после этой даты не появятся в восстановленной БД.',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
+        message = (
+            'Последнее изменение текущих данных: ' + moscow_time(current_at) + '\n'
+            'Копия создана: ' + choice.moscow_time + '\n'
+            'Данные в копии обновлены: ' + moscow_time(choice.data_at) + '\n'
+            'Время указано по Москве.\n\n'
+            'Будут открыты данные из выбранной копии. Изменения, которых нет в копии, '
+            'не появятся в восстановленной БД.')
+        if choice.delta is None:
+            message += '\nТочные различия неизвестны.'
+        else:
+            missing, returned, changed, current_only, copy_only = choice.delta
+            message += (f'\nСообщения только в текущей БД: {missing}, только в копии: {returned}, '
+                        f'с разной последней версией: {changed}.'
+                        f'\nСобытия ручных решений только в текущей БД: {current_only}, только в копии: {copy_only}.')
+        box = QMessageBox(dialog)
+        box.setObjectName('confirmBackupRestore')
+        box.setWindowTitle('Подтверждение восстановления')
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(message)
+        apply = box.addButton('Восстановить', QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton('Отмена', QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel);box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() is not apply:
             return
         migrate = expected['format'] == 1
         if migrate and QMessageBox.question(

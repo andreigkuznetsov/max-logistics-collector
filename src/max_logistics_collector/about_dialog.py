@@ -47,7 +47,7 @@ def make_about_dialog(parent,*,identity=None,open_backups=None):
     text('aboutDescription',DESCRIPTION);details.addStretch()
     footer=QHBoxLayout()
     if open_backups is not None:
-        backups=QPushButton('Резервные копии…');backups.setObjectName('openBackups')
+        backups=QPushButton('Резервные копии');backups.setObjectName('openBackups')
         def show_backups():
             if open_backups(d):
                 d.accept()

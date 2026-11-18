@@ -58,6 +58,9 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         dialog.reject()
 
     open_dialog(check_one)
+    from max_logistics_collector.backup_display_state import last_data_change, moscow_time, restore_status
+    assert restore_status(store) == 'Восстановление из копии не выполнялось'
+    before_data_at = moscow_time(last_data_change(store._connection))
     from PySide6.QtGui import QDesktopServices
     folder = workspace/'control'/'backups'/sid
     path = folder/first.latest/'database.sqlite3'
@@ -80,6 +83,10 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
     CollectionSession(store).retry_backup()
     row = next(r for r in controller.projection().accepted if r.key == row.key)
     controller.set_manual_author(row, 'After backup')
+    from max_logistics_collector.backup_dialog import inspect_backups
+    _, pair = inspect_backups(store)
+    source_backup_time = pair[1].moscow_time
+    assert moscow_time(pair[1].data_at) == before_data_at
     source_hash = sha256(original.read_bytes()).hexdigest()
 
     def restore_choice(answer, result_title=None, *, approve_format=True):
@@ -88,13 +95,19 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         choices = dialog.findChild(QListWidget, 'backupList')
         assert choices.count() == 2 and 'Москва' in choices.item(1).text()
         choices.setCurrentRow(1)
-        date_label = choices.item(1).text().split(' (Москва)')[0]
+        date_label = choices.item(1).text().split('создана ',1)[1].split(' (Москва)')[0]
 
         @guarded
         def accept():
             box = app.activeModalWidget()
             assert isinstance(box, QMessageBox)
-            assert date_label in box.text() and 'Изменения после' in box.text()
+            assert date_label in box.text()
+            assert all(label in box.text() for label in ('Последнее изменение текущих данных',
+                                                         'Копия создана', 'Данные в копии обновлены'))
+            buttons = {button.text(): button for button in box.buttons()}
+            assert box.defaultButton() is buttons['Отмена']
+            assert 'Сообщения только в текущей БД' in box.text()
+            option = 'Восстановить' if answer == QMessageBox.StandardButton.Yes else 'Отмена'
             if answer == QMessageBox.StandardButton.Yes:
                 @guarded
                 def verify_result():
@@ -128,7 +141,7 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
                     QTimer.singleShot(100, format_consent)
                 else:
                     QTimer.singleShot(100, result)
-            box.button(answer).click()
+            buttons[option].click()
 
         QTimer.singleShot(10, accept)
         dialog.findChild(QPushButton, 'restoreSelectedBackup').click()
@@ -161,6 +174,9 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
     assert not window.isVisible()
     with CorrectionSession(workspace, ui_offset='+03:00') as restored:
         assert restored.active_database != original
+        status = 'Восстановлена из копии от ' + source_backup_time
+        assert restore_status(restored.store) == status
+        assert moscow_time(last_data_change(restored.store._connection)) == before_data_at
         restarted = make_window(restored.projection(), restored)
         restarted.show()
         restarted.search.setText('Before backup')
@@ -168,6 +184,13 @@ def test_about_backup_cancel_failure_and_restore_in_normal_qt(tmp_path, monkeypa
         restarted.search.setText('After backup')
         assert restarted.tables[0].rowCount() == 0
         restarted.close()
+        row=next(r for r in restored.projection().accepted if r.key[-1]=='A1')
+        from datetime import UTC, datetime
+        from max_logistics_collector.storage import sqlite
+        monkeypatch.setattr(sqlite, '_now_utc', lambda: datetime(2031,1,1,tzinfo=UTC))
+        restored.set_manual_author(row,'Updated after restore')
+        assert moscow_time(last_data_change(restored.store._connection)) == '01.01.2031 03:00:00'
+        assert restore_status(restored.store) == status
     assert sha256(original.read_bytes()).hexdigest() == source_hash
 
 

@@ -50,7 +50,8 @@ def create_copy(source,workspace):
     control=workspace/'control';private_directory(control,exclusive=True)
     descriptor=bootstrap_store(target,profile_dir=control)
     _write(workspace/'workspace.json',dict(format=1,storage_id=descriptor.storage_id,
-        source_path=str(source),source_sha256=before[2],source_size=before[0],source_mtime_ns=before[1],database='messages.sqlite3'))
+        source_path=str(source),source_sha256=before[2],source_size=before[0],source_mtime_ns=before[1],database='messages.sqlite3',
+        restore_history_known=True))
     return workspace
 
 
