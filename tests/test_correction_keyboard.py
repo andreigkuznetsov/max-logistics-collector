@@ -83,6 +83,9 @@ def test_typed_case_only_apply_reopen_undo(typed_window, app, editable, monkeypa
         assert editor.text() == '0311ROVMOI1'
         if submit == 'editor_return':
             QTest.keyClick(editor, Qt.Key.Key_Return)
+            QTest.keyClick(reason, Qt.Key.Key_Return)
+            assert calls == [] and dialog.isVisible()
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         elif submit.startswith('tab_'):
             QTest.keyClick(editor, Qt.Key.Key_Tab)
             assert QApplication.focusWidget() is reason
@@ -172,7 +175,7 @@ def test_keyboard_candidate_choice_and_partial_input_not_completed(typed_window,
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         assert calls == ['0711GOJMOI'] and dialog.isVisible()
         assert editor.text() == '0711GOJMOI'
-        assert [combo.itemText(i) for i in range(combo.count())] == list(original.fragments)
+        assert [combo.itemData(i) for i in range(combo.count())] == list(original.fragments)
         # Choose the second source candidate with native combo navigation.
         QTest.mouseClick(editor, Qt.MouseButton.LeftButton)
         QTest.keyClick(combo, Qt.Key.Key_Down)

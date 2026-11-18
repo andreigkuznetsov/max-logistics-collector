@@ -118,12 +118,10 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     class ConfirmInput(QObject):
         def eventFilter(self, obj, event):
             if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                # Input Return confirms this dialog, never Qt's implicit first
-                # default button (the source link). Keep the same validation.
+                # Enter can select an open suggestion. Only the confirmation
+                # button can commit the displayed values.
                 if number is not None and number.view().isVisible():
                     return False
-                if obj is reason and apply_button.isEnabled():
-                    apply_button.click()
                 return True
             return False
     dialog._confirm_input = ConfirmInput(dialog)

@@ -9,7 +9,7 @@ def chat_fixture():
     return json.loads(files('max_logistics_collector').joinpath('data/synthetic_chat_v1.json').read_text(encoding='utf8'))
 
 
-def prepare_workspace(root):
+def prepare_workspace(root, *, config=None):
     from pathlib import Path
     from .private_files import private_directory
     from .storage import open_store
@@ -19,7 +19,7 @@ def prepare_workspace(root):
     from .desktop_workspace import create_copy,DesktopSession
     from .flight_corrections import CorrectionSession
     root=Path(root);private_directory(root,exclusive=True)
-    config=chat_fixture();source=SyntheticSource(config);database=root/'source.sqlite3'
+    config=chat_fixture() if config is None else config;source=SyntheticSource(config);database=root/'source.sqlite3'
     with open_store(database,create=True):pass
     sid=bootstrap_store(database,profile_dir=root/'source-control').storage_id
     with managed_open(sid,profile_dir=root/'source-control') as store:

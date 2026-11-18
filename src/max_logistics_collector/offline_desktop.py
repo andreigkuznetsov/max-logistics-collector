@@ -511,7 +511,20 @@ def main(argv=None):
     parser.add_argument('--edit-flights', action='store_true', help='Явно включить исправления в заранее подготовленной копии v7/v8/v9/v10')
     parser.add_argument('--demo-label', help='Метка отдельной демосборки в заголовке окна')
     parser.add_argument('--synthetic-refresh-only',action='store_true',help='Запретить живой MAX в подготовленном офлайн-демо')
+    parser.add_argument('--prepare-manual-authors', metavar='BACKUP',
+                        help='Подготовить зарегистрированную рабочую копию v10 и сохранить проверенную копию БД в BACKUP')
     args = parser.parse_args(argv)
+    if args.prepare_manual_authors:
+        try:
+            from .desktop_workspace import DesktopSession
+            with DesktopSession(args.workspace) as session:
+                if session.schema_version != 10:
+                    parser.error('Для подготовки ручных авторов требуется рабочая копия v10.')
+                session.store.enable_manual_authors(args.prepare_manual_authors)
+        except Exception as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        return 0
     controller = None
     try:
         from PySide6.QtWidgets import QApplication
