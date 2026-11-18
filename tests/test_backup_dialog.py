@@ -273,6 +273,7 @@ def test_pending_restore_is_not_cancelled_without_separate_consent(tmp_path, mon
     assert not cancelled
 
 def test_comparison_copies_scrolled_rows_and_unknown_result(tmp_path):
+    from dataclasses import replace
     from datetime import UTC, datetime
     from max_logistics_collector.backup_comparison import differences
     from max_logistics_collector.backup_dialog import BackupChoice, confirm_comparison
@@ -289,15 +290,22 @@ def test_comparison_copies_scrolled_rows_and_unknown_result(tmp_path):
             for key, text in [('both', changed), *other_ids]:
                 record = dict(id=key, created_at='2026-11-15T23:15:00-02:00',
                               text=text, author='Синтетический автор')
-                store.observe(run, key, source.observation(record, now))
+                observation = source.observation(record, now)
+                if key.startswith('current-'):
+                    reading = replace(observation.message_time, value='2026-11-15T23:15', zone=None)
+                    observation = replace(observation, message_time=reading)
+                store.observe(run, key, observation)
             store.finish_run(run, 'succeeded')
 
         populate(current, '1511GOJMOI1 текущая версия',
                  [(f'current-{i:02}', '1511GOJMOI2 Только сейчас') for i in range(70)])
         populate(copied, '1511GOJMOI1 версия копии', [('copy-only', '1511GOJMOI3 Только в копии')])
-        comparison = differences(current._connection, copied._connection)
+        unknown_zone = differences(current._connection, copied._connection)
+        assert 'часть дат неизвестна' in unknown_zone.date_summary
+        comparison = differences(current._connection, copied._connection, ui_offset='-02:00')
         assert comparison.counts == (70, 1, 1, 0, 0)
         assert comparison.date_summary.endswith('16.11.2026')
+        assert '16.11.2026 04:15 | Автор' in comparison.details
 
     app = QApplication.instance() or QApplication([])
     errors = []

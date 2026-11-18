@@ -96,7 +96,7 @@ def restore_selected(workspace, sid, previous, choice, expected, *, migrate, con
     return 'unavailable'
 
 
-def make_backup_dialog(parent, store, restore):
+def make_backup_dialog(parent, store, restore, *, ui_offset=None):
     from PySide6.QtCore import Qt, QUrl
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QListWidget, QPushButton, QVBoxLayout, QMessageBox
@@ -174,7 +174,7 @@ def make_backup_dialog(parent, store, restore):
             with (backup._owned_connection(owner, folder_for_choice/'database.sqlite3', 'ro', deadline) as copy,
                   backup._source_snapshot(store, deadline) as current):
                 current_snapshot_at = last_data_change(current)
-                comparison = differences(current, copy)
+                comparison = differences(current, copy, ui_offset=ui_offset)
         except Exception:
             pass
         if not confirm_comparison(dialog, choice, current_snapshot_at, comparison):

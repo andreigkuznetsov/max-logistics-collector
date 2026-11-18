@@ -470,7 +470,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                         button.setEnabled(False)
                 return outcome
 
-            dialog = make_backup_dialog(parent, controller.store, restore)
+            dialog = make_backup_dialog(parent, controller.store, restore, ui_offset=controller.ui_offset)
             restart = bool(dialog.exec())
             if restart:
                 QTimer.singleShot(0,self.close)

@@ -83,11 +83,12 @@ def _events(connection, existing):
     return result
 
 
-def _clock(message, prefix='message_time'):
+def _clock(message, ui_offset, prefix='message_time'):
     version = SimpleNamespace(**{
         'message_time_' + suffix: message[prefix + '_' + suffix]
         for suffix in ('value', 'precision', 'zone')
     })
+    version.message_time_zone = version.message_time_zone or ui_offset
     if version.message_time_precision == 'date' and version.message_time_value:
         # A date without time cannot be converted across zones.
         if version.message_time_zone == '+03:00':
@@ -110,7 +111,7 @@ def _value(value):
     return UNKNOWN if value is None else str(value)
 
 
-def differences(current, copied):
+def differences(current, copied, *, ui_offset=None):
     if current.execute('PRAGMA user_version').fetchone() != copied.execute('PRAGMA user_version').fetchone():
         return None
     current_tables, copy_tables = tables(current), tables(copied)
@@ -121,7 +122,7 @@ def differences(current, copied):
 
     def describe(key, message):
         nonlocal unknown_dates
-        day, sent = _clock(message)
+        day, sent = _clock(message, ui_offset)
         if day is None:
             unknown_dates = True
         else:
@@ -134,7 +135,7 @@ def differences(current, copied):
 
     def display_field(message, field):
         if field in ('message_time_value', 'source_edited_at_value'):
-            value = _clock(message, field.removesuffix('_value'))[1]
+            value = _clock(message, ui_offset, field.removesuffix('_value'))[1]
             if value == UNKNOWN and message[field] is not None:
                 return f'{UNKNOWN} по Москве (исходное значение: {message[field]})'
             return value
