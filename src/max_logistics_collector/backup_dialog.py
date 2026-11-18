@@ -1,0 +1,167 @@
+"""Published backup selection and explicit managed restoration in Qt."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from . import backup_catalog as catalog
+from .managed import _load as load_registration
+from .restore_activation import activate_candidate, activation_status, cancel_activation
+from .restore_candidate import restore_preparation
+
+
+@dataclass(frozen=True)
+class BackupChoice:
+    backup_id: str
+    manifest_sha256: str
+    created_at: str
+    verified: bool
+
+    @property
+    def moscow_time(self):
+        return datetime.fromisoformat(self.created_at).astimezone(
+            timezone(timedelta(hours=3))).strftime('%d.%m.%Y %H:%M:%S')
+
+
+def inspect_backups(store):
+    owner, root, deadline = catalog._context(store, 30, read_only=True)
+    if not root.exists() or not (root/'index.json').exists():
+        return root, ()
+    index = catalog._read(store, owner, root, deadline, metadata_only=True)
+    choices = []
+    for slot in ('latest', 'previous'):
+        ref = index[slot]
+        if ref is None:
+            continue
+        folder = root/ref['backup_id']
+        manifest, _ = catalog._load(folder/'manifest.json')
+        try:
+            catalog._validate_attempt(store, owner, folder, deadline, ref)
+        except Exception:
+            verified = False
+        else:
+            verified = True
+        choices.append(BackupChoice(ref['backup_id'], ref['manifest_sha256'], manifest['created_at'], verified))
+    return root, tuple(choices)
+
+
+def restore_selected(workspace, sid, previous, choice):
+    """Resolve the actual outcome, including a lost response during activation."""
+    control = workspace/'control'
+    operation = str(uuid4())
+    candidate = None
+    try:
+        with restore_preparation(sid, profile_dir=control) as restore:
+            fresh = restore.inspect_backup(choice.backup_id)
+            if (fresh.manifest_sha256, fresh.created_at) != (choice.manifest_sha256, choice.created_at):
+                return 'unchanged'
+            candidate = restore.prepare_backup(fresh, str(uuid4()), confirm_data_loss=True)
+        result = activate_candidate(sid, candidate.attempt_id, operation, candidate.report_sha256,
+                                    confirm_restore=True, confirm_format_migration=True, profile_dir=control)
+        if result.state == 'active':
+            return 'restored'
+    except Exception:
+        pass
+    if candidate is not None:
+        try:
+            if activation_status(sid, operation, profile_dir=control).state == 'pending':
+                cancel_activation(sid, operation, confirm_cancel=True, profile_dir=control)
+        except Exception:
+            pass
+    try:
+        registration = load_registration(control)
+        if registration.storage_id == sid and registration.phase == 'active':
+            active = Path(registration.active.path)
+            if active == previous:
+                return 'unchanged'
+            if candidate is not None and active == candidate.path:
+                return 'restored'
+    except Exception:
+        pass
+    return 'unavailable'
+
+
+def make_backup_dialog(parent, store, restore):
+    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QListWidget, QPushButton, QVBoxLayout, QMessageBox
+
+    dialog = QDialog(parent)
+    dialog.setObjectName('backupCopies')
+    dialog.setWindowTitle('Резервные копии')
+    dialog.resize(600, 290)
+    layout = QVBoxLayout(dialog)
+    label = QLabel()
+    label.setObjectName('backupAvailability')
+    label.setWordWrap(True)
+    layout.addWidget(label)
+    rows = QListWidget()
+    rows.setObjectName('backupList')
+    layout.addWidget(rows)
+
+    try:
+        folder, choices = inspect_backups(store)
+    except Exception:
+        folder, choices = None, ()
+        label.setText('Не удалось прочитать или проверить каталог резервных копий.')
+    else:
+        count = sum(choice.verified for choice in choices)
+        label.setText({0:'Проверенных резервных копий нет.',
+                       1:'Доступна только одна проверенная резервная копия.',
+                       2:'Доступны две проверенные резервные копии.'}[count])
+        for choice in choices:
+            rows.addItem(choice.moscow_time + ' (Москва) - ' +
+                         ('проверена' if choice.verified else 'проверка не пройдена'))
+
+    actions = QHBoxLayout()
+    layout.addLayout(actions)
+    show = QPushButton('Открыть папку с копиями')
+    show.setObjectName('openBackupFolder')
+    show.setEnabled(folder is not None and folder.is_dir())
+    if folder is not None:
+        show.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+    actions.addWidget(show)
+    choose = QPushButton('Восстановить из выбранной копии…')
+    choose.setObjectName('restoreSelectedBackup')
+    actions.addWidget(choose)
+    close = QPushButton('Закрыть')
+    close.clicked.connect(dialog.reject)
+    actions.addWidget(close)
+
+    def selected(index):
+        choose.setEnabled(0 <= index < len(choices) and choices[index].verified)
+    rows.currentRowChanged.connect(selected)
+    if choices:
+        rows.setCurrentRow(0)
+    selected(rows.currentRow())
+
+    def confirm():
+        index = rows.currentRow()
+        if index < 0 or not choices[index].verified:
+            return
+        choice = choices[index]
+        answer = QMessageBox.question(
+            dialog, 'Подтверждение восстановления',
+            f'Восстановить БД из копии от {choice.moscow_time} по Москве?\n\n'
+            'Изменения после этой даты не появятся в восстановленной БД.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        result = restore(choice)
+        if result == 'restored':
+            QMessageBox.information(dialog, 'Восстановление завершено',
+                                    'Перезапустите приложение, чтобы открыть восстановленную БД.')
+            dialog.accept()
+        elif result == 'unchanged':
+            QMessageBox.warning(dialog, 'Восстановление не выполнено',
+                                'Текущая БД сохранена. Заново откройте список и проверьте выбранную копию.')
+            dialog.reject()
+        else:
+            QMessageBox.warning(dialog, 'Состояние восстановления требует проверки',
+                                'Не удалось подтвердить активную БД. Приложение будет закрыто. '
+                                'Уточните состояние восстановления перед следующей попыткой.')
+            dialog.accept()
+    choose.clicked.connect(confirm)
+    return dialog

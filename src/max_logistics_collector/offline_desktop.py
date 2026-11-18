@@ -89,7 +89,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
-            self.about_button=about_button(self)
+            self.about_button=about_button(self,open_backups=self.open_backups if controller else None)
             heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
             layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
@@ -434,6 +434,45 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     def retry_copy():
                         self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress),dialog=dialog)
                     retry.clicked.connect(retry_copy)
+
+        def open_backups(self, parent):
+            nonlocal controller
+            if self.refresh_busy or controller is None or controller.closed:
+                return False
+            from .backup_dialog import make_backup_dialog, restore_selected
+            from .flight_corrections import CorrectionSession
+            from PySide6.QtCore import QTimer
+
+            def restore(choice):
+                nonlocal controller
+                workspace, offset = controller.workspace, controller.ui_offset
+                previous = controller.active_database
+                sid = controller.store.storage_identity()['storage_id']
+                try:
+                    controller.close()
+                except Exception:
+                    outcome = 'unavailable'
+                else:
+                    outcome = restore_selected(workspace, sid, previous, choice)
+                    if outcome == 'unchanged':
+                        try:
+                            current = CorrectionSession(workspace,ui_offset=offset)
+                            if current.active_database != previous:
+                                current.close()
+                                raise ValueError('unexpected_active_database')
+                            controller = self._reopened_controller = current
+                        except Exception:
+                            outcome = 'unavailable'
+                if outcome in ('restored','unavailable'):
+                    for button in (self.refresh_button,self.export_button,self.catalog_button,self.about_button):
+                        button.setEnabled(False)
+                return outcome
+
+            dialog = make_backup_dialog(parent, controller.store, restore)
+            restart = bool(dialog.exec())
+            if restart:
+                QTimer.singleShot(0,self.close)
+            return restart
 
         def open_refresh(self):
             if self.refresh_busy:return
