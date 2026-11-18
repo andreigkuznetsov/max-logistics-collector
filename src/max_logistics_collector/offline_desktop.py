@@ -314,7 +314,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog.setWindowTitle('Полный текст и источник')
             dialog.resize(800, 600)
             layout = QVBoxLayout(dialog)
-            label = QLabel(f'Дата сообщения: {entry.message_date} · {entry.message_time}')
+            from .correction_dialog import display_message_datetime, history_text
+            label = QLabel('Дата сообщения: ' + display_message_datetime(entry.message_date, entry.message_time))
             label.setObjectName('messageTimestamp')
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
@@ -328,11 +329,13 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             author.setObjectName('messageAuthor')
             author.setTextFormat(Qt.TextFormat.PlainText)
             author.setWordWrap(True)
-            layout.addWidget(author)
+            author_row = QHBoxLayout()
+            author_row.addWidget(author, 1)
+            layout.addLayout(author_row)
             if controller and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
                 from .manual_author_dialog import add_author_controls
-                add_author_controls(dialog, layout, entry, controller, self.load_projection, conflict)
-            flight = 'Дата рейса: ' + (entry.flight_date.isoformat() if entry.flight_date else 'не подтверждена')
+                add_author_controls(dialog, author_row, layout, entry, controller, self.load_projection, conflict)
+            flight = 'Дата рейса: ' + (entry.flight_date.strftime('%d.%m.%Y') if entry.flight_date else 'не подтверждена')
             description = ('Причина уточнения: '+entry.reason_text if entry.reasons else
                 'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else
                 'Строгий номер проверен по сохранённой дате и справочнику')
@@ -346,7 +349,6 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             text.setReadOnly(True)
             text.setPlainText(version.text or '')
             layout.addWidget(text, 1)
-            from .correction_dialog import history_text
             history = QTextEdit(); history.setObjectName('decisionHistory'); history.setReadOnly(True)
             history.setPlainText(history_text(entry)); history.setMaximumHeight(165)
             layout.addWidget(history)

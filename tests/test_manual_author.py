@@ -1,5 +1,5 @@
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QTextEdit
 
 from max_logistics_collector.flight_corrections import CorrectionSession
 from max_logistics_collector.offline_desktop import main, make_window
@@ -34,17 +34,36 @@ def test_manual_author_qt_search_excel_restart_and_backup(tmp_path):
             def edit():
                 dialog = app.activeModalWidget()
                 try:
-                    assert dialog.findChild(QPushButton, 'openMax')
+                    source_button = dialog.findChild(QPushButton, 'openMax')
+                    author_button = dialog.findChild(QPushButton, 'editManualAuthor')
+                    assert author_button.height() == source_button.height()
+                    assert author_button.width() < dialog.width() // 2
                     label = dialog.findChild(QLabel, 'messageAuthor').text()
                     assert ('Автоматически считано: Source Author' in label) == conflict
-                    dialog.findChild(QPushButton, 'editManualAuthor').click()
-                    field = dialog.findChild(QLineEdit, 'manualAuthorName')
-                    apply = dialog.findChild(QPushButton, 'applyManualAuthor')
-                    if blank:
-                        field.setText('   ')
-                        assert not apply.isEnabled() and '#a82b26' in field.styleSheet()
-                    field.setText(name)
-                    apply.click()
+                    if conflict:
+                        history = dialog.findChild(QTextEdit, 'decisionHistory')
+                        assert history.isReadOnly() and 'Автор указан' in history.toPlainText()
+                        assert dialog.findChild(QLabel, 'messageTimestamp').text() == 'Дата сообщения: 03.11.2026 09:10'
+
+                    def enter_name():
+                        author = app.activeModalWidget()
+                        try:
+                            field = author.findChild(QLineEdit, 'manualAuthorName')
+                            apply = author.findChild(QPushButton, 'applyManualAuthor')
+                            assert field.height() == field.sizeHint().height()
+                            assert 300 <= field.width() <= 500
+                            if blank:
+                                field.setText('   ')
+                                assert not apply.isEnabled() and '#a82b26' in field.styleSheet()
+                            field.setText(name)
+                            apply.click()
+                        except BaseException as error:
+                            errors.append(error)
+                        finally:
+                            author.reject()
+
+                    QTimer.singleShot(0, enter_name)
+                    author_button.click()
                 except BaseException as error:
                     errors.append(error)
                 finally:

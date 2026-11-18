@@ -1,68 +1,87 @@
-﻿"""Controls shared by the details view on all three tabs."""
+"""Manual author actions in the message details dialog."""
 
 
-def add_author_controls(dialog, layout, entry, controller, refreshed, conflict):
-    from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton
+def make_author_dialog(parent, name, save):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QLineEdit, QVBoxLayout
 
-    record = entry.record
-    manual = record.manual_author_name
-    if record.manual_author_history:
-        history = QLabel()
-        from PySide6.QtCore import Qt
-        history.setTextFormat(Qt.TextFormat.PlainText)
-        history.setWordWrap(True)
-        history.setText('\n'.join(
-            stamp + ' · ' + (name if name is not None else 'Ручное указание отменено')
-            for _, name, stamp in record.manual_author_history
-        ))
-        layout.addWidget(history)
-
+    dialog = QDialog(parent)
+    dialog.setObjectName('manualAuthorDialog')
+    dialog.setWindowTitle('Изменить имя автора' if name else 'Указать автора')
+    dialog.resize(440, dialog.sizeHint().height())
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel('Имя автора'))
+    editor = QLineEdit(name or '')
+    editor.setObjectName('manualAuthorName')
+    layout.addWidget(editor)
     error = QLabel()
     error.setStyleSheet('color: #a82b26')
-
-    def save(name):
-        try:
-            refreshed(controller.set_manual_author(entry, name))
-        except Exception:
-            error.setText('Не удалось сохранить имя. Откройте подробности заново.')
-            return
-        dialog.accept()
-
-    editor = QLineEdit(manual or '')
-    editor.setObjectName('manualAuthorName')
-    editor.setPlaceholderText('Имя автора')
-    editor.hide()
-    apply = QPushButton('Сохранить имя')
+    error.setWordWrap(True)
+    error.hide()
+    layout.addWidget(error)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel)
+    apply = buttons.button(QDialogButtonBox.StandardButton.Apply)
     apply.setObjectName('applyManualAuthor')
-    apply.hide()
+    apply.setText('Применить')
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons, alignment=Qt.AlignmentFlag.AlignRight)
 
     def validate():
         valid = bool(editor.text().strip())
         editor.setStyleSheet('' if valid else 'border: 1px solid #a82b26;')
         apply.setEnabled(valid)
 
+    def confirm():
+        if save(editor.text()):
+            dialog.accept()
+        else:
+            error.setText('Не удалось сохранить имя. Откройте подробности заново.')
+            error.show()
+
     editor.textChanged.connect(validate)
-    apply.clicked.connect(lambda: save(editor.text()))
-    edit = QPushButton('Изменить ручное имя' if manual else 'Указать автора')
+    apply.clicked.connect(confirm)
+    editor.setFocus()
+    validate()
+    return dialog
+
+
+def add_author_controls(dialog, row, layout, entry, controller, refreshed, conflict):
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    manual = entry.record.manual_author_name
+    error = QLabel()
+    error.setStyleSheet('color: #a82b26')
+    error.hide()
+
+    def save(name):
+        try:
+            refreshed(controller.set_manual_author(entry, name))
+        except Exception:
+            return False
+        return True
+
+    def edit_author():
+        if make_author_dialog(dialog, manual, save).exec():
+            dialog.accept()
+
+    edit = QPushButton('Изменить имя' if manual else 'Указать автора')
     edit.setObjectName('editManualAuthor')
-
-    def start():
-        editor.show()
-        apply.show()
-        validate()
-        editor.setFocus()
-
-    edit.clicked.connect(start)
-    layout.addWidget(edit)
-    layout.addWidget(editor)
-    layout.addWidget(apply)
+    edit.clicked.connect(edit_author)
+    row.addWidget(edit)
     if manual:
-        cancel = QPushButton('Использовать автоматически считанное' if conflict else 'Отменить ручное указание')
+        cancel = QPushButton('Использовать считанное имя' if conflict else 'Отменить указание')
         cancel.setObjectName('cancelManualAuthor')
-        cancel.clicked.connect(lambda: save(None))
-        layout.addWidget(cancel)
+        def cancel_author():
+            if save(None):
+                dialog.accept()
+            else:
+                error.setText('Не удалось отменить указание. Откройте подробности заново.')
+                error.show()
+        cancel.clicked.connect(cancel_author)
+        row.addWidget(cancel)
     if conflict:
         keep = QPushButton('Оставить ручное имя')
         keep.clicked.connect(dialog.accept)
-        layout.addWidget(keep)
+        row.addWidget(keep)
     layout.addWidget(error)
