@@ -51,9 +51,26 @@ OWN_STRUCTURE_JS=r'''n=>{
   return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
    !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
  };
- const quoteOK=e=>{
+ // Observed source mark beside an album: a label and a separate author card.
+ // Only its topology is used. The label, name and avatar are not message fields.
+ const albumSourceMarkOK=mark=>{
+  const c=kids(mark);
+  if(!is(mark,'DIV','mark')||!blank(mark)||c.length!==2||
+    !is(c[0],'SPAN','label')||c[0].children.length||!is(c[1],'BUTTON','author')||!blank(c[1]))return false;
+  const author=kids(c[1]);
+  if(author.length!==2||!is(author[0],'DIV','avatarComposition')||!blank(author[0])||
+    !is(author[1],'SPAN','text')||!blank(author[1])||author[1].children.length!==1||
+    !nameOK(author[1].children[0]))return false;
+  const avatar=author[0].children[0];
+  if(author[0].children.length!==1||!is(avatar,'DIV','avatar')||!blank(avatar)||avatar.children.length!==1)return false;
+  const placeholder=avatar.children[0];
+  return is(placeholder,'DIV','image-placeholder')&&blank(placeholder)&&placeholder.children.length===1&&
+    is(placeholder.children[0],'IMG','avatarImage')&&!placeholder.children[0].children.length;
+ };
+ const quoteOK=(e,hasAlbum)=>{
   if(!is(e,'DIV','link')||!blank(e)||e.children.length!==1)return false;
   const mark=e.children[0],c=kids(mark);
+  if(is(mark,'DIV','mark'))return hasAlbum&&albumSourceMarkOK(mark);
   if(!is(mark,'BUTTON','mark')||!blank(mark)||c.length!==2||!is(c[0],'SPAN','author')||!is(c[1],'SPAN','text'))return false;
   if(!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
   // Quoted text stays under its explicit preview slot. A new sibling cannot
@@ -105,7 +122,7 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(e.classList.contains('header')){if(!headerOK(e))return bad('unsupported_header_structure');kinds.push('header');continue;}
   if(e.classList.contains('meta')){if(!metaOK(e))return bad('unsupported_meta_structure');kinds.push('meta');continue;}
   if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
-  if(e.classList.contains('link')){if(!quoteOK(e))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
+  if(e.classList.contains('link')){if(!quoteOK(e,children.some(mediaOK)))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
   if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
   if(e.classList.contains('attaches')){if(!attachmentOK(e))return bad('unsupported_attachment_structure');attachments++;kinds.push('attachment');continue;}
   return bad('unrecognized_body_child');

@@ -43,6 +43,9 @@ def scenario(settings,period,cancel,deadline,trace,checkpoint):
     if mode=='progress':point['proof']['generation']=min(attempt,2)
     if attempt>1:assert checkpoint and checkpoint['position']['key']=='FAULT-A'
     yield Batch((observation,),checkpoint=point)
+    if mode=='quote_after_observation':
+        from max_logistics_collector.ui_recovery import UIExhausted,UIFieldUnavailable
+        raise UIExhausted('read_card',3,UIFieldUnavailable('unsupported_quote_structure'))
     if mode=='after' and attempt==1 or mode=='progress':
         with trace.span('call','Page.evaluate'):
             while True:time.sleep(.02)

@@ -14,6 +14,34 @@ from max_logistics_collector.refresh_presentation import result_lines,technical_
 FIXTURE=(Path(__file__).parent/'fixtures/quote_mention.html').read_text(encoding='utf8')
 
 
+ALBUM_FIXTURE=(Path(__file__).parent/'fixtures/album_source_mark.html').read_text(encoding='utf8')
+
+
+@pytest.mark.parametrize('caption', ['', '1411MOITJM2 Own caption'])
+def test_observed_album_source_mark_reads_only_direct_caption_and_own_author(page, caption):
+    from max_logistics_collector.reply_author import OWN_HEADER_JS
+    page.set_content(ALBUM_FIXTURE)
+    if caption:
+        page.locator('.bubbleContent').evaluate("""(n,text)=>{
+            const own=document.createElement('div');own.className='text';own.textContent=text;n.append(own);
+        }""",caption)
+    node=page.locator('.messageWrapper').element_handle()
+    try:
+        text,shape=own_reading(node)
+        assert text==caption and shape['quote_branches']==shape['media_branches']==1
+        assert not node.evaluate(OWN_HEADER_JS)['name']
+    finally:node.dispose()
+
+
+def test_unobserved_album_source_mark_sibling_is_rejected(page):
+    page.set_content(ALBUM_FIXTURE)
+    page.locator('.link > .mark').evaluate("n=>n.append(document.createElement('span'))")
+    node=page.locator('.messageWrapper').element_handle()
+    try:
+        with pytest.raises(UIFieldUnavailable,match='unsupported_quote_structure'):own_reading(node)
+    finally:node.dispose()
+
+
 def body_tree():
     # MAX creates a nested button with DOM APIs. HTML fragment parsing repairs
     # that topology, so reconstruct the exact observed DOM with createElement.
@@ -72,7 +100,8 @@ def test_wrapped_parser_reason_is_static_not_arbitrary_exception_text():
 
 
 @pytest.mark.parametrize('lower_anchor',[True,False])
-def test_quote_then_older_virtual_window_covers_original_period_with_empty_boundary_days(page,tmp_path,monkeypatch,lower_anchor):
+@pytest.mark.parametrize('album',[True,False])
+def test_quote_then_older_virtual_window_covers_original_period_with_empty_boundary_days(page,tmp_path,monkeypatch,lower_anchor,album):
     from max_logistics_collector.observed_history import read_observed
     from max_logistics_collector.refresh_diagnostic import DiagnosticStop
     a,b=prepare(page,tmp_path);a.period=RequestedPeriod('2026-11-08T00:00+03:00','2026-11-16T00:00+03:00')
@@ -84,7 +113,30 @@ def test_quote_then_older_virtual_window_covers_original_period_with_empty_bound
                       f'<div class="item" data-index="{index*2+1}"><div class="block">{card}</div></div>'])
     def show(html):
         page.locator('.scrollListContent').evaluate('(n,html)=>n.innerHTML=html',html)
-        if page.locator('[data-id="DAY-14"]').count():mount_body(page,'[data-id="DAY-14"] .bubbleContent')
+        cell=page.locator('[data-id="DAY-14"] .bubbleContent')
+        if cell.count():
+            if album:
+                cell.evaluate("""(n,html)=>{
+                  const doc=new DOMParser().parseFromString(html,'text/html');
+                  const body=doc.querySelector('.bubbleContent');
+                  body.querySelector('.meta .text').textContent='09:10';
+                  n.replaceWith(body);
+                }""",ALBUM_FIXTURE)
+            else:
+                mount_body(page,'[data-id="DAY-14"] .bubbleContent')
+    if album:
+        # Scope the seam to the two-tile fixture. The synthetic context-menu
+        # selector targets an individual image and cannot copy a two-tile card.
+        # The traversal still reads the DOM and processes all other keys normally.
+        from max_logistics_collector.storage import MessageKey
+        copy_key=a._copy_key
+        def fixture_key(node):
+            if node.get_attribute('data-id')!='DAY-14':
+                return copy_key(node)
+            key=MessageKey(a.scope.source_system,a.scope.identity_namespace,a.scope.chat_id,'DAY-14')
+            b.identify(key)
+            return key
+        monkeypatch.setattr(a,'_copy_key',fixture_key)
     show(''.join(items[10:]));transitions=[];records=[]
     def older(timeline,**kwargs):
         if transitions:raise DiagnosticStop('synthetic_lower_boundary_missing')
@@ -113,16 +165,18 @@ def partial():
         stop_reason='unsupported_quote_structure')
 
 
-def test_static_parser_reason_survives_worker_receipt_and_does_not_claim_empty_success(tmp_path):
+@pytest.mark.parametrize('mode,read_count',[('quote_unavailable',0),('quote_after_observation',1)])
+def test_static_parser_reason_survives_worker_receipt_and_does_not_claim_empty_success(tmp_path,mode,read_count):
     from tests.test_refresh_process import source,fault,attempts
     from max_logistics_collector.synthetic_demo import prepare_workspace
     from max_logistics_collector.message_refresh import execute
     from max_logistics_collector.offline_snapshot import read_saved
     from max_logistics_collector.refresh_state import receipt
-    s=source(tmp_path,fault('quote_unavailable'));saved=prepare_workspace(tmp_path/'saved')
+    s=source(tmp_path,fault(mode));saved=prepare_workspace(tmp_path/'saved')
     r=execute(saved,s,PERIOD)
     assert r.status=='incomplete' and r.stop_reason=='unsupported_quote_structure'
-    assert r.messages_read==0 and not r.checked and len(attempts(s))==1
+    assert r.messages_read==read_count and not r.checked and len(attempts(s))==1
+    assert any(m.source_message_id=='FAULT-A' for m in read_saved(saved).messages)==bool(read_count)
     run=next(x for x in read_saved(saved).collection_runs if x.id==r.run_id)
     assert receipt(run)['stop_reason']==r.stop_reason and run.coverage_status=='unknown'
     assert 'Не удалось прочитать структуру цитаты' in '\n'.join(result_lines(r))
