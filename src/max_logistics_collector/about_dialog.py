@@ -2,7 +2,7 @@
 from .app_identity import PRODUCT_NAME,AUTHOR,TELEGRAM,TELEGRAM_URL,DESCRIPTION,load_identity
 
 
-def make_about_dialog(parent,*,identity=None):
+def make_about_dialog(parent,*,identity=None,open_backups=None):
     from PySide6.QtCore import Qt,QSize,QEvent,QUrl
     from PySide6.QtGui import QDesktopServices,QFont
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QFrame,QPushButton
@@ -45,7 +45,14 @@ def make_about_dialog(parent,*,identity=None):
     telegram.setStyleSheet('QLabel{padding:2px;border:1px solid transparent;border-radius:3px} QLabel:focus{border-color:#2563eb}')
     details.addWidget(telegram)
     text('aboutDescription',DESCRIPTION);details.addStretch()
-    footer=QHBoxLayout();footer.addStretch()
+    footer=QHBoxLayout()
+    if open_backups is not None:
+        backups=QPushButton('Резервные копии');backups.setObjectName('openBackups')
+        def show_backups():
+            if open_backups(d):
+                d.accept()
+        backups.clicked.connect(show_backups);footer.addWidget(backups)
+    footer.addStretch()
     close=QPushButton('Закрыть');close.setObjectName('closeAbout');close.clicked.connect(d.reject)
     footer.addWidget(close);layout.addLayout(footer)
     close.setFocus()

@@ -34,11 +34,11 @@ def configure_application():
     app.setWindowIcon(app._loading_quality_icon)
 
 
-def about_button(owner):
+def about_button(owner,*,open_backups=None):
     from PySide6.QtWidgets import QPushButton
     from .about_dialog import make_about_dialog
     button=QPushButton('О программе');button.setObjectName('openAbout')
-    button.clicked.connect(lambda:make_about_dialog(owner).exec())
+    button.clicked.connect(lambda:make_about_dialog(owner,open_backups=open_backups).exec())
     return button
 
 

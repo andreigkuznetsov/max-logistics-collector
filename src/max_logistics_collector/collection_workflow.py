@@ -36,6 +36,7 @@ class BackupState:
     latest_backup_id: str | None
     running_run_ids: tuple[int, ...] = field(repr=False)
     unbacked_run_ids: tuple[int, ...] = field(default=(),repr=False)
+    verified_copies: int = 0
 
 
 @dataclass(frozen=True)
@@ -103,17 +104,18 @@ class CollectionSession:
         index = catalog._read(self._store, owner, root, deadline)
         if index['latest'] is None:
             return BackupState('initial_required', None, None, running,succeeded), index, set()
+        copies = 1 + int(index['previous'] is not None)
         ref = index['latest']
         folder = root / ref['backup_id']
         manifest, _ = catalog._load(folder / 'manifest.json')
-        if (manifest['source_generation'] != owner._descriptor.generation
+        if (copies < 2 or manifest['source_generation'] != owner._descriptor.generation
                 or not self._baseline(index, manifest, ref,read_only=read_only)):
-            return BackupState('initial_required', None, ref['backup_id'], running,succeeded), index, set()
+            return BackupState('initial_required', None, ref['backup_id'], running,succeeded,copies), index, set()
         with backup._owned_connection(owner, folder / 'database.sqlite3', 'ro', deadline) as connection:
             covered = set(connection.execute('SELECT * FROM runs ORDER BY id').fetchall())
         missing = [r[0] for r in rows if r[7] == 'succeeded' and r not in covered]
         state = BackupState('backup_required' if missing else 'ready',
-                            max(missing) if missing else None, ref['backup_id'], running,tuple(missing))
+                            max(missing) if missing else None, ref['backup_id'], running,tuple(missing),copies)
         deadline.check()
         return state, index, covered
 
@@ -201,10 +203,16 @@ class CollectionSession:
             trigger = 'initial' if state.state == 'initial_required' else 'run'
             if trigger == 'initial':
                 self._initial_request(create=True)
-            # A refused/partial unpublished attempt is preserved. A retry uses a new
-            # unique ID only AFTER the checked index proves the backup is still owed.
-            return self._store.publish_backup(str(uuid4()), trigger=trigger,
-                                              run_id=state.run_id, timeout=timeout)
+            # Publication rotates only after a verified snapshot is durable.
+            # A retry after the first successful publication fills only the
+            # missing slot and keeps that first copy as previous.
+            publication = self._store.publish_backup(
+                str(uuid4()), trigger=trigger, run_id=state.run_id, timeout=timeout)
+            if trigger == 'initial' and publication.previous is None:
+                publication = self._store.publish_backup(str(uuid4()), trigger='initial', timeout=timeout)
+            if trigger == 'initial' and self._inspect(timeout)[0].state != 'ready':
+                raise BackupRequiredError('Initial backup pair is not verified')
+            return publication
         return _safe(operation)
 
     def start_run(self, scope, adapter, requested_period=None, *, timeout=30.0, context_reason=None):
