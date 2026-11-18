@@ -330,11 +330,12 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             author.setTextFormat(Qt.TextFormat.PlainText)
             author.setWordWrap(True)
             author_row = QHBoxLayout()
-            author_row.addWidget(author, 1)
+            author_row.addWidget(author)
             layout.addLayout(author_row)
             if controller and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
                 from .manual_author_dialog import add_author_controls
                 add_author_controls(dialog, author_row, layout, entry, controller, self.load_projection, conflict)
+            author_row.addStretch()
             flight = 'Дата рейса: ' + (entry.flight_date.strftime('%d.%m.%Y') if entry.flight_date else 'не подтверждена')
             description = ('Причина уточнения: '+entry.reason_text if entry.reasons else
                 'Исключено вручную: '+entry.exclusion_reason if entry.exclusion else
