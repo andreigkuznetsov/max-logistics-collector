@@ -16,6 +16,7 @@ FIXTURE=(Path(__file__).parent/'fixtures/quote_mention.html').read_text(encoding
 
 ALBUM_FIXTURE=(Path(__file__).parent/'fixtures/album_source_mark.html').read_text(encoding='utf8')
 TEXT_FIXTURE=(Path(__file__).parent/'fixtures/text_source_mark.html').read_text(encoding='utf8')
+FORWARD_FIXTURE=(Path(__file__).parent/'fixtures/forward_source_mark.html').read_text(encoding='utf8')
 
 
 @pytest.mark.parametrize('fixture,caption', [
@@ -52,7 +53,28 @@ def test_unobserved_source_mark_sibling_is_rejected(page,fixture):
     finally:node.dispose()
 
 
-def body_tree():
+@pytest.mark.parametrize('unknown',[False,True])
+def test_forward_source_mark_keeps_own_fields_separate(page,unknown):
+    from max_logistics_collector.reply_author import OWN_HEADER_JS
+    page.set_content('<div class="messageWrapper"><div class="bubble"><div class="bubbleContent"></div></div></div>')
+    mount_body(page,'.bubbleContent',FORWARD_FIXTURE,wrapped=True)
+    assert page.locator('.link > button.mark > .forward > .mark > button.author').count()==1
+    page.locator('.forward .name .text').evaluate("n=>n.textContent='SOURCE AUTHOR 1311GOJMOI9'")
+    page.locator('.bubbleContent > .header .name .text').evaluate("n=>n.textContent='OWN AUTHOR'")
+    if unknown:
+        page.locator('.link .attach').evaluate("n=>n.append(document.createElement('span'))")
+    node=page.locator('.messageWrapper').element_handle()
+    try:
+        if unknown:
+            with pytest.raises(UIFieldUnavailable,match='unsupported_quote_structure'):own_reading(node)
+        else:
+            text,shape=own_reading(node)
+            assert text=='SYNTHETICSYNTHETIC' and shape['quote_branches']==1
+            assert node.evaluate(OWN_HEADER_JS)['name']=='OWN AUTHOR'
+    finally:node.dispose()
+
+
+def body_tree(fixture=FIXTURE,*,wrapped=False):
     # MAX creates a nested button with DOM APIs. HTML fragment parsing repairs
     # that topology, so reconstruct the exact observed DOM with createElement.
     import xml.etree.ElementTree as ET
@@ -62,15 +84,16 @@ def body_tree():
             children.append(node(child))
             if child.tail:children.append(child.tail)
         return dict(tag=e.tag,attrs=e.attrib,children=children)
-    return node(ET.fromstring(FIXTURE))
+    root=ET.fromstring(fixture)
+    return node(root.find("./div/div") if wrapped else root)
 
 
-def mount_body(page,selector):
+def mount_body(page,selector,fixture=FIXTURE,*,wrapped=False):
     page.locator(selector).evaluate('''(n,data)=>{
       const build=d=>{if(typeof d==='string')return document.createTextNode(d);
         const e=document.createElement(d.tag);for(const [k,v] of Object.entries(d.attrs))e.setAttribute(k,v);
         for(const c of d.children)e.appendChild(build(c));return e;};
-      n.replaceWith(build(data));}''',body_tree())
+      n.replaceWith(build(data));}''',body_tree(fixture,wrapped=wrapped))
 
 
 @pytest.mark.parametrize('own',[True,False])
@@ -110,7 +133,7 @@ def test_wrapped_parser_reason_is_static_not_arbitrary_exception_text():
 
 
 @pytest.mark.parametrize('lower_anchor',[True,False])
-@pytest.mark.parametrize('source_mark',[None,'album','text'])
+@pytest.mark.parametrize('source_mark',[None,'album','text','forward'])
 def test_quote_then_older_virtual_window_covers_original_period_with_empty_boundary_days(page,tmp_path,monkeypatch,lower_anchor,source_mark):
     from max_logistics_collector.observed_history import read_observed
     from max_logistics_collector.refresh_diagnostic import DiagnosticStop
@@ -125,7 +148,10 @@ def test_quote_then_older_virtual_window_covers_original_period_with_empty_bound
         page.locator('.scrollListContent').evaluate('(n,html)=>n.innerHTML=html',html)
         cell=page.locator('[data-id="DAY-14"] .bubbleContent')
         if cell.count():
-            if source_mark:
+            if source_mark=='forward':
+                mount_body(page,'[data-id="DAY-14"] .bubbleContent',FORWARD_FIXTURE,wrapped=True)
+                cell.locator('.meta .text').evaluate("n=>n.textContent='09:10'")
+            elif source_mark:
                 cell.evaluate("""(n,html)=>{
                   const doc=new DOMParser().parseFromString(html,'text/html');
                   const body=doc.querySelector('.bubbleContent');
