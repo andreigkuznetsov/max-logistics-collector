@@ -473,7 +473,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog = make_backup_dialog(parent, controller.store, restore, ui_offset=controller.ui_offset)
             restart = bool(dialog.exec())
             if restart:
-                QTimer.singleShot(0,self.close)
+                QTimer.singleShot(0,self.background_host.quit_requested if hasattr(self, 'background_host') else self.close)
             return restart
 
         def open_refresh(self):
@@ -501,6 +501,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             workspace=controller.workspace;offset=controller.ui_offset
             controller.close()
             self.refresh_busy=True
+            if hasattr(self, "background_host"):self.background_host.started()
             for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
             self.update_actions()
             from .refresh_dialog import start_job
@@ -517,6 +518,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 prepared=isinstance(value,tuple)
                 result,snapshot,projection=value if prepared else (value,None,None)
                 self.last_refresh_result=result
+                self.refresh_view_safe=False
                 try:
                     if not prepared:raise ValueError('saved_view_not_prepared')
                     from .flight_corrections import CorrectionSession
@@ -532,14 +534,21 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     self.update_actions();self.render_freshness(snapshot)
                     dialog.finish(result,snapshot.collection_runs,snapshot.collection_backup)
                     self.refresh_maintenance(dialog,snapshot)
+                    self.refresh_view_safe=True
                 except Exception:
                     self.refresh_busy=False
                     self.freshness_label.setStyleSheet('color:#b42318')
                     self.freshness_label.setText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Автоматического повтора нет.')
                     dialog.finish(result,(),dict(state='unknown'),safe=False)
+            original_complete=complete
+            def complete(value):
+                original_complete(value)
+                if hasattr(self, "background_host"):self.background_host.finished(self.last_refresh_result,safe=self.refresh_view_safe)
             start_job(self,operation_with_view,complete,dialog=dialog)
 
         def closeEvent(self,event):
+            if hasattr(self, "background_host") and not self.background_host.quitting:
+                self.hide();event.ignore();return
             if self.refresh_busy:
                 self._refresh_job[3].set();event.ignore();return
             if self._reopened_controller:self._reopened_controller.close()
