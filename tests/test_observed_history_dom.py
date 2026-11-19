@@ -308,3 +308,22 @@ def test_known_service_tail_can_end_ui_but_unknown_tail_cannot(page,tmp_path,mon
     except HistoryGap:assert not known
     assert any(batch.checked for batch in batches)==known
     assert 'control_markup' not in str(records)
+
+@pytest.mark.parametrize('variant',['plain','first','nested','wrong_text','wrong_position','data_child'])
+def test_unread_separator_is_only_exact_adjacent_label(page,tmp_path,variant):
+    from max_logistics_collector.observed_history import window_facts,HistoryGap
+    a,b=prepare(page,tmp_path);page.set_content(full_html())
+    cls='unreadSeparator'+(' unreadSeparator--first' if variant=='first' else '')
+    text='Other content' if variant=='wrong_text' else 'Новые сообщения'
+    content='<span>'+text+'</span>' if variant=='nested' else text
+    if variant=='data_child':content+='<img src="synthetic.png">'
+    markup='<div class="'+cls+'">'+content+'</div>'
+    position='beforeend' if variant=='wrong_position' else 'afterbegin'
+    page.locator('[data-index="103"]').evaluate('(n,v)=>n.insertAdjacentHTML(v.position,v.markup)',dict(position=position,markup=markup))
+    facts=window_facts(a._timeline(),a.contract)
+    valid=variant in ('plain','first')
+    assert bool(facts['unknown_branches']) is not valid
+    if valid:
+        assert any(batch.checked for batch in read_observed(a,b))
+    else:
+        with pytest.raises(HistoryGap,match='unknown_history_item'):list(read_observed(a,b))
