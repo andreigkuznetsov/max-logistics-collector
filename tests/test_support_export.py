@@ -192,3 +192,23 @@ def test_writer_startup_deadline_leaves_collection_and_foreign_files_untouched(t
     assert support.append_bounded(w,RefreshResult('error',P),timeout=0) is False
     assert time.monotonic()-start<3
     assert foreign.read_bytes()==b'UNCHANGED'
+
+
+@pytest.mark.parametrize('remaining', ['older', 'newer'])
+def test_known_missing_slot_is_reported_without_removing_files(tmp_path,monkeypatch,remaining):
+    from max_logistics_collector.private_files import private_directory
+    w=tmp_path/'saved';private_directory(w)
+    monkeypatch.setattr(support,'SLOTS',2);monkeypatch.setattr(support,'SLOT_BYTES',1024)
+    for n in range(8):support.append(w,replace(RefreshResult('error',P),messages_read=n))
+    original=w/support.DIRECTORY
+    owner,generation=support._owner(original)
+    latest=generation % 2
+    index=(latest+1)%2 if remaining=='older' else latest
+    # Construct another partial operation directory; no deletion/move of originals.
+    copy=tmp_path/'partial';private_directory(copy);private_directory(copy/support.DIRECTORY)
+    for name in ('owner.json','lock.bin','slot-'+str(index)+'.jsonl'):
+        (copy/support.DIRECTORY/name).write_bytes((original/name).read_bytes())
+    meta,rows=unpack(support.export_bytes(copy),tmp_path/'partial-unpacked')
+    assert meta['unavailable_slots']==['slot-'+str((index+1)%2)]
+    assert rows and meta['operations']==len(rows)
+    assert all(p.is_file() for p in original.glob('slot-*.jsonl'))

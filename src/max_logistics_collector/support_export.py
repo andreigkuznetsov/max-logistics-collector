@@ -90,7 +90,26 @@ def _owner(root):
     from uuid import UUID
     if not isinstance(value, dict) or value.get('format') != FORMAT:
         raise ValueError('journal_owner_refused')
-    return str(UUID(value['owner']))
+    generation = value.get('generation', -1)
+    if type(generation) is not int or not -1 <= generation < 10**12:
+        raise ValueError('journal_generation_refused')
+    return str(UUID(value['owner'])), generation
+
+
+
+def _advance_owner(root, owner, generation):
+    path = _safe_path(root / 'owner.json')
+    previous, previous_generation = _owner(root)
+    if previous != owner or generation < previous_generation:
+        raise ValueError('journal_owner_changed')
+    payload = json.dumps(dict(format=FORMAT, owner=owner, generation=generation)).encode('ascii')
+    with path.open('r+b') as stream:
+        if os.fstat(stream.fileno()).st_nlink != 1:
+            raise ValueError('journal_owner_refused')
+        stream.write(payload)
+        stream.truncate()
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _slot(path, index, owner):
@@ -102,7 +121,7 @@ def _slot(path, index, owner):
         lines = stream.read(SLOT_BYTES + 1).splitlines()
     header = json.loads(lines[0])
     if (not isinstance(header, dict) or header.get('format') != FORMAT or header.get('owner') != owner or header.get('slot') != index
-            or type(header.get('generation')) is not int or header['generation'] < 0):
+            or type(header.get('generation')) is not int or not 0 <= header['generation'] < 10**12 or header['generation'] % SLOTS != index):
         raise ValueError('journal_owner_refused')
     return header, [_record(json.loads(line)) for line in lines[1:]], info
 
@@ -120,7 +139,7 @@ def append(workspace, result):
         if not root.exists():
             private_directory(root, exclusive=True)
             with (root / 'owner.json').open('x', encoding='ascii') as stream:
-                json.dump(dict(format=FORMAT, owner=str(uuid4())), stream)
+                json.dump(dict(format=FORMAT, owner=str(uuid4()), generation=-1), stream)
                 stream.flush()
                 os.fsync(stream.fileno())
             with (root / 'lock.bin').open('xb') as stream:
@@ -128,7 +147,7 @@ def append(workspace, result):
         else:
             private_directory(root)
         with _guard(root):
-            owner = _owner(root)
+            owner, owner_generation = _owner(root)
             slots = []
             for index in range(SLOTS):
                 path = root / ('slot-' + str(index) + '.jsonl')
@@ -136,6 +155,8 @@ def append(workspace, result):
                     header, records, info = _slot(path, index, owner)
                     slots.append((header['generation'], index, info))
             generation, index, info = max(slots, default=(-1, -1, None))
+            if owner_generation > generation:
+                raise ValueError('journal_history_missing')
             rotate = info is None or info.st_size + len(payload) > SLOT_BYTES
             if rotate:
                 generation += 1
@@ -158,28 +179,38 @@ def append(workspace, result):
                     stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
+            _advance_owner(root, owner, generation)
 
 
 def read(workspace):
     root = _safe_path(Path(workspace) / DIRECTORY)
     records, missing = [], []
+    generations = {}
     with LOCK:
         if not root.exists():
             return [], []
         try:
             with _guard(root):
-                owner = _owner(root)
+                owner, owner_generation = _owner(root)
                 for index in range(SLOTS):
                     path = root / ('slot-' + str(index) + '.jsonl')
                     if not path.exists():
                         continue
                     try:
                         header, rows, _ = _slot(path, index, owner)
+                        generations[index] = header['generation']
                         records.extend((header['generation'], row) for row in rows)
                     except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError):
                         missing.append('slot-' + str(index))
+                high = max([owner_generation, *generations.values()])
+                expected = {g % SLOTS: g for g in range(max(0, high - SLOTS + 1), high + 1)}
+                for index, generation in expected.items():
+                    if generations.get(index) != generation:
+                        missing.append('slot-' + str(index))
+                records = [(g, row) for g, row in records if expected.get(g % SLOTS) == g]
         except (OSError, ValueError, TypeError, KeyError):
             return [], ['journal_unavailable']
+    missing = sorted(set(missing))
     return [row for _, row in sorted(records, key=lambda pair: (pair[0], pair[1]['time']))], missing
 
 
