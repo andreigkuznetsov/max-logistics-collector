@@ -88,13 +88,21 @@ class CollectionSession:
         if unresolved:
             raise CollectionError('Unresolved SQLite transaction; close collection and reopen before inspecting results')
 
-    def _inspect(self, timeout, *, read_only=False):
+    def _inspect(self, timeout, *, read_only=False, snapshot_runs=None):
         self._check()
         owner, root, deadline = catalog._context(self._store, timeout,read_only=read_only)
-        with self._store._read():
-            rows = self._store._connection.execute('SELECT * FROM runs ORDER BY id').fetchall()
-        running = tuple(row[0] for row in rows if row[7] == 'running')
-        succeeded=tuple(row[0] for row in rows if row[7]=='succeeded')
+        if snapshot_runs is None:
+            with self._store._read():
+                rows = self._store._connection.execute('SELECT * FROM runs ORDER BY id').fetchall()
+            running = tuple(row[0] for row in rows if row[7] == 'running')
+            succeeded=tuple(row[0] for row in rows if row[7]=='succeeded')
+        else:
+            # These immutable RunRecords belong to the detached SQL snapshot.
+            # Never mix them with a newer read of the active database.
+            if not read_only:
+                raise CollectionError('Snapshot backup inspection must be read-only')
+            running = tuple(run.id for run in snapshot_runs if run.status == 'running')
+            succeeded = tuple(run.id for run in snapshot_runs if run.status == 'succeeded')
         if not root.exists():
             return BackupState('initial_required',None,None,running,succeeded),None,set()
         if not _exists(root / 'index.json'):
@@ -112,8 +120,16 @@ class CollectionSession:
                 or not self._baseline(index, manifest, ref,read_only=read_only)):
             return BackupState('initial_required', None, ref['backup_id'], running,succeeded,copies), index, set()
         with backup._owned_connection(owner, folder / 'database.sqlite3', 'ro', deadline) as connection:
-            covered = set(connection.execute('SELECT * FROM runs ORDER BY id').fetchall())
-        missing = [r[0] for r in rows if r[7] == 'succeeded' and r not in covered]
+            if snapshot_runs is None:
+                covered = set(connection.execute('SELECT * FROM runs ORDER BY id').fetchall())
+            else:
+                from .storage.sqlite import Store
+                backup_store = Store(connection)
+                covered = {backup_store._fetch_run(row[0]) for row in
+                           connection.execute('SELECT id FROM runs ORDER BY id')}
+        missing = ([row[0] for row in rows if row[7] == 'succeeded' and row not in covered]
+                   if snapshot_runs is None else
+                   [run.id for run in snapshot_runs if run.status == 'succeeded' and run not in covered])
         state = BackupState('backup_required' if missing else 'ready',
                             max(missing) if missing else None, ref['backup_id'], running,tuple(missing),copies)
         deadline.check()
@@ -193,6 +209,15 @@ class CollectionSession:
 
     def backup_status(self, *, timeout=30.0, read_only=False):
         return _safe(lambda: self._inspect(timeout,read_only=read_only)[0])
+
+    def snapshot_backup_status(self, runs, *, timeout=30.0):
+        """Verify catalog copies against the runs of one detached SQL snapshot.
+
+        The managed gate pins the catalog; newer independent SQLite commits do
+        not change the run universe of an already detached UI/Excel result.
+        """
+        runs = tuple(runs)
+        return _safe(lambda: self._inspect(timeout, read_only=True, snapshot_runs=runs)[0])
 
     def retry_backup(self, *, timeout=30.0):
         """Inspect durable DB/index first; publish only if a snapshot is still owed."""

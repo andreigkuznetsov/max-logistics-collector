@@ -184,12 +184,12 @@ def freshness_rows(runs, scope=None, *, backup_state=None):
 
 
 def with_backup_state(store,snapshot):
-    """Same managed owning gate as the SQL snapshot; no file creation/recovery."""
+    """Pinned catalog plus the detached SQL runs; no file creation/recovery."""
     from dataclasses import asdict,replace
     from .collection_workflow import CollectionSession,CollectionError
     attempts=tuple(r for r in snapshot.collection_runs if receipt(r))
     try:
-        state=asdict(CollectionSession(store).backup_status(read_only=True))
+        state=asdict(CollectionSession(store).snapshot_backup_status(snapshot.collection_runs))
     except CollectionError:
         state=dict(state='unknown',unbacked_run_ids=tuple(r.id for r in attempts if r.status=='succeeded'),run_id=None)
     return replace(snapshot,collection_backup=state)

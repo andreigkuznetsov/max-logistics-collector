@@ -31,7 +31,11 @@ def read_saved(workspace):
     if meta.get('format') != 1 or meta.get('database') != 'messages.sqlite3':
         raise ValueError('invalid_offline_workspace')
     registration = load_registration(workspace/'control')
-    database = registered_database(workspace, meta['storage_id'], registration)
+    from .storage.cases import CaseError
+    try:
+        database = registered_database(workspace, meta['storage_id'], registration)
+    except CaseError:
+        raise ValueError('registration_outside_offline_workspace') from None
     with managed_open(meta['storage_id'], profile_dir=workspace/'control', timeout=0) as store:
         if Path(store.storage_identity()['active']['path']).resolve() != database.resolve():
             raise ValueError('registration_outside_offline_workspace')
