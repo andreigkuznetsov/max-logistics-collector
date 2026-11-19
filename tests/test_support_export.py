@@ -232,3 +232,19 @@ assert append_bounded(w,RefreshResult('error',None)) is True
     assert result.returncode==0,result.stderr
     _,rows=unpack(support.export_bytes(tmp_path/'saved'),tmp_path/'unpacked')
     assert rows[-1]['status']=='error'
+
+
+def test_portable_entrypoint_is_inert_for_actual_windows_spawn_fixup(tmp_path):
+    launcher=Path(__file__).resolve().parents[1]/'tools/launch_portable.py'
+    probe=tmp_path/'spawn_probe.py'
+    probe.write_text("""from multiprocessing.spawn import _fixup_main_from_path
+import sys
+from pathlib import Path
+# Real stdlib preparation must return without source path pinning or Qt main.
+_fixup_main_from_path(sys.argv[1])
+assert hasattr(sys.modules['__mp_main__'], 'main')
+assert 'PySide6.QtWidgets' not in sys.modules
+assert not (Path(sys.argv[1]).parent/'user-data').exists()
+""",encoding='utf8')
+    result=subprocess.run([sys.executable,'-I','-B',str(probe),str(launcher)],capture_output=True,text=True,timeout=10)
+    assert result.returncode==0,result.stderr
