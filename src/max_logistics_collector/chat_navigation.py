@@ -125,26 +125,50 @@ class ChatNavigator:
                 if original is None:raise
                 original.add_note('history_readiness_save_failed: '+type(diagnostic_error).__name__)
 
+    def _position_confirmation_card(self, node):
+        """One bounded positioning action; callers may charge their shared budget."""
+        self._remaining()
+        node.scroll_into_view_if_needed(timeout=self._remaining())
+        self._remaining()
+
     def _confirm(self):
         if not self._target_title():raise ExperimentError('navigation_target_title_missing')
         self.adapter.deadline=self.deadline
-        nodes=self.adapter._timeline().locator(self.adapter.contract.message).element_handles()
-        selected=None
-        try:
-            if len(nodes)>getattr(self.adapter,'card_limit',100):raise ExperimentError('navigation_card_limit')
-            for node in nodes:
-                self._remaining()
-                if node.evaluate('''(n,selector)=>{const r=n.getBoundingClientRect(),t=n.closest(selector).getBoundingClientRect();
-                    return n.isConnected && r.width>0 && r.height>0 && r.top>=Math.max(0,t.top) && r.bottom<=Math.min(innerHeight,t.bottom);}''',self.adapter.contract.timeline):
-                    selected=node;break
-            if selected is None:raise ExperimentError('navigation_no_fully_visible_card')
-            key=self.adapter._copy_key(selected)
-            # _copy_key already enforces nonce, exact-card input and full chat ID.
-            if not self._target_title():raise ExperimentError('navigation_title_changed')
-            self.report.update(confirmed=True,stage='confirmed',fresh_message_id=key.source_message_id)
-            self._event('fresh_full_chat_link_confirmed');return self.report
-        finally:
-            for node in nodes:node.dispose()
+        # Virtualization can replace nodes after positioning. Reacquire and
+        # recheck the original full-visibility guard before any identity copy.
+        for attempt in range(3):
+            nodes=self.adapter._timeline().locator(self.adapter.contract.message).element_handles()
+            selected=None;nearest=None;distance=float('inf')
+            try:
+                if len(nodes)>getattr(self.adapter,'card_limit',100):raise ExperimentError('navigation_card_limit')
+                for node in nodes:
+                    self._remaining()
+                    geometry=node.evaluate('''(n,selector)=>{
+                        const root=n.closest(selector);if(!n.isConnected||!root)return {visible:false,fit:false};
+                        const r=n.getBoundingClientRect(),t=root.getBoundingClientRect();
+                        const top=Math.max(0,t.top),bottom=Math.min(innerHeight,t.bottom);
+                        const positive=r.width>0&&r.height>0;
+                        return {visible:positive&&r.top>=top&&r.bottom<=bottom,
+                            fit:positive&&r.height<=bottom-top,
+                            distance:Math.max(top-r.bottom,r.top-bottom,0)};
+                    }''',self.adapter.contract.timeline)
+                    if geometry['visible']:
+                        selected=node;break
+                    if geometry['fit'] and geometry['distance']<distance:
+                        nearest=node;distance=geometry['distance']
+                if selected is not None:
+                    key=self.adapter._copy_key(selected)
+                    # Native copy retains its nonce, exact-card and full-chat ID guards.
+                    if not self._target_title():raise ExperimentError('navigation_title_changed')
+                    self.report.update(confirmed=True,stage='confirmed',fresh_message_id=key.source_message_id)
+                    self._event('fresh_full_chat_link_confirmed');return self.report
+                if nearest is None or attempt==2:raise ExperimentError('navigation_no_fully_visible_card')
+                self.report['confirmation_scrolls']=self.report.get('confirmation_scrolls',0)+1
+                self._position_confirmation_card(nearest)
+                self._event('position_confirmation_card')
+                if not self._target_title():raise ExperimentError('navigation_title_changed')
+            finally:
+                for node in nodes:node.dispose()
 
     def _rows(self):
         self._remaining()

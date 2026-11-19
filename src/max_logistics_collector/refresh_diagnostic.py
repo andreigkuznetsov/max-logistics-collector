@@ -138,6 +138,9 @@ def select_chat(adapter,budget,diagnostics):
     from contextlib import nullcontext
     trace=getattr(diagnostics,'telemetry',None)
     class Navigator(ChatNavigator):
+        def _position_confirmation_card(self,node):
+            budget.reserve('scroll')
+            return super()._position_confirmation_card(node)
         def _remaining(self,cap=None):
             budget.check()
             value=min(super()._remaining(cap),budget.ms(cap or adapter.contract.timeout_ms))
