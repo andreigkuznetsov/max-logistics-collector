@@ -48,8 +48,9 @@ def wait(app, predicate):
 def hosts(app):
     created = []
     def create(saved, source):
-        baseline = len(read_saved(saved).collection_runs)
-    host = hosts(saved, source);created.append(host);return host
+        host = make_host(saved, source=source)
+        created.append(host)
+        return host
     yield create
     for host in created:
         if host.busy:
