@@ -92,8 +92,8 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(is(c[1],'DIV','attach')){
    const boxes=kids(c[1]);
    return hasOwnText&&blank(c[1])&&boxes.length===1&&is(boxes[0],'DIV','image-placeholder')&&
-    blank(boxes[0])&&boxes[0].children.length===1&&is(boxes[0].children[0],'IMG','img')&&
-    !boxes[0].children[0].children.length;
+    blank(boxes[0])&&(boxes[0].children.length===0||(boxes[0].children.length===1&&
+    is(boxes[0].children[0],'IMG','img')&&!boxes[0].children[0].children.length));
   }
   if(!is(c[1],'SPAN','text'))return false;
   // Quoted text stays under its explicit preview slot. A new sibling cannot

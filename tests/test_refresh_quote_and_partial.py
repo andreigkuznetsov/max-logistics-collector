@@ -250,7 +250,7 @@ def test_native_partial_disclosure_help_and_reopen_reset(tmp_path,monkeypatch):
     assert not d.findChild(QPushButton,'refreshTechnicalToggle').isVisible()
     d.reject();app.processEvents()
 
-@pytest.mark.parametrize('variant',['valid','no_own_text','caption','wrong_author','missing_image','extra_child','two_images'])
+@pytest.mark.parametrize('variant',['valid','no_own_text','caption','wrong_author','pending_image','extra_child','two_images','no_own_text_pending'])
 def test_quoted_image_preview_is_not_own_body_or_author(page,variant):
     from max_logistics_collector.reply_author import OWN_HEADER_JS
     page.set_content('''<div class="messageWrapper"><div class="bubble"><div class="bubbleContent">
@@ -263,12 +263,14 @@ def test_quoted_image_preview_is_not_own_body_or_author(page,variant):
     if variant=='no_own_text':page.locator('.bubbleContent > .text').evaluate('n=>n.remove()')
     elif variant=='caption':page.locator('.attach').evaluate('n=>n.insertAdjacentHTML("beforeend",`<span class="text">Hidden quote text</span>`)')
     elif variant=='wrong_author':page.locator('.mark > .author').evaluate('n=>n.className="unknown"')
-    elif variant=='missing_image':page.locator('.attach img').evaluate('n=>n.remove()')
+    elif variant=='pending_image':page.locator('.attach img').evaluate('n=>n.remove()')
     elif variant=='extra_child':page.locator('.mark').evaluate('n=>n.append(document.createElement("span"))')
+    elif variant=='no_own_text_pending':
+        page.locator('.bubbleContent > .text, .attach img').evaluate_all('ns=>ns.forEach(n=>n.remove())')
     elif variant=='two_images':page.locator('.attach .image-placeholder').evaluate('n=>n.append(document.createElement("img"))')
     node=page.locator('.messageWrapper').element_handle()
     try:
-        if variant=='valid':
+        if variant in ('valid','pending_image'):
             text,shape=own_reading(node)
             assert text=='1911MOIKZN1 Own text' and shape['quote_branches']==1 and shape['media_branches']==0
             assert node.evaluate(OWN_HEADER_JS)['name']=='OWN AUTHOR'
