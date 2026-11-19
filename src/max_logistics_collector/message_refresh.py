@@ -43,6 +43,7 @@ class RefreshResult:
     observed_end_at: str | None = None
     diagnostics_saved: bool | None = None
     stop_reason: str | None = None
+    technical_journal_saved: bool | None = None
 
 
 class MessageTotals:
@@ -82,7 +83,7 @@ def run_records(store):
         return tuple(store._fetch_run(row[0]) for row in store._connection.execute('SELECT id FROM runs ORDER BY id'))
 
 
-def execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
+def _execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
     """One owning thread/gate. No export, Qt, source/profile inference or recovery."""
     cancel = cancel or Event()
     if not isinstance(period, RequestedPeriod) or mode not in ('normal', 'selected'):
@@ -194,6 +195,23 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     except Exception:
         # Includes gate contention and uncertain write/finish/close outcomes. Never invent confirmed counters/coverage.
         return RefreshResult('error', period, errors=('Обновление не завершено. Закройте конфликтующую операцию или явно восстановите незавершённый запуск. Проверьте сохранённое состояние перед повтором.',), run_id=run_id, backup=backup)
+
+
+
+def execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
+    result = _execute(workspace, source, period, mode=mode, cancel=cancel, progress=progress, ui_offset=ui_offset)
+    try:
+        from .support_export import append_bounded
+        journal_saved = append_bounded(workspace, result)
+    except Exception:
+        # Failure of technical journaling cannot turn a partial collection into success,
+        # change stored coverage or mask the actual collection outcome.
+        from dataclasses import replace
+        result = replace(result, technical_journal_saved=False)
+    else:
+        from dataclasses import replace
+        result = replace(result, technical_journal_saved=journal_saved)
+    return result
 
 
 def recovery_stamp(workspace):

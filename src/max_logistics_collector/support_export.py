@@ -1,0 +1,246 @@
+"""Allowlisted support ZIP and bounded application-owned technical journal.
+
+No traversal of operation folders, DB reads, DOM, media or browser profile IO.
+"""
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import Path
+from threading import RLock
+from uuid import uuid4
+import json
+import os
+import stat
+from zipfile import ZipFile, ZIP_DEFLATED
+
+SLOTS = 8
+SLOT_BYTES = 128 * 1024
+DIRECTORY = 'technical-journal-v1'
+FORMAT = 'max-logistics-technical/1'
+LOCK = RLock()
+STATUSES = {'success', 'incomplete', 'error', 'cancelled'}
+COUNTERS = {'inserted', 'updated', 'no_change'}
+CATEGORIES = {'accepted', 'clarification', 'excluded', 'not_included'}
+STOP_CODES = {'cancelled', 'browser_call_stalled', 'reading_not_advancing',
+              'refresh_deadline', 'diagnostic_timeout', 'authorization_required',
+              'browser_worker_interrupted', 'browser_executable_missing', 'copy_limit'}
+
+
+def _safe_path(path):
+    path = Path(path).absolute()
+    for part in (path, *path.parents):
+        if part.exists() and part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError('journal_link_refused')
+    return path
+
+
+def _counts(value, allowed):
+    if not isinstance(value, dict):
+        return {}
+    return {k: v for k, v in value.items() if k in allowed and type(v) is int and 0 <= v < 10**12}
+
+
+def _record(value):
+    """Re-project untrusted on-disk bytes, never export raw strings/errors."""
+    from uuid import UUID
+    if not isinstance(value, dict) or value.get('status') not in STATUSES:
+        raise ValueError('invalid_journal_record')
+    operation = str(UUID(value['operation']))
+    instant = datetime.fromisoformat(value['time'])
+    if instant.utcoffset() is None:
+        raise ValueError('invalid_journal_time')
+    result = dict(operation=operation, time=instant.astimezone(UTC).isoformat(),
+                  status=value['status'], counts=_counts(value.get('counts'), COUNTERS),
+                  categories=_counts(value.get('categories'), CATEGORIES),
+                  checked_intervals=value.get('checked_intervals') if type(value.get('checked_intervals')) is int and 0 <= value['checked_intervals'] < 100000 else 0,
+                  stop_reason=value.get('stop_reason') if value.get('stop_reason') in STOP_CODES else None)
+    for key in ('messages_read', 'run_id'):
+        n = value.get(key)
+        if type(n) is int and 0 <= n < 10**12:
+            result[key] = n
+    return result
+
+
+
+
+@contextmanager
+def _guard(root):
+    import msvcrt
+    path = _safe_path(root / 'lock.bin')
+    with path.open('r+b') as stream:
+        info = os.fstat(stream.fileno())
+        if info.st_nlink != 1 or info.st_size != 1 or stream.read(1) != b'L':
+            raise ValueError('journal_lock_refused')
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _owner(root):
+    path = _safe_path(root / 'owner.json')
+    with path.open('rb') as stream:
+        info = os.fstat(stream.fileno())
+        if info.st_nlink != 1 or info.st_size > 256:
+            raise ValueError('journal_owner_refused')
+        value = json.loads(stream.read(257))
+    from uuid import UUID
+    if not isinstance(value, dict) or value.get('format') != FORMAT:
+        raise ValueError('journal_owner_refused')
+    return str(UUID(value['owner']))
+
+
+def _slot(path, index, owner):
+    _safe_path(path)
+    with path.open('rb') as stream:
+        info = os.fstat(stream.fileno())
+        if info.st_nlink != 1 or info.st_size > SLOT_BYTES:
+            raise ValueError('journal_file_refused')
+        lines = stream.read(SLOT_BYTES + 1).splitlines()
+    header = json.loads(lines[0])
+    if (not isinstance(header, dict) or header.get('format') != FORMAT or header.get('owner') != owner or header.get('slot') != index
+            or type(header.get('generation')) is not int or header['generation'] < 0):
+        raise ValueError('journal_owner_refused')
+    return header, [_record(json.loads(line)) for line in lines[1:]], info
+
+
+def append(workspace, result):
+    """Rotate by reusing only validated owned slots; no rename/remove/unlink."""
+    from .private_files import private_directory
+    root = _safe_path(Path(workspace) / DIRECTORY)
+    record = _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
+                          status=result.status, counts=result.counts, categories=result.categories,
+                          messages_read=result.messages_read, run_id=result.run_id,
+                          checked_intervals=len(result.checked), stop_reason=result.stop_reason))
+    payload = (json.dumps(record, ensure_ascii=True, separators=(',', ':')) + '\n').encode('utf8')
+    with LOCK:
+        if not root.exists():
+            private_directory(root, exclusive=True)
+            with (root / 'owner.json').open('x', encoding='ascii') as stream:
+                json.dump(dict(format=FORMAT, owner=str(uuid4())), stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            with (root / 'lock.bin').open('xb') as stream:
+                stream.write(b'L')
+        else:
+            private_directory(root)
+        with _guard(root):
+            owner = _owner(root)
+            slots = []
+            for index in range(SLOTS):
+                path = root / ('slot-' + str(index) + '.jsonl')
+                if path.exists():
+                    header, records, info = _slot(path, index, owner)
+                    slots.append((header['generation'], index, info))
+            generation, index, info = max(slots, default=(-1, -1, None))
+            rotate = info is None or info.st_size + len(payload) > SLOT_BYTES
+            if rotate:
+                generation += 1
+                index = (index + 1) % SLOTS
+            path = root / ('slot-' + str(index) + '.jsonl')
+            old = next((s for s in slots if s[1] == index), None)
+            _safe_path(path)
+            mode = 'r+b' if old else 'xb'
+            with path.open(mode) as stream:
+                current = os.fstat(stream.fileno())
+                if old and (current.st_ino != old[2].st_ino or current.st_nlink != 1):
+                    raise ValueError('journal_identity_changed')
+                if rotate:
+                    header = dict(format=FORMAT, owner=owner, slot=index, generation=generation)
+                    stream.seek(0)
+                    stream.write((json.dumps(header) + '\n').encode('ascii') + payload)
+                    stream.truncate()
+                else:
+                    stream.seek(0, 2)
+                    stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+
+
+def read(workspace):
+    root = _safe_path(Path(workspace) / DIRECTORY)
+    records, missing = [], []
+    with LOCK:
+        if not root.exists():
+            return [], []
+        try:
+            with _guard(root):
+                owner = _owner(root)
+                for index in range(SLOTS):
+                    path = root / ('slot-' + str(index) + '.jsonl')
+                    if not path.exists():
+                        continue
+                    try:
+                        header, rows, _ = _slot(path, index, owner)
+                        records.extend((header['generation'], row) for row in rows)
+                    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError):
+                        missing.append('slot-' + str(index))
+        except (OSError, ValueError, TypeError, KeyError):
+            return [], ['journal_unavailable']
+    return [row for _, row in sorted(records, key=lambda pair: (pair[0], pair[1]['time']))], missing
+
+
+def export_bytes(workspace):
+    from .app_identity import load_identity
+    identity = load_identity()
+    records, missing = read(workspace)
+    # Only validated build identifiers, never arbitrary manifest strings.
+    import re
+    def public(value, pattern):
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+    metadata = dict(format=1, version=public(identity.version, r'[0-9.]{1,30}'),
+                    build=public(identity.build, r'[0-9.]{1,40}'),
+                    source_sha=public(identity.source_commit, r'[0-9a-f]{40}'),
+                    data_directory='<DATA>', journal_directory='<DATA>/' + DIRECTORY,
+                    operations=len(records), unavailable_slots=missing,
+                    collection_materials='not_included',
+                    warning='No journal records available' if not records else None)
+    stream = BytesIO()
+    with ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
+        archive.writestr('metadata.json', json.dumps(metadata, indent=2))
+        archive.writestr('operations.jsonl', ''.join(json.dumps(row, ensure_ascii=True) + '\n' for row in records))
+        archive.writestr('README.txt', 'Technical support export. No messages, DB, DOM, screenshots, media, profiles or credentials.\nPaths use <DATA>; no user name or absolute path is exported.\nMissing/expired journal material does not prove collection success or coverage.\n')
+    return stream.getvalue()
+
+
+def save(workspace, destination):
+    payload = export_bytes(workspace)
+    # No overwrite of a report, DB or unrelated existing file, even if selected.
+    with Path(destination).open('xb') as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+
+def _append_child(workspace, result, state):
+    try:
+        append(workspace, result)
+    except Exception:
+        state.value = -1
+    else:
+        state.value = 1
+
+
+def append_bounded(workspace, result, *, timeout=2):
+    """Disk failure cannot hold the finished collection's owning thread forever."""
+    import multiprocessing
+    import time
+    deadline = time.monotonic() + timeout
+    ctx = multiprocessing.get_context('spawn')
+    state = ctx.RawValue('i', 0)
+    process = ctx.Process(target=_append_child, args=(workspace, result, state))
+    try:
+        process.start()
+        process.join(max(0, deadline - time.monotonic()))
+    finally:
+        if process.pid is not None:
+            if process.is_alive():
+                process.terminate()
+            process.join(1)
+    if process.is_alive():
+        raise RuntimeError('technical_writer_not_reaped')
+    return state.value == 1 and process.exitcode == 0
