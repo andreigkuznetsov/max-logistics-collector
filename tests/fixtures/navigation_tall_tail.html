@@ -1,0 +1,9 @@
+﻿<!doctype html><meta charset="utf-8">
+<!-- Issue133: observed viewport1280x720, history120..720, small162,
+     tail611.546875, bottom gap83.25. Text and IDs are synthetic. -->
+<style>body{margin:0}#title{position:fixed;top:0}.history{position:fixed;top:120px;bottom:0;width:809px;overflow:auto}
+.messageWrapper{width:700px}.small{height:162px;margin-bottom:8px}.tail{height:611.546875px}.gap{height:83.25px}</style>
+<h1 id="title">SYNTHETIC</h1><div class="history">
+<div class="messageWrapper small" data-id="SAFE"><div class="bubble">SYNTHETIC</div></div>
+<div class="messageWrapper tail" data-id="TALL"><div class="bubble">SYNTHETIC</div></div><div class="gap"></div></div>
+<script>document.querySelector('.history').scrollTop=100000;</script>
