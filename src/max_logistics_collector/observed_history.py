@@ -27,7 +27,11 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const spacer=n=>n.matches('div.spacer')&&n.children.length===0&&!n.textContent.trim()&&
         n.parentElement===items.at(-1)&&n===n.parentElement.lastElementChild&&
         n.previousElementSibling?.matches('.block')&&n.previousElementSibling.querySelectorAll('.messageWrapper').length===1;
-      const aux=n=>spacer(n)||((n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
+      const unread=n=>n.matches('div.unreadSeparator')&&n.children.length===0&&
+        n.textContent.trim()==='Новые сообщения'&&n.parentElement?.matches('.item')&&
+        n.parentElement.parentElement===sequence&&n.nextElementSibling?.matches('.block')&&
+        n.nextElementSibling.querySelectorAll('.messageWrapper').length===1;
+      const aux=n=>spacer(n)||unread(n)||((n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
         !n.querySelector('.messageWrapper,'+c.day+',.bubbleContent,img,video,audio'));
       const branch=n=>isData(n)||aux(n)||(!n.matches('.spacer')&&
         ![...n.childNodes].some(x=>x.nodeType===3&&x.textContent.trim())&&n.children.length>0&&[...n.children].every(branch));
