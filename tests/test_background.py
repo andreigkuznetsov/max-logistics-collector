@@ -44,6 +44,23 @@ def wait(app, predicate):
     assert predicate()
 
 
+@pytest.fixture
+def hosts(app):
+    created = []
+    def create(saved, source):
+        baseline = len(read_saved(saved).collection_runs)
+    host = hosts(saved, source);created.append(host);return host
+    yield create
+    for host in created:
+        if host.busy:
+            host.cancel();wait(app, lambda:not host.busy)
+        host.quitting = True
+        if host.window is not None:
+            host.window.close();host.controller.close()
+        host.tray.hide();host.hide();host.deleteLater()
+    app.processEvents()
+
+
 def test_moscow_calendar_window_frozen_at_launch():
     period = launch_period(NOW)
     assert period.requested_from == datetime(2026, 11, 9, 21, tzinfo=UTC)
@@ -90,7 +107,7 @@ def test_interrupted_journal_is_not_completed(saved):
     assert AttemptState(saved).value['state'] == 'unknown'
 
 
-def test_native_background_hide_open_once_and_cancel(app, saved):
+def test_native_background_hide_open_once_and_cancel(app, saved, hosts):
     from threading import Event
     entered = Event()
     class Blocking(Script):
@@ -103,7 +120,8 @@ def test_native_background_hide_open_once_and_cancel(app, saved):
                 raise RefreshCancelled()
                 yield
             yield batches()
-    host = make_host(saved, source=Blocking([]))
+    baseline = len(read_saved(saved).collection_runs)
+    host = hosts(saved, Blocking([]))
     host.auto_start(NOW)
     wait(app, entered.is_set)
     assert host.busy and not host.isVisible()
@@ -116,15 +134,14 @@ def test_native_background_hide_open_once_and_cancel(app, saved):
     host.open_window();assert host.window is not None
     host.window.close();assert not host.window.isVisible()
     host.open_window();assert host.window.isVisible() and not host.window.refresh_busy
-    assert len(read_saved(saved).collection_runs) == 1
-    host.window.background_host.quitting = True;host.window.close();host.controller.close()
-    host.tray.hide();host.hide()
+    assert len(host.window.refresh_runs()) == baseline + 1
 
 
-def test_background_success_and_manual_refresh_share_busy(app, saved):
+def test_background_success_and_manual_refresh_share_busy(app, saved, hosts):
     period = launch_period(NOW)
     source = Script([Batch(checked=((period.requested_from, period.requested_to),))])
-    host = make_host(saved, source=source)
+    baseline = len(read_saved(saved).collection_runs)
+    host = hosts(saved, source)
     host.auto_start(NOW);wait(app, lambda:not host.busy)
     assert host.journal.value['state'] == 'success'
     host.open_window()
@@ -133,11 +150,11 @@ def test_background_success_and_manual_refresh_share_busy(app, saved):
     assert host.busy and window.refresh_busy and not window.refresh_button.isEnabled()
     window.open_refresh() # guarded before creating a second request
     wait(app, lambda:not host.busy)
-    assert len(read_saved(saved).collection_runs) == 2
-    host.quitting = True;window.close();host.controller.close();host.tray.hide()
+    assert len(window.refresh_runs()) == baseline + 2
 
 
 def test_second_native_process_signals_owner_without_db(app, saved):
+    baseline = len(read_saved(saved).collection_runs)
     owner = acquire_instance(saved, show=False)
     assert owner is not None
     lock, server = owner
@@ -151,7 +168,7 @@ def test_second_native_process_signals_owner_without_db(app, saved):
     process.wait(timeout=10)
     assert process.returncode == 0, process.stderr.read().decode()
     socket.close();server.close();lock.unlock()
-    assert not read_saved(saved).collection_runs
+    assert len(read_saved(saved).collection_runs) == baseline
 
 
 def test_windows_startup_command_quotes_and_explicit_registry_only(saved):
@@ -170,3 +187,35 @@ def test_windows_startup_command_quotes_and_explicit_registry_only(saved):
     registry = Registry();set_startup(saved,True,registry=registry)
     assert list(registry.values.values()) == [command]
     set_startup(saved,False,registry=registry);assert not registry.values
+
+
+@pytest.mark.parametrize('value', [
+    {'state':'success','start':'x'},
+    {'state':'running','at':NOW.isoformat(),'start':NOW.isoformat()},
+    {'state':'success','at':'broken','start':NOW.isoformat(),'end':NOW.isoformat()},
+    {'state':'success','at':NOW.isoformat()},
+    {'state':'error','at':12},
+    {'state':'success','at':NOW.isoformat(),'start':NOW.isoformat(),'end':(NOW-timedelta(days=1)).isoformat()},
+])
+def test_corrupt_journal_still_starts_native_host(app, tmp_path, hosts, value):
+    # Minimal synthetic status directory; no DB/profile needed to show an error.
+    (tmp_path/'autocollect-state.json').write_text(json.dumps(value), encoding='utf8')
+    host = hosts(tmp_path, Script([]))
+    assert host.journal.value == {'state':'unknown'}
+    assert host.tray.isVisible()
+    host.show_status();assert host.isVisible()
+
+
+def test_backup_maintenance_never_becomes_collection_success(app, saved, hosts):
+    from max_logistics_collector.message_refresh import retry_backup
+    host = hosts(saved, Script([]))
+    host.period = launch_period(NOW);host.journal.save('error', host.period)
+    before = dict(host.journal.value)
+    host.open_window();window = host.window
+    window.launch_refresh(lambda cancel,progress:retry_backup(saved,cancel=cancel,progress=progress),collection=False)
+    assert host.busy and not host.busy_collection
+    assert host.journal.value == before
+    wait(app, lambda:not host.busy)
+    assert window.last_refresh_result.status == 'success'
+    assert host.journal.value == before
+    assert 'Покрытие сообщений не повышалось' in host.maintenance_notice

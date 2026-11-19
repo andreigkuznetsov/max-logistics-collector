@@ -44,10 +44,21 @@ class AttemptState:
             raise ValueError('status_link_refused')
         if self.path.exists():
             try:
+                if self.path.stat().st_size > 4096:raise ValueError('invalid_attempt')
                 value = json.loads(self.path.read_text(encoding='utf8'))
-                if not isinstance(value, dict) or value.get('state') not in (
-                        'running', 'success', 'incomplete', 'cancelled', 'error'):
+                if (not isinstance(value, dict) or set(value) - {'state', 'at', 'start', 'end'}
+                        or not {'state', 'at'} <= set(value)
+                        or value['state'] not in ('running', 'success', 'incomplete', 'cancelled', 'error')):
                     raise ValueError('invalid_attempt')
+                def instant(raw):
+                    if not isinstance(raw, str):raise ValueError('invalid_instant')
+                    parsed = datetime.fromisoformat(raw)
+                    if parsed.tzinfo is None:raise ValueError('invalid_instant')
+                    return parsed
+                instant(value['at'])
+                if ('start' in value) != ('end' in value):raise ValueError('invalid_bounds')
+                if 'start' in value and instant(value['start']) >= instant(value['end']):raise ValueError('invalid_bounds')
+                if value['state'] != 'error' and 'start' not in value:raise ValueError('missing_bounds')
                 self.value = value
                 if value['state'] == 'running':self.value = {**value, 'state': 'interrupted'}
             except (ValueError, OSError):self.value = {'state': 'unknown'}
@@ -123,6 +134,7 @@ def make_host(workspace, *, source=None):
             self.journal = AttemptState(workspace)
             self.window = None;self.busy = False;self.quitting = False;self.period = None
             self.auto_requested = False;self.journal_failed = False
+            self.busy_collection = False;self.maintenance_notice = ''
             self.setWindowTitle('MAX Logistics Collector · Фоновый сбор')
             layout = QVBoxLayout(self);self.label = QLabel();self.label.setWordWrap(True);layout.addWidget(self.label)
             open_button = QPushButton('Открыть приложение');layout.addWidget(open_button);open_button.clicked.connect(self.open_window)
@@ -138,11 +150,13 @@ def make_host(workspace, *, source=None):
 
         def render(self):
             text = status_text(self.journal.value)
-            detail = 'Сбор работает' if self.busy else 'Сбор сейчас не идёт'
+            detail = 'Идёт сбор' if self.busy and self.busy_collection else 'Идёт обслуживание' if self.busy else 'Сбор сейчас не идёт'
             text += '\n' + detail
-            if self.journal.value.get('at'):text += '\nПоследняя попытка: ' + self.journal.value['at']
+            def local(raw):return datetime.fromisoformat(raw).astimezone(ZONE).strftime('%d.%m.%Y %H:%M:%S')
+            if self.journal.value.get('at'):text += '\nПоследняя попытка (Москва): ' + local(self.journal.value['at'])
             if self.journal.value.get('start'):
-                text += '\nПериод сообщений: ' + self.journal.value['start'] + ' — ' + self.journal.value['end']
+                text += '\nПериод сообщений (Москва): ' + local(self.journal.value['start']) + ' — ' + local(self.journal.value['end'])
+            if self.maintenance_notice:text += '\n' + self.maintenance_notice
             if self.journal_failed:text += '\nНе удалось сохранить состояние попытки. Требуется участие.'
             text += '\nАвтосбор проверяет только последние 10 дней Москвы. Более ранние непроверенные дни не считаются собранными. Покрытие и диагностика — в «Обновить сообщения». Excel создаётся вручную.'
             self.label.setText(text);self.status_action.setText(status_text(self.journal.value))
@@ -153,13 +167,22 @@ def make_host(workspace, *, source=None):
             except Exception:self.journal_failed = True
             self.render()
 
-        def started(self):
-            self.busy = True;self.save('running')
+        def started(self, *, collection=True, period=None):
+            self.busy = True;self.busy_collection = collection;self.maintenance_notice = ''
+            if collection:
+                self.period = period
+                self.save('running')
+            else:self.render()
 
-        def finished(self, result, *, safe=True):
+        def finished(self, result, *, safe=True, collection=True):
             self.busy = False
-            if result.requested is not None:self.period = result.requested
-            self.save(result.status if safe and result.status in ('success', 'incomplete', 'cancelled') else 'error')
+            if collection:
+                if result.requested is not None:self.period = result.requested
+                self.save(result.status if safe and result.status in ('success', 'incomplete', 'cancelled') else 'error')
+            else:
+                self.maintenance_notice = ('Обслуживание завершено. Покрытие сообщений не повышалось.'
+                    if safe and result.status == 'success' else 'Обслуживание не завершено. Требуется участие.')
+                self.render()
             if self.quitting:self.shutdown()
 
         def auto_start(self, now):
@@ -167,10 +190,11 @@ def make_host(workspace, *, source=None):
             self.auto_requested = True
             self.period = launch_period(now)
             if self.busy:return
-            self.started()
+            self.started(period=self.period)
             # A visible/manual window cannot coexist with an automatic writer.
             if self.window is not None:
-                self.finished(type('Result', (), {'status': 'error'})());return
+                from .message_refresh import RefreshResult
+                self.finished(RefreshResult('error', self.period));return
             host = self
             class Sink(QWidget):
                 def begin(self, cancel):self.cancel_event = cancel

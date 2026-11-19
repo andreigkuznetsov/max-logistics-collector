@@ -423,7 +423,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 dialog.maintenance_layout.addWidget(restore)
                 def resolve():
                     if QMessageBox.question(dialog,'Подтвердить прерывание','Завершить выбранные незавершённые обновления '+', '.join(map(str,pending))+'? Данные и история сохранятся. Покрытие не повышается.')!=QMessageBox.StandardButton.Yes:return
-                    self.launch_refresh(lambda cancel,progress:recover(controller.workspace,pending,stamp,confirm=True,cancel=cancel,progress=progress),dialog=dialog)
+                    self.launch_refresh(lambda cancel,progress:recover(controller.workspace,pending,stamp,confirm=True,cancel=cancel,progress=progress),dialog=dialog,collection=False)
                 restore.clicked.connect(resolve)
             if controller:
                 backup_pending=backup_state is not None and backup_state['state']!='ready'
@@ -432,7 +432,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                     retry=QPushButton('Повторить резервное копирование');dialog.maintenance_layout.addWidget(retry)
                     workspace=controller.workspace
                     def retry_copy():
-                        self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress),dialog=dialog)
+                        self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress),dialog=dialog,collection=False)
                     retry.clicked.connect(retry_copy)
 
         def open_backups(self, parent):
@@ -491,7 +491,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.refresh_maintenance(dialog,snapshot)
             dialog.exec()
 
-        def launch_refresh(self,operation,*,dialog=None):
+        def launch_refresh(self,operation,*,dialog=None,collection=True):
             nonlocal controller
             if self.refresh_busy or controller is None:return
             if dialog is None:
@@ -501,7 +501,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             workspace=controller.workspace;offset=controller.ui_offset
             controller.close()
             self.refresh_busy=True
-            if hasattr(self, "background_host"):self.background_host.started()
+            if hasattr(self, "background_host"):self.background_host.started(collection=collection,period=getattr(dialog,'period',None))
             for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
             self.update_actions()
             from .refresh_dialog import start_job
@@ -543,7 +543,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             original_complete=complete
             def complete(value):
                 original_complete(value)
-                if hasattr(self, "background_host"):self.background_host.finished(self.last_refresh_result,safe=self.refresh_view_safe)
+                if hasattr(self, "background_host"):self.background_host.finished(self.last_refresh_result,safe=self.refresh_view_safe,collection=collection)
             start_job(self,operation_with_view,complete,dialog=dialog)
 
         def closeEvent(self,event):
