@@ -312,7 +312,7 @@ def test_known_service_tail_can_end_ui_but_unknown_tail_cannot(page,tmp_path,mon
 @pytest.mark.parametrize('variant',['plain','first','nested','wrong_text','wrong_position','data_child'])
 def test_unread_separator_is_only_exact_adjacent_label(page,tmp_path,variant):
     from max_logistics_collector.observed_history import window_facts,HistoryGap
-    a,b=prepare(page,tmp_path)
+    a,b=prepare(page,tmp_path);page.set_content(full_html())
     cls='unreadSeparator'+(' unreadSeparator--first' if variant=='first' else '')
     text='Other content' if variant=='wrong_text' else 'Новые сообщения'
     content='<span>'+text+'</span>' if variant=='nested' else text
