@@ -212,3 +212,23 @@ def test_known_missing_slot_is_reported_without_removing_files(tmp_path,monkeypa
     assert meta['unavailable_slots']==['slot-'+str((index+1)%2)]
     assert rows and meta['operations']==len(rows)
     assert all(p.is_file() for p in original.glob('slot-*.jsonl'))
+
+
+def test_writer_does_not_reexecute_portable_host_main(tmp_path):
+    # A portable GUI host is not a safe multiprocessing __mp_main__ module.
+    # Journal writing must not re-enter its argument parsing, login or Qt loop.
+    script=tmp_path/'portable_host.py'
+    script.write_text("""import sys
+from pathlib import Path
+from max_logistics_collector.support_export import append_bounded
+from max_logistics_collector.message_refresh import RefreshResult
+from max_logistics_collector.private_files import private_directory
+if __name__ != '__main__':
+    raise RuntimeError('portable_host_must_not_be_reexecuted')
+w=Path(sys.argv[1]);private_directory(w)
+assert append_bounded(w,RefreshResult('error',None)) is True
+""",encoding='utf8')
+    result=subprocess.run([sys.executable,str(script),str(tmp_path/'saved')],capture_output=True,text=True,timeout=10)
+    assert result.returncode==0,result.stderr
+    _,rows=unpack(support.export_bytes(tmp_path/'saved'),tmp_path/'unpacked')
+    assert rows[-1]['status']=='error'

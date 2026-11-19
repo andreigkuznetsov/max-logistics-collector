@@ -126,14 +126,23 @@ def _slot(path, index, owner):
     return header, [_record(json.loads(line)) for line in lines[1:]], info
 
 
-def append(workspace, result):
-    """Rotate by reusing only validated owned slots; no rename/remove/unlink."""
-    from .private_files import private_directory
-    root = _safe_path(Path(workspace) / DIRECTORY)
-    record = _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
+def _result_record(result):
+    return _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
                           status=result.status, counts=result.counts, categories=result.categories,
                           messages_read=result.messages_read, run_id=result.run_id,
                           checked_intervals=len(result.checked), stop_reason=result.stop_reason))
+
+
+def append(workspace, result):
+    """Direct owned-journal operation; production refresh uses append_bounded."""
+    return _append_value(workspace, _result_record(result))
+
+
+def _append_value(workspace, record):
+    """Rotate by reusing only validated owned slots; no rename/remove/unlink."""
+    from .private_files import private_directory
+    root = _safe_path(Path(workspace) / DIRECTORY)
+    record = _record(record)
     payload = (json.dumps(record, ensure_ascii=True, separators=(',', ':')) + '\n').encode('utf8')
     with LOCK:
         if not root.exists():
@@ -247,31 +256,35 @@ def save(workspace, destination):
 
 
 
-def _append_child(workspace, result, state):
-    try:
-        append(workspace, result)
-    except Exception:
-        state.value = -1
-    else:
-        state.value = 1
-
 
 def append_bounded(workspace, result, *, timeout=2):
-    """Disk failure cannot hold the finished collection's owning thread forever."""
-    import multiprocessing
+    """Isolated writer does not reexecute the GUI host's __main__ on Windows."""
+    import subprocess
+    import sys
     import time
     deadline = time.monotonic() + timeout
-    ctx = multiprocessing.get_context('spawn')
-    state = ctx.RawValue('i', 0)
-    process = ctx.Process(target=_append_child, args=(workspace, result, state))
+    payload = json.dumps(_result_record(result), ensure_ascii=True).encode('ascii')
+    if len(payload) > 4096:
+        raise ValueError('technical_record_too_large')
+    bootstrap = ('import sys,json; sys.path.insert(0,sys.argv[1]); '
+                 'from max_logistics_collector.support_export import _append_value; '
+                 '_append_value(sys.argv[2],json.loads(sys.stdin.buffer.read(4096)))')
+    process = subprocess.Popen([sys.executable, '-I', '-B', '-c', bootstrap,
+                                str(Path(__file__).resolve().parent.parent), str(workspace)],
+                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     try:
-        process.start()
-        process.join(max(0, deadline - time.monotonic()))
+        try:
+            process.communicate(payload, timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            try:
+                process.communicate(timeout=1)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError('technical_writer_not_reaped') from None
+            return False
+        return process.returncode == 0
     finally:
-        if process.pid is not None:
-            if process.is_alive():
-                process.terminate()
-            process.join(1)
-    if process.is_alive():
-        raise RuntimeError('technical_writer_not_reaped')
-    return state.value == 1 and process.exitcode == 0
+        if process.stdin is not None:
+            process.stdin.close()
