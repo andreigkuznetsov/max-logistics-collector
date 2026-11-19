@@ -87,8 +87,15 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(is(mark,'DIV','mark'))return (hasOwnText||hasMedia)&&sourceMarkOK(mark);
   if(!is(mark,'BUTTON','mark')||!blank(mark)||c.length!==2)return false;
   if(is(c[0],'DIV','forward'))return hasOwnText&&forwardMarkOK(c[0],c[1]);
-  if(!is(c[0],'SPAN','author')||!is(c[1],'SPAN','text'))return false;
-  if(!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
+  if(!is(c[0],'SPAN','author')||!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
+  // Observed image-only quote preview; never evidence of own empty body/media.
+  if(is(c[1],'DIV','attach')){
+   const boxes=kids(c[1]);
+   return hasOwnText&&blank(c[1])&&boxes.length===1&&is(boxes[0],'DIV','image-placeholder')&&
+    blank(boxes[0])&&(boxes[0].children.length===0||(boxes[0].children.length===1&&
+    is(boxes[0].children[0],'IMG','img')&&!boxes[0].children[0].children.length));
+  }
+  if(!is(c[1],'SPAN','text'))return false;
   // Quoted text stays under its explicit preview slot. A new sibling cannot
   // be silently treated as quote. Interior plain text/emoji are never parsed.
   // Observed quoted mention: button.mention > span.content (plain leaf).
