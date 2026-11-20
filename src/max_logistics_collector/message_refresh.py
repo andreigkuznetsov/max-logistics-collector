@@ -110,6 +110,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
         supervisor_codes = {
             (RuntimeError, 'refresh_diagnostics_unavailable'): 'supervisor_admission',
             (OSError, 'browser_worker_job_admission_failed'): 'supervisor_admission',
+            (OSError, 'result_io_admission_failed'): 'supervisor_admission',
             (RuntimeError, 'refresh_diagnostics_unconfirmed'): 'supervisor_finalize',
             (RuntimeError, 'browser_worker_not_reaped'): 'supervisor_reap',
         }

@@ -31,6 +31,27 @@ def scenario(settings,period,cancel,deadline,trace,checkpoint):
         with trace.span('diagnostic','failure',max_s=.2):
             with trace.span('call','Page.evaluate'):
                 while True:time.sleep(.02)
+    if mode == 'support_startup_failure':
+        try:
+            with trace.span('phase','browser_launch'):
+                raise RuntimeError('PRIVATE_MESSAGE token=SECRET')
+        finally:
+            with trace.span('phase','driver_stop'):
+                pass
+    if mode == 'support_primary_and_cleanup':
+        from max_logistics_collector.support_details import exception_record
+        try:
+            with trace.span('phase','period_reading'):
+                try:
+                    raise ValueError('PRIVATE_MESSAGE token=SECRET')
+                except ValueError as error:
+                    with trace.span('diagnostic','failure_capture'):
+                        trace.emit('point','outcome','ValueError',state=dict(auth_detected=False,retryable=False),
+                                   exception=exception_record(error))
+                    raise
+        finally:
+            with trace.span('phase','driver_stop'):
+                raise RuntimeError('SECONDARY_SECRET')
     if mode == 'support_author_failure':
         with trace.span('phase','period_reading'):
             with trace.span('phase','author_enrichment'):

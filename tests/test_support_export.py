@@ -316,6 +316,8 @@ def test_restart_export_keeps_legacy_missing_reasons():
     ('after', ['browser_call_stalled', 'completed']),
     ('progress', ['browser_call_stalled']*5),
     ('support_author_failure', ['ValueError']),
+    ('support_startup_failure', ['RuntimeError']),
+    ('support_primary_and_cleanup', ['ValueError']),
     ('support_close_hang', ['browser_call_stalled']*4),
     ('support_auth_capture', ['authorization_required']),
 ])
@@ -343,6 +345,12 @@ def test_supervisor_support_timeline(tmp_path, mode, reasons):
         assert sum(a['recovery_scheduled'] for a in attempts) == 4
     elif mode == 'support_author_failure':
         assert record['stop_stage'] == 'author_enrichment' and record['exception']['type'] == 'ValueError'
+    elif mode == 'support_startup_failure':
+        assert record['stop_stage'] == 'browser_launch'
+        assert record['exception']['type'] == 'RuntimeError'
+    elif mode == 'support_primary_and_cleanup':
+        assert record['stop_stage'] == 'period_reading'
+        assert record['exception']['type'] == 'ValueError'
     elif mode == 'support_close_hang':
         assert record['stop_stage'] == 'browser_close'
     elif mode == 'support_auth_capture':

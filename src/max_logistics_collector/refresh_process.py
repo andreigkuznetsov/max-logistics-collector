@@ -86,17 +86,24 @@ def exception_scope(trace):
 
 
 def _attempt_phase(collector, outcome_event):
-    # A known primary failure outranks subsequent teardown events. Otherwise
-    # teardown itself can be the phase that failed, or remained active on exit.
-    if outcome_event and outcome_event.get('phase'):
+    from .support_details import STAGES
+
+    # Anchor to a primary failure before teardown. Diagnostics spans such as
+    # failure_capture are not worker phases, so use the enclosing phase events.
+    if outcome_event and outcome_event.get('phase') in STAGES:
         return outcome_event['phase']
     if not outcome_event:
         active = [event for (category, _), event in collector.active.items() if category == 'phase']
         if active:
             return max(active, key=lambda event: event['seq'])['name']
     bound = outcome_event['seq'] if outcome_event else float('inf')
-    return next((event['name'] for event in reversed(collector.phase_events)
-                 if event['event']=='begin' and event['seq'] <= bound), None)
+    events = [event for event in collector.phase_events if event['seq'] <= bound]
+    failed = [event for event in events if event['event'] == 'error']
+    if failed:
+        # A nested span starts later, even though the parent's error event is
+        # published afterwards as the same exception unwinds.
+        return max(failed, key=lambda event: event['span_id'])['name']
+    return next((event['name'] for event in reversed(events) if event['event'] == 'begin'), None)
 
 
 def encode(batch):
@@ -299,6 +306,7 @@ def supervised_open(source,period,cancel,progress):
             committed_observations=0
             supervisor_error=None
             worker_error=None
+            worker_reason=None
             known_outcome=None
             try:
                 process.start()
@@ -333,6 +341,7 @@ def supervised_open(source,period,cancel,progress):
                         else:
                             worker_error=packet.get('exception')
                             reason='authorization_required' if packet['auth'] else packet['code'];retryable=packet['retryable']
+                            worker_reason=reason
                             if known_outcome is not None:
                                 reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         ready.clear()
@@ -364,6 +373,12 @@ def supervised_open(source,period,cancel,progress):
                 supervisor_error=exception_record(error)
                 raise
             finally:
+                collector.poll()
+                if cancel.is_set():reason='cancelled'
+                outcome_event=known_outcome or collector.outcome or collector.capture_outcome
+                if not outcome_event or outcome_event['name'] != reason:
+                    outcome_event=None
+                phase=_attempt_phase(collector, outcome_event)
                 stop.set();ready.clear()
                 try:
                     if process.pid is not None:
@@ -373,9 +388,6 @@ def supervised_open(source,period,cancel,progress):
                 finally:k.CloseHandle(job)
                 if process.pid is not None:process.join(2)
                 collector.poll()
-                if cancel.is_set():reason='cancelled'
-                outcome_event=known_outcome or collector.outcome or collector.capture_outcome
-                phase=_attempt_phase(collector, outcome_event)
                 attempts=support_attempts.get()
                 attempt_record=None
                 if attempts is not None:
@@ -384,7 +396,8 @@ def supervised_open(source,period,cancel,progress):
                         checkpoint_before=initial_generation,checkpoint_after=counter.generation,
                         committed_observations=committed_observations,traversed=collector.traversal_count,
                         worker_exitcode=process.exitcode,worker_reaped=process.pid is None or not process.is_alive(),
-                        exception=worker_error or (outcome_event or {}).get('exception') or supervisor_error,
+                        exception=supervisor_error or (outcome_event or {}).get('exception') or (
+                            worker_error if worker_reason == reason else None),
                         telemetry_gaps=collector.gaps, recovery_scheduled=False)
                     attempts.append(attempt_record)
                 base=dict(reason=reason,worker_exitcode=process.exitcode,
