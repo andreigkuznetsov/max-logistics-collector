@@ -1,5 +1,6 @@
 """Strict projection for technical diagnostics at capture and export boundaries."""
 from datetime import datetime
+import math
 from pathlib import PureWindowsPath
 
 STAGES = frozenset("""
@@ -104,6 +105,10 @@ def interval(value):
     return None
 
 
+def duration(value):
+    return round(float(value),3) if type(value) in (int,float) and math.isfinite(value) and 0<=value<7*24*3600 else None
+
+
 def safe_attempt(value):
     stage = enum(value.get('stage'), STAGES)
     reason = enum(value.get('reason'), REASONS | EXCEPTIONS)
@@ -112,6 +117,8 @@ def safe_attempt(value):
             'recovery_scheduled': value.get('recovery_scheduled') is True,
             'worker_reaped': value.get('worker_reaped') is True,
             'exception': safe_exception(value.get('exception'), 'worker_no_exception_packet')}
+    item['elapsed_s']=duration(value.get('elapsed_s'))
+    item['elapsed_s_unavailable']=None if item['elapsed_s'] is not None else 'not_recorded'
     for key in ('number', 'checkpoint_before', 'checkpoint_after',
                 'committed_observations', 'traversed', 'worker_exitcode', 'telemetry_gaps'):
         item[key] = natural(value.get(key), signed=key == 'worker_exitcode')
@@ -121,7 +128,7 @@ def safe_attempt(value):
 def project(value, result):
     legacy = 'diagnostic_version' not in value
     missing = 'legacy_record' if legacy else 'not_recorded'
-    result['diagnostic_version'] = 2
+    result['diagnostic_version'] = 3
     bounds = interval(value.get('requested_period'))
     result['requested_period'] = bounds
     zone = value.get('requested_timezone')
@@ -156,9 +163,9 @@ def project(value, result):
     for key in ('confirmed_bounds', 'requested_period', 'requested_timezone',
                 'attempts', 'stop_stage', 'stop_reason'):
         field = key+'_unavailable'
-        if value.get(field) == 'legacy_record' and (
+        if value.get(field) in ('legacy_record','not_recorded') and (
                 result[field] is not None or key == 'confirmed_bounds' and not checked):
-            result[field] = 'legacy_record'
+            result[field] = value[field]
     if not result['stop_reason'] and value.get('stop_reason_unavailable') == 'reason_not_allowlisted':
         result['stop_reason_unavailable'] = 'reason_not_allowlisted'
     return result

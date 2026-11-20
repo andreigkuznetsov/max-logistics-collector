@@ -32,6 +32,11 @@ def parse_offset(value):
 
 
 @dataclass(frozen=True)
+class WindowValidated:
+    """Opt-in stream boundary after all window handles passed atomic validation."""
+
+
+@dataclass(frozen=True)
 class DomContract:
     timeline: str
     message: str
@@ -1057,6 +1062,8 @@ class BrowserAdapter:
                         yield observation
                         if rescan:break
                     if self.window_observer is not None and not rescan:
+                        prepare_commit=getattr(self,'prepare_window_commit',None)
+                        if prepare_commit is not None:prepare_commit(timeline,facts_before)
                         def stable():
                             return timeline.evaluate('''(root,v)=>{
                                 const current=[...root.querySelectorAll(v.selector)];
@@ -1078,6 +1085,10 @@ class BrowserAdapter:
                 if self.window_observer is not None:
                     if not window_stable:
                         rescan=True;quiet=0;continue
+                    if window_value.get('proof_committed',False) and getattr(self,'emit_window_commits',False):
+                        # Let the owner acknowledge this proof before a scroll or
+                        # a second window which may contain no new observations.
+                        yield WindowValidated()
                     if stop is not None:
                         if not isinstance(stop,str) or not stop:raise ExperimentError('invalid_window_stop')
                         self.pass_stops[number]=stop

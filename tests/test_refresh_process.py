@@ -123,7 +123,7 @@ def test_limit_then_stuck_capture_does_not_restart_with_fresh_counters(tmp_path)
 
 @pytest.mark.parametrize('case,reason',[
     ('clock','ExperimentError'),('clock_count','ExperimentError'),
-    ('structure','UIFieldUnavailable'),('copy_limit','copy_limit'),('auth','authorization_required')])
+    ('structure','unrecognized_body_child'),('copy_limit','copy_limit'),('auth','authorization_required')])
 def test_actual_source_failure_survives_raw_hung_inner_capture(tmp_path,monkeypatch,case,reason):
     monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH','D:/git/max-logistics-collector/.playwright/browsers')
     html=HTML

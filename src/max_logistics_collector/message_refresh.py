@@ -128,6 +128,10 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
         nonlocal last_stage
         last_stage=stage
         progress(dict(stage=stage,counts=dict(counts),messages_read=totals.read(),message_counts=totals.counts(),read_errors=len(totals.unreadable) if read_errors_known else None))
+    def source_progress(value):
+        # Browser phases must retain this owner's durable counters, including
+        # during reconnect; an empty source counter map is not a reset to zero.
+        report(value['stage'])
     def cancelled():
         if cancel.is_set():
             raise RefreshCancelled()
@@ -154,7 +158,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 run_id = collection.start_run(source.scope, 'browser', period,context_reason=initial)
                 stage='read'
                 report('Чтение сообщений')
-                with source.open(period, cancel, progress) as batches:
+                with source.open(period, cancel, source_progress) as batches:
                     for batch in batches:
                         cancelled()
                         stage='verify_coverage'
@@ -179,6 +183,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                         if not batch.errors and readable:
                             checked.extend(candidate)
                         stage='read'
+                        report('Чтение и проверка истории')
                 cancelled()
                 stage='verify_coverage'
                 status = 'success' if not errors and not gaps(period, checked) else 'incomplete'

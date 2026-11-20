@@ -53,6 +53,14 @@ def _record(value):
                   status=value['status'], counts=_counts(value.get('counts'), COUNTERS),
                   categories=_counts(value.get('categories'), CATEGORIES),
                   checked_intervals=value.get('checked_intervals') if type(value.get('checked_intervals')) is int and 0 <= value['checked_intervals'] < 100000 else 0)
+    result['counts_scope']='committed_observations'
+    result['observation_counts']=dict(result['counts'])  # Legacy counts stays an alias.
+    result['observations_total']=sum(result['counts'].values())
+    unique=value.get('message_counts')
+    result['message_counts']=_counts(unique,COUNTERS) if isinstance(unique,dict) else None
+    result['message_counts_scope']='unique_read_messages_per_operation'
+    result['message_counts_unavailable']=None if isinstance(unique,dict) else (
+        'legacy_record' if 'diagnostic_version' not in value or value.get('message_counts_unavailable')=='legacy_record' else 'not_recorded')
     for key in ('messages_read', 'run_id'):
         n = value.get(key)
         if type(n) is int and 0 <= n < 10**12:
@@ -137,10 +145,10 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00'):
     final_attempt = rows[-1] if rows else {}
     worker_stopped = result.stop_stage == 'read' and final_attempt.get('reason') == result.stop_reason
     return _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
-                          status=result.status, counts=result.counts, categories=result.categories,
+                          status=result.status, counts=result.counts, message_counts=result.message_counts, categories=result.categories,
                           messages_read=result.messages_read, run_id=result.run_id,
                           checked_intervals=len(result.checked), stop_reason=result.stop_reason,
-                          diagnostic_version=2,
+                          diagnostic_version=3,
                           requested_period=bounds(period.requested_from, period.requested_to) if valid_period else None,
                           requested_timezone={'+03:00': 'Europe/Moscow', '+00:00': 'UTC'}.get(ui_offset) if valid_period else None,
                           confirmed_bounds=[bounds(a,b) for a,b in result.checked[:64]],

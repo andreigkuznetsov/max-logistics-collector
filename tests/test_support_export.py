@@ -67,7 +67,8 @@ def test_real_collection_export_after_restart(tmp_path, case, events, status):
 def test_rotation_is_bounded_owned_and_preserves_other_material(tmp_path,monkeypatch):
     from max_logistics_collector.private_files import private_directory
     workspace=tmp_path/'saved';private_directory(workspace)
-    monkeypatch.setattr(support,'SLOTS',2);monkeypatch.setattr(support,'SLOT_BYTES',1024)
+    # Version 3 adds explicit counter units: one valid record needs >1 KiB.
+    monkeypatch.setattr(support,'SLOTS',2);monkeypatch.setattr(support,'SLOT_BYTES',2048)
     keep={workspace/'messages.sqlite3':b'DB',workspace/'backup.sqlite3':b'BACKUP',workspace/'export.zip':b'EXPORT'}
     for p,b in keep.items():p.write_bytes(b)
     result=RefreshResult('success',P)
@@ -76,7 +77,7 @@ def test_rotation_is_bounded_owned_and_preserves_other_material(tmp_path,monkeyp
     for i in range(40):support.append(workspace,replace(result,messages_read=i))
     root=workspace/support.DIRECTORY
     assert len(list(root.glob('slot-*.jsonl')))==2
-    assert all(p.stat().st_size<=1024 for p in root.glob('slot-*.jsonl'))
+    assert all(p.stat().st_size<=2048 for p in root.glob('slot-*.jsonl'))
     assert all(p.read_bytes()==b for p,b in keep.items())
     _,rows=unpack(support.export_bytes(workspace),tmp_path/'unpacked')
     assert rows[-1]['messages_read']==39 and len(rows)<40
@@ -237,7 +238,8 @@ def test_writer_startup_deadline_leaves_collection_and_foreign_files_untouched(t
 def test_known_missing_slot_is_reported_without_removing_files(tmp_path,monkeypatch,remaining):
     from max_logistics_collector.private_files import private_directory
     w=tmp_path/'saved';private_directory(w)
-    monkeypatch.setattr(support,'SLOTS',2);monkeypatch.setattr(support,'SLOT_BYTES',1024)
+    # Version 3 adds explicit counter units: one valid record needs >1 KiB.
+    monkeypatch.setattr(support,'SLOTS',2);monkeypatch.setattr(support,'SLOT_BYTES',2048)
     for n in range(8):support.append(w,replace(RefreshResult('error',P),messages_read=n))
     original=w/support.DIRECTORY
     owner,generation=support._owner(original)
