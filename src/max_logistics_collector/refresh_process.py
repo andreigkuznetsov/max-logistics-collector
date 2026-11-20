@@ -4,6 +4,7 @@ Shared bounded CRC mailbox is acknowledged only AFTER execute() saved a batch.
 The existing Windows Job and protocol telemetry bound a stuck browser call.
 """
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,20 @@ import sys
 import time
 
 from .message_refresh import Batch, RefreshCancelled
+
+
+support_attempts = ContextVar('support_attempts', default=None)
+
+
+@contextmanager
+def collect_support_attempts():
+    from collections import deque
+    attempts = deque(maxlen=16)
+    token = support_attempts.set(attempts)
+    try:
+        yield attempts
+    finally:
+        support_attempts.reset(token)
 
 
 def outcome(error):
@@ -47,15 +62,16 @@ def exception_scope(trace):
     transient error does not poison a later independent browser call. Fatal outer
     outcomes are separate. Authorization is always terminal and never captured.
     """
+    from .support_details import exception_record
     stack=[]
     def publish(result):
-        trace.emit('point','capture_outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']))
+        trace.emit('point','capture_outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']),exception=result['exception'])
     @contextmanager
     def scope(name,details=None):
         error=(details or {}).get('error') or sys.exception()
         if error is None:
             yield;return
-        result=outcome(error);stack.append(result);publish(result)
+        result=dict(outcome(error), exception=exception_record(error));stack.append(result);publish(result)
         try:
             if result['auth']:
                 trace.emit('point','outcome','authorization_required',state=dict(auth_detected=True,retryable=False))
@@ -165,8 +181,9 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
                     from .refresh_authors import with_authors
                     yield from with_authors(adapter,read_observed(adapter,budget,checkpoint=checkpoint,record=lambda v:diag.event('period_proof',detail=v)))
             except BaseException as error:
+                from .support_details import exception_record
                 result=outcome(error)
-                trace.emit('point','outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']))
+                trace.emit('point','outcome',result['code'],state=dict(auth_detected=result['auth'],retryable=result['retryable']),exception=exception_record(error))
                 if result['auth']:
                     trace.emit('point','state','authorization_required',state=dict(auth_detected=True))
                 else:
@@ -179,6 +196,7 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
 
 
 def _worker(settings,period,cancel,deadline,go,ready,buffer,length,crc,channel,checkpoint):
+    from .support_details import exception_record
     from .diagnostic_trace import Trace
     from .diagnostic_result_io import put
     trace=Trace(channel,deadline)
@@ -206,7 +224,7 @@ def _worker(settings,period,cancel,deadline,go,ready,buffer,length,crc,channel,c
     except RefreshCancelled:
         pass
     except BaseException as error:
-        try:send(dict(kind='error',error_type=type(error).__name__,**outcome(error)))
+        try:send(dict(kind='error',exception=exception_record(error),**outcome(error)))
         except BaseException:pass
 
 
@@ -262,6 +280,11 @@ def supervised_open(source,period,cancel,progress):
             process=ctx.Process(target=_worker,args=(settings,period,stop,deadline,go,ready,buffer,length,crc,channel,checkpoint))
             reason=None;retryable=False;done=None;packet=None
             start=time.monotonic();last_traversal=start
+            initial_generation=counter.generation
+            committed_observations=0
+            supervisor_error=None
+            worker_error=None
+            known_outcome=None
             try:
                 process.start()
                 if not k.AssignProcessToJobObject(job,w.HANDLE(process.sentinel)):
@@ -285,6 +308,7 @@ def supervised_open(source,period,cancel,progress):
                             # generator resumes only after execute() commits ALL
                             # observations in this batch. Failed writes close us.
                             yield batch
+                            committed_observations+=len(batch.observations)
                             old_generation=counter.generation
                             if batch.checkpoint:
                                 checkpoint=batch.checkpoint;counter.committed(checkpoint)
@@ -292,6 +316,7 @@ def supervised_open(source,period,cancel,progress):
                             if batch.observations or counter.generation>old_generation:last_traversal=time.monotonic()
                         elif packet['kind']=='done':done=packet
                         else:
+                            worker_error=packet.get('exception')
                             reason='authorization_required' if packet['auth'] else packet['code'];retryable=packet['retryable']
                             if known_outcome is not None:
                                 reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
@@ -319,6 +344,10 @@ def supervised_open(source,period,cancel,progress):
                         break
                     if now>=deadline-2:reason='refresh_deadline';break
                     process.join(.02)
+            except Exception as error:
+                from .support_details import exception_record
+                supervisor_error=exception_record(error)
+                raise
             finally:
                 stop.set();ready.clear()
                 try:
@@ -330,6 +359,19 @@ def supervised_open(source,period,cancel,progress):
                 if process.pid is not None:process.join(2)
                 collector.poll()
                 if cancel.is_set():reason='cancelled'
+                phase=next((event['name'] for event in reversed(collector.phase_events)
+                            if event['event']=='begin' and event['name'] not in ('browser_close','driver_stop')), None)
+                attempts=support_attempts.get()
+                attempt_record=None
+                if attempts is not None:
+                    attempt_record=dict(number=attempt,stage=phase,reason=reason or (
+                        'completed' if done is not None else 'operation_exception' if supervisor_error else 'stream_closed'),
+                        checkpoint_before=initial_generation,checkpoint_after=counter.generation,
+                        committed_observations=committed_observations,traversed=collector.traversal_count,
+                        worker_exitcode=process.exitcode,worker_reaped=process.pid is None or not process.is_alive(),
+                        exception=worker_error or (known_outcome or {}).get('exception') or supervisor_error,
+                        telemetry_gaps=collector.gaps, recovery_scheduled=False)
+                    attempts.append(attempt_record)
                 base=dict(reason=reason,worker_exitcode=process.exitcode,
                     worker_reaped=process.pid is None or not process.is_alive(),checkpoint=checkpoint,failures=counter.failures,
                     telemetry=collector.summary())
@@ -354,6 +396,8 @@ def supervised_open(source,period,cancel,progress):
                 source.notice='Не найден подготовленный браузер Chromium. Проверьте установку браузера и путь к его кэшу. MAX не прочитан; автоматический перезапуск не выполнялся.'
                 yield Batch(errors=(source.notice,));return
             if retryable and time.monotonic()<deadline and counter.recover():
+                if attempt_record is not None:
+                    attempt_record['recovery_scheduled']=True
                 progress(dict(stage='Восстанавливаем соединение с MAX. Попытка '+str(counter.failures)+' из 3',counts={}))
                 continue
             source.notice=(('Три восстановления подряд не продвинули чтение. ' if retryable and counter.failures==3 else 'Чтение MAX остановлено. ')+

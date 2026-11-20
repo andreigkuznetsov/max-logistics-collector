@@ -2,7 +2,7 @@
 from .app_identity import PRODUCT_NAME,AUTHOR,TELEGRAM,TELEGRAM_URL,DESCRIPTION,load_identity
 
 
-def make_about_dialog(parent,*,identity=None,open_backups=None):
+def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None):
     from PySide6.QtCore import Qt,QSize,QEvent,QUrl
     from PySide6.QtGui import QDesktopServices,QFont
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QFrame,QPushButton
@@ -52,6 +52,9 @@ def make_about_dialog(parent,*,identity=None,open_backups=None):
             if open_backups(d):
                 d.accept()
         backups.clicked.connect(show_backups);footer.addWidget(backups)
+    if open_support is not None:
+        support=QPushButton('Сохранить диагностику');support.setObjectName('exportSupportDiagnostics')
+        support.clicked.connect(lambda:open_support(d));footer.addWidget(support)
     footer.addStretch()
     close=QPushButton('Закрыть');close.setObjectName('closeAbout');close.clicked.connect(d.reject)
     footer.addWidget(close);layout.addLayout(footer)

@@ -31,10 +31,23 @@ def scenario(settings,period,cancel,deadline,trace,checkpoint):
         with trace.span('diagnostic','failure',max_s=.2):
             with trace.span('call','Page.evaluate'):
                 while True:time.sleep(.02)
+    if mode == 'support_crash':
+        import os
+        with trace.span('phase','period_reading'):
+            os._exit(17)
+    if mode == 'support_exception_capture':
+        with trace.span('phase','period_reading'):
+            try:
+                raise RuntimeError('PRIVATE_MESSAGE token=SECRET')
+            except RuntimeError as error:
+                with trace.exception_scope('source_failure', {'error': error}):
+                    with trace.span('call','Page.evaluate'):
+                        while True:time.sleep(.02)
     if mode=='before' or mode=='cancel':
         (Path(settings['directory']).parent/'fake-started').write_text('ready')
-        with trace.span('call','Page.evaluate'):
-            while True:time.sleep(.02)
+        with trace.span('phase','period_reading'):
+            with trace.span('call','Page.evaluate'):
+                while True:time.sleep(.02)
     observation=MessageObservation(MessageKey('max','max_link',settings['chat_id'],'FAULT-A'),
         '2026-11-16T00:00Z',TextReading('complete','1311gojmoi1 Synthetic only'),
         message_time=MessageTimeReading('10:02','2026-11-13T10:02','minute','+03:00'))

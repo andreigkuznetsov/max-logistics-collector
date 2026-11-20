@@ -13,6 +13,8 @@ import os
 import stat
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from .support_details import project
+
 SLOTS = 8
 SLOT_BYTES = 128 * 1024
 DIRECTORY = 'technical-journal-v1'
@@ -21,9 +23,7 @@ LOCK = RLock()
 STATUSES = {'success', 'incomplete', 'error', 'cancelled'}
 COUNTERS = {'inserted', 'updated', 'no_change'}
 CATEGORIES = {'accepted', 'clarification', 'excluded', 'not_included'}
-STOP_CODES = {'cancelled', 'browser_call_stalled', 'reading_not_advancing',
-              'refresh_deadline', 'diagnostic_timeout', 'authorization_required',
-              'browser_worker_interrupted', 'browser_executable_missing', 'copy_limit'}
+RECORD_BYTES = 32 * 1024
 
 
 def _safe_path(path):
@@ -52,13 +52,12 @@ def _record(value):
     result = dict(operation=operation, time=instant.astimezone(UTC).isoformat(),
                   status=value['status'], counts=_counts(value.get('counts'), COUNTERS),
                   categories=_counts(value.get('categories'), CATEGORIES),
-                  checked_intervals=value.get('checked_intervals') if type(value.get('checked_intervals')) is int and 0 <= value['checked_intervals'] < 100000 else 0,
-                  stop_reason=value.get('stop_reason') if value.get('stop_reason') in STOP_CODES else None)
+                  checked_intervals=value.get('checked_intervals') if type(value.get('checked_intervals')) is int and 0 <= value['checked_intervals'] < 100000 else 0)
     for key in ('messages_read', 'run_id'):
         n = value.get(key)
         if type(n) is int and 0 <= n < 10**12:
             result[key] = n
-    return result
+    return project(value, result)
 
 
 
@@ -126,11 +125,29 @@ def _slot(path, index, owner):
     return header, [_record(json.loads(line)) for line in lines[1:]], info
 
 
-def _result_record(result):
+def _result_record(result, attempts=None, *, ui_offset='+03:00'):
+    from .storage import RequestedPeriod
+    from .refresh_state import ZONE
+    period = result.requested
+    valid_period = isinstance(period, RequestedPeriod)
+    def bounds(a, b):
+        zone = ZONE if ui_offset == '+03:00' else UTC
+        return [a.astimezone(zone).isoformat(), b.astimezone(zone).isoformat()]
+    rows = list(attempts or ())
+    final_attempt = rows[-1] if rows else {}
+    worker_stopped = result.stop_stage == 'read' and final_attempt.get('reason') == result.stop_reason
     return _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
                           status=result.status, counts=result.counts, categories=result.categories,
                           messages_read=result.messages_read, run_id=result.run_id,
-                          checked_intervals=len(result.checked), stop_reason=result.stop_reason))
+                          checked_intervals=len(result.checked), stop_reason=result.stop_reason,
+                          diagnostic_version=2,
+                          requested_period=bounds(period.requested_from, period.requested_to) if valid_period else None,
+                          requested_timezone={'+03:00': 'Europe/Moscow', '+00:00': 'UTC'}.get(ui_offset) if valid_period else None,
+                          confirmed_bounds=[bounds(a,b) for a,b in result.checked[:64]],
+                          stop_stage=(final_attempt.get('stage') or 'supervisor') if worker_stopped else result.stop_stage,
+                          exception=result.exception or ((final_attempt.get('exception') or
+                              {'type_unavailable': 'worker_no_exception_packet'}) if worker_stopped else None),
+                          attempts=rows, attempt_count=rows[-1]['number'] if rows else 0))
 
 
 def append(workspace, result):
@@ -231,7 +248,7 @@ def export_bytes(workspace):
     import re
     def public(value, pattern):
         return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
-    metadata = dict(format=1, version=public(identity.version, r'[0-9.]{1,30}'),
+    metadata = dict(format=2, version=public(identity.version, r'[0-9.]{1,30}'),
                     build=public(identity.build, r'[0-9.]{1,40}'),
                     source_sha=public(identity.source_commit, r'[0-9a-f]{40}'),
                     data_directory='<DATA>', journal_directory='<DATA>/' + DIRECTORY,
@@ -257,18 +274,19 @@ def save(workspace, destination):
 
 
 
-def append_bounded(workspace, result, *, timeout=2):
+def append_bounded(workspace, result, *, timeout=2, attempts=None, ui_offset='+03:00'):
     """Isolated writer does not reexecute the GUI host's __main__ on Windows."""
     import subprocess
     import sys
     import time
     deadline = time.monotonic() + timeout
-    payload = json.dumps(_result_record(result), ensure_ascii=True).encode('ascii')
-    if len(payload) > 4096:
+    payload = json.dumps(_result_record(result, attempts, ui_offset=ui_offset), ensure_ascii=True,
+                         separators=(',', ':')).encode('ascii')
+    if len(payload) > RECORD_BYTES:
         raise ValueError('technical_record_too_large')
     bootstrap = ('import sys,json; sys.path.insert(0,sys.argv[1]); '
                  'from max_logistics_collector.support_export import _append_value; '
-                 '_append_value(sys.argv[2],json.loads(sys.stdin.buffer.read(4096)))')
+                 f'_append_value(sys.argv[2],json.loads(sys.stdin.buffer.read({RECORD_BYTES})))')
     process = subprocess.Popen([sys.executable, '-I', '-B', '-c', bootstrap,
                                 str(Path(__file__).resolve().parent.parent), str(workspace)],
                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,

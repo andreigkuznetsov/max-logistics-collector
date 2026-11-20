@@ -12,6 +12,7 @@ import pytest
 from max_logistics_collector import support_export as support
 from max_logistics_collector.message_refresh import execute, Batch, RefreshResult
 from tests.test_message_refresh import Script, P, obs
+from max_logistics_collector.refresh_state import ZONE
 from tests.statistics_exclusion_fixture import prepare_workspace
 
 
@@ -29,7 +30,7 @@ def unpack(data, target):
 @pytest.mark.parametrize('case,events,status', [
     ('success', [Batch((obs(),), ((P.requested_from, P.requested_to),))], 'success'),
     ('partial', [Batch((obs(),))], 'incomplete'),
-    ('error', [RuntimeError('PRIVATE_MESSAGE token=SECRET')], 'error'),
+    ('error', [RuntimeError('PRIVATE_MESSAGE https://example.invalid/?token=SECRET C:/Users/PRIVATE_USER')], 'error'),
 ])
 def test_real_collection_export_after_restart(tmp_path, case, events, status):
     workspace = prepare_workspace(tmp_path/'saved')
@@ -47,6 +48,17 @@ def test_real_collection_export_after_restart(tmp_path, case, events, status):
     meta,rows=unpack(dest.read_bytes(),tmp_path/'unpacked')
     assert len(rows)==1 and rows[0]['status']==status
     assert rows[0]['checked_intervals']==(1 if case=='success' else 0)
+    row = rows[0]
+    assert row['requested_timezone'] == 'Europe/Moscow'
+    assert row['requested_period'] == [a.astimezone(ZONE).isoformat()
+        for a in (P.requested_from, P.requested_to)]
+    assert row['confirmed_bounds'] == ([row['requested_period']] if case == 'success' else [])
+    assert row['stop_stage'] == {'success':'completed','partial':'verify_coverage','error':'read'}[case]
+    assert row['stop_reason'] == {'success':None,'partial':'coverage_not_confirmed','error':'operation_exception'}[case]
+    assert row['attempts_unavailable'] == 'no_supervisor_attempt_reached'
+    if case == 'error':
+        assert row['exception']['type'] == 'RuntimeError'
+        assert any(frame['module'] == 'message_refresh' for frame in row['exception']['frames'])
     assert meta['data_directory']=='<DATA>'
     all_text=''.join(p.read_text() for p in (tmp_path/'unpacked').iterdir())
     assert not any(secret in all_text for secret in ('PRIVATE_MESSAGE','SECRET','PRIVATE_USER',str(workspace)))
@@ -135,7 +147,16 @@ def test_hung_worker_is_reaped_and_exportable(tmp_path):
     assert result.status=='incomplete' and not result.checked and result.technical_journal_saved
     assert all(json.loads(p.read_text())['worker_reaped'] for p in attempts(s))
     _,rows=unpack(support.export_bytes(w),tmp_path/'unpacked')
-    assert rows[-1]['status']=='incomplete'
+    row = rows[-1]
+    assert row['status'] == 'incomplete'
+    assert row['stop_stage'] == 'period_reading'
+    assert row['stop_reason'] == 'browser_call_stalled'
+    assert row['confirmed_bounds'] == []
+    assert row['attempt_count'] == 4
+    assert [a['recovery_scheduled'] for a in row['attempts']] == [True, True, True, False]
+    assert all(a['worker_reaped'] and a['checkpoint_before']==a['checkpoint_after']
+               and a['committed_observations']==0 for a in row['attempts'])
+    assert all(a['exception']['type_unavailable']=='worker_no_exception_packet' for a in row['attempts'])
 
 
 def test_busy_journal_fails_without_wait_and_reports_unavailable(tmp_path):
@@ -151,7 +172,7 @@ def test_busy_journal_fails_without_wait_and_reports_unavailable(tmp_path):
 
 def test_journal_failure_does_not_change_committed_collection(tmp_path,monkeypatch):
     w=prepare_workspace(tmp_path/'saved')
-    def fail(*args):raise OSError('SECRET')
+    def fail(*args, **kwargs):raise OSError('SECRET')
     monkeypatch.setattr(support,'append_bounded',fail)
     result=execute(w,Script([Batch(checked=((P.requested_from,P.requested_to),))]),P)
     assert result.status=='success' and result.checked and result.technical_journal_saved is False
@@ -159,8 +180,8 @@ def test_journal_failure_does_not_change_committed_collection(tmp_path,monkeypat
     assert state(w)['frontier']==P.requested_to
 
 
-def test_native_header_button_exports_synthetic_workspace(tmp_path,monkeypatch):
-    from PySide6.QtWidgets import QApplication,QFileDialog,QMessageBox
+def test_native_about_button_exports_synthetic_workspace(tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QApplication,QDialog,QFileDialog,QMessageBox,QPushButton
     from PySide6.QtTest import QTest
     from PySide6.QtCore import Qt
     from max_logistics_collector.flight_corrections import CorrectionSession
@@ -175,11 +196,29 @@ def test_native_header_button_exports_synthetic_workspace(tmp_path,monkeypatch):
     dest=tmp_path/'native.zip'
     monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *args:(str(dest),''))
     notices=[];monkeypatch.setattr(QMessageBox,'information',lambda *args:notices.append(True))
-    assert w.support_button.isVisible()
-    QTest.mouseClick(w.support_button,Qt.MouseButton.LeftButton);app.processEvents()
+    from PySide6.QtCore import QTimer
+    assert w.findChild(QPushButton, 'exportSupportDiagnostics') is None
+    geometry = []
+    def from_about():
+        dialog = app.activeModalWidget()
+        try:
+            backups = dialog.findChild(QPushButton, 'openBackups')
+            button = dialog.findChild(QPushButton, 'exportSupportDiagnostics')
+            close = dialog.findChild(QPushButton, 'closeAbout')
+            geometry.extend([button.isVisible(), backups.geometry().right() < button.geometry().left(),
+                             backups.y() == button.y(), button.geometry().right() < close.geometry().left(),
+                             dialog.rect().contains(close.geometry()), dialog.devicePixelRatioF()])
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            dialog.grab().save(str(tmp_path/'native-about.png'))
+        finally:
+            if isinstance(dialog, QDialog):
+                dialog.reject()
+    QTimer.singleShot(0, from_about)
+    QTest.mouseClick(w.about_button,Qt.MouseButton.LeftButton);app.processEvents()
+    assert geometry[:5] == [True]*5
+    assert geometry[5] == float(os.environ.get('QT_SCALE_FACTOR','1'))
     assert notices and dest.is_file()
     _,rows=unpack(dest.read_bytes(),tmp_path/'native-unpacked');assert rows[-1]['status']=='success'
-    assert w.grab().save(str(tmp_path/'native-support-window.png'))
     w.close();controller.close();app.processEvents()
 
 
@@ -248,3 +287,54 @@ assert not (Path(sys.argv[1]).parent/'user-data').exists()
 """,encoding='utf8')
     result=subprocess.run([sys.executable,'-I','-B',str(probe),str(launcher)],capture_output=True,text=True,timeout=10)
     assert result.returncode==0,result.stderr
+
+
+def test_nested_diagnostics_reproject_untrusted_strings():
+    from uuid import uuid4
+    record = support._record(dict(operation=str(uuid4()), time='2026-11-19T00:00:00Z',
+        status='error', stop_reason='SECRET', diagnostic_version=2, stop_stage='PRIVATE_USER',
+        requested_timezone='https://secret.example', attempts=[dict(stage='PRIVATE_USER',
+        reason='PASSWORD', exception=dict(type='TOKEN', frames=[
+            dict(module='C:/Users/PRIVATE_USER', line=123, text='SECRET')]))]))
+    assert record['stop_reason'] is None
+    assert record['attempts'][0]['exception']['frames'] == []
+    assert not any(s in json.dumps(record) for s in ('SECRET','PRIVATE_USER','PASSWORD','TOKEN'))
+
+
+def test_restart_export_keeps_legacy_missing_reasons():
+    from uuid import uuid4
+    record = support._record(dict(operation=str(uuid4()), time='2026-11-19T00:00:00Z',
+        status='incomplete', stop_reason=None, checked_intervals=1))
+    assert support._record(record) == record
+    assert record['confirmed_bounds_unavailable'] == 'legacy_record'
+    assert record['stop_reason_unavailable'] == 'legacy_record'
+
+
+@pytest.mark.parametrize('mode,reasons', [
+    ('support_crash', ['browser_worker_interrupted']*4),
+    ('support_exception_capture', ['RuntimeError']),
+    ('after', ['browser_call_stalled', 'completed']),
+])
+def test_supervisor_support_timeline(tmp_path, mode, reasons):
+    from tests.test_refresh_process import source, fault
+    workspace = prepare_workspace(tmp_path/'saved')
+    result = execute(workspace, source(tmp_path, fault(mode)), P)
+    assert result.technical_journal_saved
+    _,rows = unpack(support.export_bytes(workspace),tmp_path/'unpacked')
+    record = rows[-1]
+    assert [a['reason'] for a in record['attempts']] == reasons
+    assert all(a['worker_reaped'] for a in record['attempts'])
+    if mode == 'support_crash':
+        assert record['stop_reason'] == reasons[-1]
+        assert all(a['worker_exitcode']==17 for a in record['attempts'])
+    elif mode == 'support_exception_capture':
+        assert record['stop_reason'] == 'RuntimeError'
+        assert record['exception']['type'] == 'RuntimeError'
+        assert record['exception']['frames']
+        assert 'PRIVATE_MESSAGE' not in json.dumps(record)
+    else:
+        first, recovered = record['attempts']
+        assert first['recovery_scheduled'] and first['committed_observations'] == 1
+        assert first['checkpoint_after'] == recovered['checkpoint_before']
+        assert first['checkpoint_after'] > first['checkpoint_before']
+        assert record['status'] == 'success' and record['confirmed_bounds']

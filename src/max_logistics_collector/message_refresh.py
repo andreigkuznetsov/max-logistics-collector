@@ -44,6 +44,8 @@ class RefreshResult:
     diagnostics_saved: bool | None = None
     stop_reason: str | None = None
     technical_journal_saved: bool | None = None
+    stop_stage: str | None = None
+    exception: dict | None = None
 
 
 class MessageTotals:
@@ -85,11 +87,15 @@ def run_records(store):
 
 def _execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
     """One owning thread/gate. No export, Qt, source/profile inference or recovery."""
+    from .support_details import exception_record
+
     cancel = cancel or Event()
     if not isinstance(period, RequestedPeriod) or mode not in ('normal', 'selected'):
-        return RefreshResult('error',period,errors=('Нужен явный режим и корректный период сообщений.',))
+        return RefreshResult('error',period,errors=('Нужен явный режим и корректный период сообщений.',),
+                             stop_stage='validation', stop_reason='invalid_request')
     if period.requested_to>datetime.now(UTC):
-        return RefreshResult('error',period,errors=('Период сообщений не может заканчиваться в будущем.',))
+        return RefreshResult('error',period,errors=('Период сообщений не может заканчиваться в будущем.',),
+                             stop_stage='validation', stop_reason='period_in_future')
     checked, errors, counts = [], [], {}
     totals=MessageTotals()
     categories=dict(accepted=0,clarification=0,excluded=0,not_included=0)
@@ -99,6 +105,10 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
     backup_failure=None
     status = 'error'
     last_stage='Подготовка'
+    stage='open_store'
+    exception=None
+    stop_stage=None
+    stop_reason=None
     def report(stage):
         nonlocal last_stage
         last_stage=stage
@@ -112,9 +122,11 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
             store = session.store
             collection = CollectionSession(store)
             try:
+                stage='validation'
                 if mode=='normal' and summarize(run_records(store),source.scope)['frontier'] is None:
                     raise ValueError('initial_boundary_missing')
                 cancelled()
+                stage='backup'
                 report('Создание проверенной резервной копии')
                 target = Path(workspace) / ('before-refresh-' + str(uuid4()) + '.sqlite3')
                 backup_failure='creation'
@@ -123,11 +135,14 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 backup = str(target)
                 cancelled()
                 initial = json.dumps(dict(format=MARKER,mode=mode,zone=ZONE_NAME,result='running',checked=[],counts={},errors=[]))
+                stage='start_run'
                 run_id = collection.start_run(source.scope, 'browser', period,context_reason=initial)
+                stage='read'
                 report('Чтение сообщений')
                 with source.open(period, cancel, progress) as batches:
                     for batch in batches:
                         cancelled()
+                        stage='verify_coverage'
                         candidate = union(batch.checked)
                         if any(a < period.requested_from or b > period.requested_to for a, b in candidate):
                             raise ValueError('source_coverage_outside_request')
@@ -137,6 +152,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                                 source.scope.source_system, source.scope.identity_namespace, source.scope.chat_id):
                                 raise ValueError('source_scope_changed')
                             # Existing Store transaction preserves versions/decisions and rolls back one observation on failure.
+                            stage='save_messages'
                             result = collection.observe(run_id, str(uuid4()), observation)
                             totals.observe(observation.key,result.result,observation.text.state=='complete' and observation.availability.state=='present')
                             counts[result.result] = counts.get(result.result, 0) + 1
@@ -147,21 +163,30 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                         if not readable:errors.append('Собственный текст части сообщений не подтверждён. Сохранённые прежние тексты не заменяются ошибкой чтения.')
                         if not batch.errors and readable:
                             checked.extend(candidate)
+                        stage='read'
                 cancelled()
+                stage='verify_coverage'
                 status = 'success' if not errors and not gaps(period, checked) else 'incomplete'
                 if status == 'incomplete' and not errors:
+                    stop_reason='coverage_not_confirmed'
                     errors.append('Источник не подтвердил исчерпывающее чтение запрошенного интервала.')
             except RefreshCancelled:
+                stop_stage, stop_reason = stage, 'cancelled'
                 status = 'cancelled'
                 errors.append('Обновление отменено. Сохранённая часть остаётся в базе.')
             except Exception as error:
+                stop_stage, stop_reason = stage, 'operation_exception'
+                exception = exception_record(error)
                 status = 'error'
                 errors.append(last_stage+': ошибка ('+type(error).__name__+'). Проверьте доступ, авторизацию и состояние хранилища. Автоматического повтора нет.')
             # A recoverable attempt's code is not the final operation outcome.
             # Cancellation or a storage failure must not inherit that old code.
-            stop_reason='cancelled' if status=='cancelled' else getattr(source,'stop_reason',None) if status=='incomplete' else None
+            if status == 'incomplete':
+                stop_reason = getattr(source, 'stop_reason', None) or stop_reason or 'source_reported_read_errors'
+                stop_stage = 'verify_coverage' if stop_reason == 'coverage_not_confirmed' else 'read'
             if run_id is not None:
                 # Only durable public observations count. An unresolved transaction is refused by B5.
+                stage='summarize'
                 observations = collection.list_run_observations(run_id)
                 counts = {}
                 totals=MessageTotals()
@@ -180,29 +205,37 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                     checked=[(a.isoformat(), b.isoformat()) for a, b in checked], counts=counts, errors=errors,
                     coverage_basis=getattr(source,'coverage_basis',None),observed_end_at=getattr(source,'observed_end_at',None),
                     stop_reason=stop_reason), ensure_ascii=False)
+                stage='finish_run'
                 report('Завершение и проверка сохранённого результата')
                 finished = collection.finish_run(run_id, 'succeeded' if status in ('success', 'incomplete') else 'failed',
                     coverage, reason, None if status in ('success', 'incomplete') else 'refresh_' + status)
                 if finished.backup_state == 'failed':
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
+                    if status == 'success':
+                        stop_stage, stop_reason = 'backup', 'final_backup_failed'
                     status = 'incomplete'
+            stage='close_store'
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
                                  len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts(),categories,
                                  getattr(source,'coverage_basis',None),getattr(source,'notice',None),getattr(source,'observed_end_at',None),
-                                 getattr(source,'diagnostics_saved',None),stop_reason)
+                                 getattr(source,'diagnostics_saved',None),stop_reason,
+                                 stop_stage=stop_stage or 'completed',exception=exception)
     except RefreshCancelled:
-        return RefreshResult('cancelled', period, backup=backup)
-    except Exception:
+        return RefreshResult('cancelled', period, backup=backup, stop_stage=stage, stop_reason='cancelled')
+    except Exception as error:
         # Includes gate contention and uncertain write/finish/close outcomes. Never invent confirmed counters/coverage.
-        return RefreshResult('error', period, errors=('Обновление не завершено. Закройте конфликтующую операцию или явно восстановите незавершённый запуск. Проверьте сохранённое состояние перед повтором.',), run_id=run_id, backup=backup)
+        return RefreshResult('error', period, errors=('Обновление не завершено. Закройте конфликтующую операцию или явно восстановите незавершённый запуск. Проверьте сохранённое состояние перед повтором.',), run_id=run_id, backup=backup,
+                             stop_stage=stage, stop_reason='operation_exception',exception=exception_record(error))
 
 
 
 def execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
-    result = _execute(workspace, source, period, mode=mode, cancel=cancel, progress=progress, ui_offset=ui_offset)
+    from .refresh_process import collect_support_attempts
+    with collect_support_attempts() as attempts:
+        result = _execute(workspace, source, period, mode=mode, cancel=cancel, progress=progress, ui_offset=ui_offset)
     try:
         from .support_export import append_bounded
-        journal_saved = append_bounded(workspace, result)
+        journal_saved = append_bounded(workspace, result, attempts=attempts, ui_offset=ui_offset)
     except Exception:
         # Failure of technical journaling cannot turn a partial collection into success,
         # change stored coverage or mask the actual collection outcome.

@@ -1,9 +1,9 @@
 """Explicit safe support export; no expanded sensitive export in this version."""
 
-def export_support(parent, workspace):
+def export_support(parent, workspace, *, busy=False):
     from PySide6.QtWidgets import QFileDialog, QMessageBox
     from .support_export import save
-    if getattr(parent, 'refresh_busy', False):
+    if busy or getattr(parent, 'refresh_busy', False):
         QMessageBox.information(parent, 'Диагностика', 'Дождитесь завершения обновления.')
         return
     filename, _ = QFileDialog.getSaveFileName(parent, 'Сохранить техническую диагностику',

@@ -89,13 +89,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
-            self.about_button=about_button(self,open_backups=self.open_backups if controller else None)
-            self.support_button=QPushButton('Сохранить диагностику')
-            self.support_button.setObjectName('exportSupportDiagnostics')
-            self.support_button.setVisible(controller is not None)
             from .support_dialog import export_support
-            self.support_button.clicked.connect(lambda:export_support(self,controller.workspace) if controller else None)
-            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.support_button,self.about_button)))
+            self.about_button=about_button(self,open_backups=self.open_backups if controller else None,
+                open_support=(lambda dialog: export_support(dialog,controller.workspace,busy=self.refresh_busy)) if controller else None)
+            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
             layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
