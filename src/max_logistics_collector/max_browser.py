@@ -606,6 +606,20 @@ class BrowserAdapter:
                         raise ExperimentError('menu_trigger_not_unique')
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
+                    # Prepare actionability and pointer position BEFORE entering
+                    # the guarded click API. Native click may otherwise scroll a
+                    # clipped hover-only control out of existence and leave its
+                    # input completion unprovable. Hover failures have sent no
+                    # button input; the SAME operation budget/identity guards apply.
+                    if self.recovery_enabled and buttons.evaluate("""(b,selector)=>{
+                        const root=document.querySelector(selector);
+                        if(!root||!b.isConnected)return true;
+                        const r=b.getBoundingClientRect(),v=root.getBoundingClientRect();
+                        return r.top<Math.max(0,v.top)||r.bottom>Math.min(innerHeight,v.bottom)||
+                               r.left<Math.max(0,v.left)||r.right>Math.min(innerWidth,v.right);
+                    }""",self.contract.timeline):
+                        action('controls_hover', lambda: buttons.hover(timeout=attempt_remaining()))
+                        check_target()
                     # Locator resolves a replacement button inside the SAME card.
                     action('controls_click', lambda: native_trigger(buttons,timeout=attempt_remaining()))
                     ownership_error = interaction.evaluate('state => state.error')

@@ -254,6 +254,10 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     from .refresh_process import collect_support_attempts
     with collect_support_attempts() as attempts:
         result = _execute(workspace, source, period, mode=mode, cancel=cancel, progress=progress, ui_offset=ui_offset)
+    from dataclasses import replace
+    from .support_details import failure_context
+    phase, exception = failure_context(result, attempts)
+    result = replace(result, stop_stage=phase, exception=exception)
     try:
         from .support_export import append_bounded
         journal_saved = append_bounded(workspace, result, attempts=attempts, ui_offset=ui_offset)

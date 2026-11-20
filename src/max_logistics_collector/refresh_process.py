@@ -43,7 +43,7 @@ def outcome(error):
         return dict(auth=False,retryable=False,code='browser_executable_missing')
     retryable=(kind in ('TimeoutError','TargetClosedError') or text=='history_traversal_progress_unconfirmed') and not auth
     # Only static contract codes cross IPC; never Playwright's raw error text.
-    codes={'time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
+    codes={'copy_native_input_state_unconfirmed','native_input_completion_unconfirmed','native_input_evidence_unavailable','time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
         'history_item_gap','window_overlap_missing','window_overlap_changed','window_overlap_reordered',
         'window_overlap_ambiguous','history_loading_not_finished','window_changed_during_reading',
         'unknown_history_item','duplicate_identity_in_window','message_order_unconfirmed',
@@ -449,6 +449,11 @@ def supervised_open(source,period,cancel,progress):
                 yield Batch(errors=(source.notice,));return
             if reason=='browser_executable_missing':
                 source.notice='Не найден подготовленный браузер Chromium. Проверьте установку браузера и путь к его кэшу. MAX не прочитан; автоматический перезапуск не выполнялся.'
+                yield Batch(errors=(source.notice,));return
+            if reason in ('UIUnsafe', 'copy_native_input_state_unconfirmed',
+                          'native_input_completion_unconfirmed', 'native_input_evidence_unavailable'):
+                source.notice=('Не удалось подтвердить безопасность действия в MAX. Автоматический повтор не выполнялся. '
+                    'Прочитанные сообщения сохранены; полнота периода не подтверждена.')
                 yield Batch(errors=(source.notice,));return
             if retryable and time.monotonic()<deadline and counter.recover():
                 if attempt_record is not None:

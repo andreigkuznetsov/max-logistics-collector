@@ -11,6 +11,11 @@ MAX_HISTORY_HELP='Проверяется доступная через инте�
 
 
 def stop_text(result):
+    if result.stop_reason in ('UIUnsafe', 'copy_native_input_state_unconfirmed',
+                              'native_input_completion_unconfirmed', 'native_input_evidence_unavailable'):
+        stage = ' при уточнении автора' if result.stop_stage == 'author_enrichment' else ''
+        return ('Не удалось подтвердить безопасность действия в MAX' + stage +
+                '. Автоматический повтор не выполнялся; прочитанные сообщения сохранены.')
     return {
         'unsupported_quote_structure':'Не удалось прочитать структуру цитаты в сообщении.',
         'unsupported_media_structure':'Не удалось прочитать структуру вложения.',

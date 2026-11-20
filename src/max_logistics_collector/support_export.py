@@ -13,7 +13,7 @@ import os
 import stat
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from .support_details import project
+from .support_details import project, failure_context
 
 SLOTS = 8
 SLOT_BYTES = 128 * 1024
@@ -142,8 +142,7 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00'):
         zone = ZONE if ui_offset == '+03:00' else UTC
         return [a.astimezone(zone).isoformat(), b.astimezone(zone).isoformat()]
     rows = list(attempts or ())
-    final_attempt = rows[-1] if rows else {}
-    worker_stopped = result.stop_stage == 'read' and final_attempt.get('reason') == result.stop_reason
+    stop_stage, exception = failure_context(result, rows)
     return _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
                           status=result.status, counts=result.counts, message_counts=result.message_counts, categories=result.categories,
                           messages_read=result.messages_read, run_id=result.run_id,
@@ -152,9 +151,7 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00'):
                           requested_period=bounds(period.requested_from, period.requested_to) if valid_period else None,
                           requested_timezone={'+03:00': 'Europe/Moscow', '+00:00': 'UTC'}.get(ui_offset) if valid_period else None,
                           confirmed_bounds=[bounds(a,b) for a,b in result.checked[:64]],
-                          stop_stage=(final_attempt.get('stage') or 'supervisor') if worker_stopped else result.stop_stage,
-                          exception=result.exception or ((final_attempt.get('exception') or
-                              {'type_unavailable': 'worker_no_exception_packet'}) if worker_stopped else None),
+                          stop_stage=stop_stage, exception=exception,
                           attempts=rows, attempt_count=rows[-1]['number'] if rows else 0))
 
 
