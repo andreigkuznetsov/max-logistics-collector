@@ -31,10 +31,61 @@ def scenario(settings,period,cancel,deadline,trace,checkpoint):
         with trace.span('diagnostic','failure',max_s=.2):
             with trace.span('call','Page.evaluate'):
                 while True:time.sleep(.02)
+    if mode == 'support_startup_failure':
+        try:
+            with trace.span('phase','browser_launch'):
+                raise RuntimeError('PRIVATE_MESSAGE token=SECRET')
+        finally:
+            with trace.span('phase','driver_stop'):
+                pass
+    if mode == 'support_primary_and_cleanup':
+        from max_logistics_collector.support_details import exception_record
+        try:
+            with trace.span('phase','period_reading'):
+                try:
+                    raise ValueError('PRIVATE_MESSAGE token=SECRET')
+                except ValueError as error:
+                    with trace.span('diagnostic','failure_capture'):
+                        trace.emit('point','outcome','ValueError',state=dict(auth_detected=False,retryable=False),
+                                   exception=exception_record(error))
+                    raise
+        finally:
+            with trace.span('phase','driver_stop'):
+                raise RuntimeError('SECONDARY_SECRET')
+    if mode == 'support_author_failure':
+        with trace.span('phase','period_reading'):
+            with trace.span('phase','author_enrichment'):
+                raise ValueError('PRIVATE_MESSAGE token=SECRET')
+    if mode == 'support_close_hang':
+        with trace.span('phase','period_reading'):
+            pass
+        with trace.span('phase','browser_close'):
+            with trace.span('call','Page.close'):
+                while True:time.sleep(.02)
+    if mode == 'support_auth_capture':
+        with trace.span('phase','readiness_wait'):
+            try:
+                raise ValueError('manual_auth_required')
+            except ValueError as error:
+                with trace.exception_scope('source_failure', {'error': error}):
+                    pass
+    if mode == 'support_crash':
+        import os
+        with trace.span('phase','period_reading'):
+            os._exit(17)
+    if mode == 'support_exception_capture':
+        with trace.span('phase','period_reading'):
+            try:
+                raise RuntimeError('PRIVATE_MESSAGE token=SECRET')
+            except RuntimeError as error:
+                with trace.exception_scope('source_failure', {'error': error}):
+                    with trace.span('call','Page.evaluate'):
+                        while True:time.sleep(.02)
     if mode=='before' or mode=='cancel':
         (Path(settings['directory']).parent/'fake-started').write_text('ready')
-        with trace.span('call','Page.evaluate'):
-            while True:time.sleep(.02)
+        with trace.span('phase','period_reading'):
+            with trace.span('call','Page.evaluate'):
+                while True:time.sleep(.02)
     observation=MessageObservation(MessageKey('max','max_link',settings['chat_id'],'FAULT-A'),
         '2026-11-16T00:00Z',TextReading('complete','1311gojmoi1 Synthetic only'),
         message_time=MessageTimeReading('10:02','2026-11-13T10:02','minute','+03:00'))

@@ -85,7 +85,7 @@ class Trace:
         self.channel=channel;self.deadline=deadline;self.seq=0;self.frames=[];self.guards={}
         self.role='unspecified';self.last_heartbeat=0;self.callbacks={}
 
-    def emit(self,event,category,name,*,span_id=None,duration_s=None,state=None,error_type=None):
+    def emit(self,event,category,name,*,span_id=None,duration_s=None,state=None,error_type=None,exception=None):
         self.seq+=1;now=time.monotonic()
         value=dict(seq=self.seq,event=label(event),category=label(category),name=label(name),
             monotonic=now,remaining_s=max(0,self.deadline-now),phase=self.frames[-1][1] if self.frames else None,
@@ -94,6 +94,9 @@ class Trace:
         if duration_s is not None:value['duration_s']=max(0,duration_s)
         if state is not None:value['state']=safe_state(state)
         if error_type is not None:value['error_type']=label(error_type)
+        if exception is not None:
+            from .support_details import safe_exception
+            value['exception']=safe_exception(exception)
         self.channel.publish(self.seq,value)
         return self.seq
 
