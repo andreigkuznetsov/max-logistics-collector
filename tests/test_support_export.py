@@ -314,6 +314,10 @@ def test_restart_export_keeps_legacy_missing_reasons():
     ('support_crash', ['browser_worker_interrupted']*4),
     ('support_exception_capture', ['RuntimeError']),
     ('after', ['browser_call_stalled', 'completed']),
+    ('progress', ['browser_call_stalled']*5),
+    ('support_author_failure', ['ValueError']),
+    ('support_close_hang', ['browser_call_stalled']*4),
+    ('support_auth_capture', ['authorization_required']),
 ])
 def test_supervisor_support_timeline(tmp_path, mode, reasons):
     from tests.test_refresh_process import source, fault
@@ -332,9 +336,34 @@ def test_supervisor_support_timeline(tmp_path, mode, reasons):
         assert record['exception']['type'] == 'RuntimeError'
         assert record['exception']['frames']
         assert 'PRIVATE_MESSAGE' not in json.dumps(record)
+    elif mode == 'progress':
+        attempts = record['attempts']
+        assert attempts[0]['checkpoint_after'] > attempts[0]['checkpoint_before']
+        assert all(a['checkpoint_after']==b['checkpoint_before'] for a,b in zip(attempts, attempts[1:]))
+        assert sum(a['recovery_scheduled'] for a in attempts) == 4
+    elif mode == 'support_author_failure':
+        assert record['stop_stage'] == 'author_enrichment' and record['exception']['type'] == 'ValueError'
+    elif mode == 'support_close_hang':
+        assert record['stop_stage'] == 'browser_close'
+    elif mode == 'support_auth_capture':
+        assert record['stop_stage'] == 'readiness_wait' and record['exception']['type'] == 'ValueError'
+        assert record['exception']['frames']
     else:
         first, recovered = record['attempts']
         assert first['recovery_scheduled'] and first['committed_observations'] == 1
         assert first['checkpoint_after'] == recovered['checkpoint_before']
-        assert first['checkpoint_after'] > first['checkpoint_before']
+        assert first['checkpoint_after'] == first['checkpoint_before']
         assert record['status'] == 'success' and record['confirmed_bounds']
+
+
+def test_result_io_failure_has_distinct_stage_and_reason(tmp_path):
+    from tests.test_refresh_process import source, fault
+    workspace = prepare_workspace(tmp_path/'saved')
+    result = execute(workspace, source(tmp_path, dict(fault('after'), _result_io_hang='write_result')), P)
+    assert result.status == 'error' and result.technical_journal_saved
+    _, rows = unpack(support.export_bytes(workspace), tmp_path/'unpacked')
+    row = rows[-1]
+    assert row['stop_stage'] == 'supervisor_finalize'
+    assert row['stop_reason'] == 'refresh_diagnostics_unconfirmed'
+    assert row['attempts'] and row['attempts'][-1]['worker_reaped']
+    assert not row['confirmed_bounds']

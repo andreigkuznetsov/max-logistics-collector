@@ -5,7 +5,8 @@ from pathlib import PureWindowsPath
 STAGES = frozenset("""
 validation open_store backup start_run read verify_coverage save_messages summarize finish_run
 close_store completed driver_start browser_launch page_create navigation readiness_wait
-chat_selection checkpoint_return seek_latest period_reading supervisor
+chat_selection checkpoint_return seek_latest period_reading supervisor author_enrichment
+history_transition_wait browser_close driver_stop supervisor_admission supervisor_finalize supervisor_reap
 """.split())
 REASONS = frozenset("""
 cancelled browser_call_stalled reading_not_advancing refresh_deadline diagnostic_timeout
@@ -18,7 +19,8 @@ period_boundary_not_observed history_traversal_progress_unconfirmed target_chat_
 unsupported_quote_structure unsupported_media_structure unsupported_meta_structure unsupported_reactions_structure
 unsupported_attachment_structure unrecognized_body_child invalid_request period_in_future
 coverage_not_confirmed source_reported_read_errors operation_exception final_backup_failed
-completed stream_closed
+completed stream_closed refresh_diagnostics_unavailable refresh_diagnostics_unconfirmed
+browser_worker_not_reaped browser_worker_job_admission_failed
 """.split())
 EXCEPTIONS = frozenset("""
 RuntimeError ValueError TypeError KeyError AttributeError IndexError OverflowError AssertionError

@@ -31,6 +31,23 @@ def scenario(settings,period,cancel,deadline,trace,checkpoint):
         with trace.span('diagnostic','failure',max_s=.2):
             with trace.span('call','Page.evaluate'):
                 while True:time.sleep(.02)
+    if mode == 'support_author_failure':
+        with trace.span('phase','period_reading'):
+            with trace.span('phase','author_enrichment'):
+                raise ValueError('PRIVATE_MESSAGE token=SECRET')
+    if mode == 'support_close_hang':
+        with trace.span('phase','period_reading'):
+            pass
+        with trace.span('phase','browser_close'):
+            with trace.span('call','Page.close'):
+                while True:time.sleep(.02)
+    if mode == 'support_auth_capture':
+        with trace.span('phase','readiness_wait'):
+            try:
+                raise ValueError('manual_auth_required')
+            except ValueError as error:
+                with trace.exception_scope('source_failure', {'error': error}):
+                    pass
     if mode == 'support_crash':
         import os
         with trace.span('phase','period_reading'):

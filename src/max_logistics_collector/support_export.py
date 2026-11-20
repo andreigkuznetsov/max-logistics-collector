@@ -226,7 +226,7 @@ def read(workspace):
                         header, rows, _ = _slot(path, index, owner)
                         generations[index] = header['generation']
                         records.extend((header['generation'], row) for row in rows)
-                    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError):
+                    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
                         missing.append('slot-' + str(index))
                 high = max([owner_generation, *generations.values()])
                 expected = {g % SLOTS: g for g in range(max(0, high - SLOTS + 1), high + 1)}
@@ -234,7 +234,7 @@ def read(workspace):
                     if generations.get(index) != generation:
                         missing.append('slot-' + str(index))
                 records = [(g, row) for g, row in records if expected.get(g % SLOTS) == g]
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return [], ['journal_unavailable']
     missing = sorted(set(missing))
     return [row for _, row in sorted(records, key=lambda pair: (pair[0], pair[1]['time']))], missing

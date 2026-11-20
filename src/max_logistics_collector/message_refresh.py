@@ -106,6 +106,20 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
     status = 'error'
     last_stage='Подготовка'
     stage='open_store'
+    def failure(error):
+        supervisor_codes = {
+            (RuntimeError, 'refresh_diagnostics_unavailable'): 'supervisor_admission',
+            (OSError, 'browser_worker_job_admission_failed'): 'supervisor_admission',
+            (RuntimeError, 'refresh_diagnostics_unconfirmed'): 'supervisor_finalize',
+            (RuntimeError, 'browser_worker_not_reaped'): 'supervisor_reap',
+        }
+        if stage == 'read' and len(error.args) == 1 and type(error.args[0]) is str:
+            code = error.args[0]
+            label = supervisor_codes.get((type(error), code))
+            if label:
+                return label, code
+        return stage, 'operation_exception'
+
     exception=None
     stop_stage=None
     stop_reason=None
@@ -175,7 +189,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 status = 'cancelled'
                 errors.append('Обновление отменено. Сохранённая часть остаётся в базе.')
             except Exception as error:
-                stop_stage, stop_reason = stage, 'operation_exception'
+                stop_stage, stop_reason = failure(error)
                 exception = exception_record(error)
                 status = 'error'
                 errors.append(last_stage+': ошибка ('+type(error).__name__+'). Проверьте доступ, авторизацию и состояние хранилища. Автоматического повтора нет.')
@@ -224,8 +238,9 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
         return RefreshResult('cancelled', period, backup=backup, stop_stage=stage, stop_reason='cancelled')
     except Exception as error:
         # Includes gate contention and uncertain write/finish/close outcomes. Never invent confirmed counters/coverage.
+        stop_stage, stop_reason = failure(error)
         return RefreshResult('error', period, errors=('Обновление не завершено. Закройте конфликтующую операцию или явно восстановите незавершённый запуск. Проверьте сохранённое состояние перед повтором.',), run_id=run_id, backup=backup,
-                             stop_stage=stage, stop_reason='operation_exception',exception=exception_record(error))
+                             stop_stage=stop_stage, stop_reason=stop_reason,exception=exception_record(error))
 
 
 

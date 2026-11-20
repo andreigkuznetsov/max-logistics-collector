@@ -74,7 +74,8 @@ def exception_scope(trace):
         result=dict(outcome(error), exception=exception_record(error));stack.append(result);publish(result)
         try:
             if result['auth']:
-                trace.emit('point','outcome','authorization_required',state=dict(auth_detected=True,retryable=False))
+                trace.emit('point','outcome','authorization_required',state=dict(auth_detected=True,retryable=False),
+                           exception=result['exception'])
                 raise error
             yield
         finally:
@@ -82,6 +83,20 @@ def exception_scope(trace):
             if stack:publish(stack[-1])
             else:trace.emit('clear','capture_outcome','capture_finished')
     return scope
+
+
+def _attempt_phase(collector, outcome_event):
+    # A known primary failure outranks subsequent teardown events. Otherwise
+    # teardown itself can be the phase that failed, or remained active on exit.
+    if outcome_event and outcome_event.get('phase'):
+        return outcome_event['phase']
+    if not outcome_event:
+        active = [event for (category, _), event in collector.active.items() if category == 'phase']
+        if active:
+            return max(active, key=lambda event: event['seq'])['name']
+    bound = outcome_event['seq'] if outcome_event else float('inf')
+    return next((event['name'] for event in reversed(collector.phase_events)
+                 if event['event']=='begin' and event['seq'] <= bound), None)
 
 
 def encode(batch):
@@ -359,8 +374,8 @@ def supervised_open(source,period,cancel,progress):
                 if process.pid is not None:process.join(2)
                 collector.poll()
                 if cancel.is_set():reason='cancelled'
-                phase=next((event['name'] for event in reversed(collector.phase_events)
-                            if event['event']=='begin' and event['name'] not in ('browser_close','driver_stop')), None)
+                outcome_event=known_outcome or collector.outcome or collector.capture_outcome
+                phase=_attempt_phase(collector, outcome_event)
                 attempts=support_attempts.get()
                 attempt_record=None
                 if attempts is not None:
@@ -369,7 +384,7 @@ def supervised_open(source,period,cancel,progress):
                         checkpoint_before=initial_generation,checkpoint_after=counter.generation,
                         committed_observations=committed_observations,traversed=collector.traversal_count,
                         worker_exitcode=process.exitcode,worker_reaped=process.pid is None or not process.is_alive(),
-                        exception=worker_error or (known_outcome or {}).get('exception') or supervisor_error,
+                        exception=worker_error or (outcome_event or {}).get('exception') or supervisor_error,
                         telemetry_gaps=collector.gaps, recovery_scheduled=False)
                     attempts.append(attempt_record)
                 base=dict(reason=reason,worker_exitcode=process.exitcode,
