@@ -98,6 +98,16 @@ def _attempt_phase(collector, outcome_event):
             return max(active, key=lambda event: event['seq'])['name']
     bound = outcome_event['seq'] if outcome_event else float('inf')
     events = [event for event in collector.phase_events if event['seq'] <= bound]
+    if outcome_event:
+        active_at_outcome = {}
+        for event in events:
+            span_id = event['span_id']
+            if event['event'] == 'begin':
+                active_at_outcome[span_id] = event
+            elif event['event'] in ('end', 'error'):
+                active_at_outcome.pop(span_id, None)
+        if active_at_outcome:
+            return active_at_outcome[max(active_at_outcome)]['name']
     failed = [event for event in events if event['event'] == 'error']
     if failed:
         # A nested span starts later, even though the parent's error event is
@@ -342,6 +352,11 @@ def supervised_open(source,period,cancel,progress):
                             worker_error=packet.get('exception')
                             reason='authorization_required' if packet['auth'] else packet['code'];retryable=packet['retryable']
                             worker_reason=reason
+                            # The worker publishes its primary outcome before
+                            # setting the mailbox event. It may have done both
+                            # since the poll at the top of this iteration.
+                            collector.poll()
+                            known_outcome=collector.outcome or collector.capture_outcome
                             if known_outcome is not None:
                                 reason=known_outcome['name'];retryable=known_outcome.get('state',{}).get('retryable',False)
                         ready.clear()

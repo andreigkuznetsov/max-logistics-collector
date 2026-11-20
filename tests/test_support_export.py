@@ -375,3 +375,26 @@ def test_result_io_failure_has_distinct_stage_and_reason(tmp_path):
     assert row['stop_reason'] == 'refresh_diagnostics_unconfirmed'
     assert row['attempts'] and row['attempts'][-1]['worker_reaped']
     assert not row['confirmed_bounds']
+
+
+def test_primary_diagnostic_phase_ignores_earlier_handled_exception():
+    import multiprocessing
+    import time
+    from max_logistics_collector.diagnostic_trace import Channel, Collector, Trace
+    from max_logistics_collector.refresh_process import _attempt_phase
+    deadline = time.monotonic() + 5
+    channel = Channel(multiprocessing.get_context('spawn'))
+    trace = Trace(channel, deadline)
+    with trace.span('phase', 'period_reading'):
+        try:
+            with trace.span('phase', 'history_transition_wait'):
+                raise TimeoutError()
+        except TimeoutError:
+            pass
+        with trace.span('diagnostic', 'failure_capture'):
+            trace.emit('point', 'outcome', 'ValueError')
+    with trace.span('phase', 'browser_close'):
+        pass
+    collector = Collector(channel, deadline)
+    collector.poll()
+    assert _attempt_phase(collector, collector.outcome) == 'period_reading'
