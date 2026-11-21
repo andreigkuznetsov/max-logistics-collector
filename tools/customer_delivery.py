@@ -1,0 +1,181 @@
+"""Customer delivery adapter over native APIs; never copies authorization."""
+from pathlib import Path,PurePosixPath
+from uuid import uuid4
+import hashlib,json,os,sqlite3,zipfile,shutil
+
+MAX_BYTES=512*1024*1024
+REQUIRED={'store/messages.sqlite3','settings/chat.json','settings/dom-contract.json'}
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+
+
+def fingerprints(database):
+    c=sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
+    try:
+        if c.execute('PRAGMA integrity_check').fetchone()!=('ok',):raise ValueError('Database integrity check failed.')
+        if c.execute('PRAGMA foreign_key_check').fetchall():raise ValueError('Database foreign key check failed.')
+        result={}
+        for (name,) in c.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name"):
+            rows=c.execute('SELECT * FROM "'+name.replace('"','""')+'"').fetchall()
+            result[name]={'count':len(rows),'sha256':hashlib.sha256('\n'.join(sorted(repr(row) for row in rows)).encode()).hexdigest()}
+        return result
+    finally:c.close()
+
+
+def safe_member(name):
+    p=PurePosixPath(name)
+    return bool(name and not p.is_absolute() and not any(x in ('','..','.') for x in name.split('/'))
+        and not any(ch in name for ch in (':','\\','\x00'))
+        and all(not part.endswith((' ','.')) and part.split('.')[0].upper() not in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in p.parts)
+        and (name in REQUIRED or name=='journal/lock.bin' or (name.startswith(('reserves/','journal/')) and p.suffix in ('.json','.jsonl','.sqlite3','.lock'))))
+
+
+def validate_archive(z):
+    names=z.namelist()
+    if len(names)!=len(set(n.casefold() for n in names)) or len(names)>200:raise ValueError('Недопустимый состав архива истории.')
+    if sum(i.file_size for i in z.infolist())>MAX_BYTES or z.getinfo('MANIFEST.json').file_size>256000:raise ValueError('Архив превышает допустимый размер.')
+    manifest=json.loads(z.read('MANIFEST.json'))
+    files=manifest.get('files',{})
+    if manifest.get('format')!=1 or manifest.get('kind')!='max-portable-history' or not REQUIRED<=files.keys():raise ValueError('Это не подготовленная история программы.')
+    if set(names)!={'MANIFEST.json'}|files.keys() or not all(safe_member(n) for n in files):raise ValueError('Недопустимые пути в архиве.')
+    if sum(i.file_size for i in z.infolist())>MAX_BYTES:raise ValueError('Архив превышает допустимый размер.')
+    for name,entry in files.items():
+        info=z.getinfo(name)
+        if ((info.external_attr>>16)&0o170000)==0o120000:raise ValueError('Ссылки в архиве запрещены.')
+        data=z.read(name)
+        if len(data)!=entry['bytes'] or hashlib.sha256(data).hexdigest()!=entry['sha256']:raise ValueError('Контрольная сумма истории не совпала.')
+    if z.testzip() is not None:raise ValueError('Архив истории повреждён.')
+    return manifest
+
+
+def export_history(workspace,browser,archive,scratch,*,core_sha):
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.history_probe import load_probe_config,workspace_path
+    from max_logistics_collector.private_files import private_directory
+    workspace=Path(workspace);archive=Path(archive);scratch=Path(scratch)
+    private_directory(scratch,exclusive=True)
+    before=digest(workspace/'messages.sqlite3')
+    cfg,contract,scope,offset=load_probe_config(workspace_path(browser))
+    with DesktopSession(workspace) as session:
+        from max_logistics_collector.backup_dialog import inspect_backups
+        _,choices=inspect_backups(session.store)
+        if len(choices)!=2 or not all(c.verified for c in choices):raise ValueError('Исходные резервы не подтверждены.')
+        session.store.backup_to(scratch/'messages.sqlite3',timeout=60)
+    tables=fingerprints(scratch/'messages.sqlite3')
+    if tables['messages']['count']!=919:raise ValueError('Ожидалась принятая история919.')
+    config={k:v for k,v in cfg.items() if k!='dom_contract'};config['dom_contract']='dom-contract.json'
+    files={'store/messages.sqlite3':(scratch/'messages.sqlite3').read_bytes(),
+        'settings/chat.json':json.dumps(config,ensure_ascii=False,indent=2).encode(),
+        'settings/dom-contract.json':(Path(browser)/'dom-contract.json').read_bytes()}
+    for prefix,root in [('reserves',workspace/'control/backups'),('journal',workspace/'technical-journal-v1')]:
+        if root.exists():
+            for p in root.rglob('*'):
+                if p.is_symlink() or p.is_junction():raise ValueError('Ссылки в исходной истории запрещены.')
+                if p.is_file():
+                    name=prefix+'/'+p.relative_to(root).as_posix()
+                    if safe_member(name):files[name]=p.read_bytes()
+                    elif p.name not in ('access.lock',):raise ValueError('Неизвестный файл резерва/журнала.')
+    manifest={'format':1,'kind':'max-portable-history','core_sha':core_sha,'messages':919,'tables':tables,
+        'files':{n:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()} for n,data in files.items()},
+        'authorization_included':False,'registration':'recreated_for_recipient'}
+    with zipfile.ZipFile(archive,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        z.writestr('MANIFEST.json',json.dumps(manifest,ensure_ascii=False,indent=2))
+        for n,data in files.items():z.writestr(n,data)
+    with zipfile.ZipFile(archive) as z:validate_archive(z)
+    Path(str(archive)+'.sha256').write_text(digest(archive)+' *'+archive.name+'\n',encoding='utf8')
+    if digest(workspace/'messages.sqlite3')!=before:raise ValueError('Исходная история изменилась.')
+    return manifest
+
+
+def restore_history(archive,user_root,scratch):
+    from max_logistics_collector.private_files import private_directory,check_private
+    from max_logistics_collector.desktop_workspace import create_copy,DesktopSession,outside
+    from max_logistics_collector.history_probe import prepare,workspace_path,load_probe_config
+    from max_logistics_collector.collection_workflow import CollectionSession
+    archive=Path(archive);user_root=outside(user_root);scratch=outside(scratch)
+    receipt=Path(str(archive)+'.sha256')
+    expected=receipt.read_text(encoding='utf8').split()[0]
+    if len(expected)!=64 or digest(archive)!=expected.lower():raise ValueError('Не совпала SHA-256 приватного архива. Получите архив и его .sha256 заново.')
+    private_directory(user_root)
+    private_directory(scratch)
+    staging=scratch/('history-import-'+str(uuid4()));private_directory(staging,exclusive=True)
+    with zipfile.ZipFile(archive) as z:
+        manifest=validate_archive(z)
+        for name in manifest['files']:
+            target=staging/PurePosixPath(name)
+            for parent in reversed(target.parents):
+                if parent==staging or parent.is_relative_to(staging):private_directory(parent)
+            with target.open('xb') as f:f.write(z.read(name))
+    private_directory(user_root);stores=user_root/'stores';private_directory(stores)
+    target=stores/('history-'+str(uuid4()));private_directory(target,exclusive=True)
+    saved=target/'saved';browser=target/'browser'
+    create_copy(staging/'store/messages.sqlite3',saved)
+    if fingerprints(saved/'messages.sqlite3')!=manifest['tables']:raise ValueError('История восстановлена не полностью.')
+    prepare(browser)
+    config=json.loads((staging/'settings/chat.json').read_text(encoding='utf8'));config['dom_contract']=str(browser/'dom-contract.json')
+    (browser/'config.json').write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf8')
+    shutil.copyfile(staging/'settings/dom-contract.json',browser/'dom-contract.json');load_probe_config(workspace_path(browser))
+    (saved/'refresh-source.json').write_text(json.dumps(dict(format=1,kind='max',chat_id=config['chat_id'],browser_workspace=str(browser)),ensure_ascii=False,indent=2),encoding='utf8')
+    if (staging/'journal').exists():shutil.copytree(staging/'journal',saved/'technical-journal-v1')
+    if (staging/'reserves').exists():shutil.copytree(staging/'reserves',target/'source-reserves')
+    with DesktopSession(saved) as session:
+        workflow=CollectionSession(session.store);workflow.retry_backup(timeout=60)
+        state=workflow.backup_status(read_only=True)
+        if state.state!='ready' or state.verified_copies!=2:raise ValueError('Две новые резервные копии не подтверждены.')
+    if fingerprints(saved/'messages.sqlite3')!=manifest['tables']:raise ValueError('Данные изменились при подготовке резервов.')
+    pointer=user_root/'current.json'
+    if pointer.exists():
+        check_private(pointer);shutil.copyfile(pointer,user_root/('previous-'+str(uuid4())+'.json'))
+    value=dict(format=1,workspace=str(saved),browser=str(browser),messages=manifest['messages'],archive_sha256=expected.lower())
+    temporary=user_root/('pointer-'+str(uuid4())+'.json');temporary.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf8');os.replace(temporary,pointer)
+    return value
+
+
+def load_current(user_root):
+    from max_logistics_collector.desktop_workspace import outside
+    from max_logistics_collector.private_files import check_private
+    root=outside(user_root);check_private(root/'current.json')
+    value=json.loads((root/'current.json').read_text(encoding='utf8'))
+    workspace=outside(value['workspace'])
+    if value.get('format')!=1 or not workspace.is_relative_to(root/'stores'):raise ValueError('Некорректное подключение истории.')
+    return workspace
+
+
+def pin(root):
+    import importlib.util,sys
+    app=Path(root)/'app';sys.path.insert(0,str(app/'runtime'))
+    spec=importlib.util.spec_from_file_location('delivery_pinned',app/'runtime/launch-demo.py');module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    manifest,modules,origins=module.pin_runtime(app)
+    os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(app/'browsers')
+    return manifest,modules
+
+
+def main():
+    import sys
+    root=Path(__file__).resolve().parent
+    manifest,modules=pin(root)
+    from PySide6.QtWidgets import QApplication,QFileDialog,QMessageBox
+    from max_logistics_collector.application_ui import configure_application
+    app=QApplication.instance() or QApplication([]);configure_application()
+    user_root=Path(os.environ['LOCALAPPDATA'])/'MAX-Logistics-Collector-Client'
+    mode=sys.argv[1] if len(sys.argv)>1 else 'open'
+    try:
+        if mode=='import':
+            filename,_=QFileDialog.getOpenFileName(None,'Подключить подготовленную историю','','Приватная история (*.zip)')
+            if not filename:return 0
+            result=restore_history(filename,user_root,user_root/'temporary')
+            QMessageBox.information(None,'История подключена','Сообщений: '+str(result['messages'])+'\nДве резервные копии проверены. Теперь откройте «Открыть приложение.vbs», затем войдите в MAX лично через «О программе».')
+            return 0
+        workspace=load_current(user_root)
+        return modules['offline_desktop'].main(['--workspace',str(workspace),'--ui-offset','+03:00','--edit-flights'])
+    except Exception:
+        QMessageBox.warning(None,'Не удалось подключить историю','Проверьте, что приватный архив и его .sha256 находятся рядом. Существующие данные не заменены. Если история ещё не подключена, запустите «Подключить историю.vbs». При повторной ошибке обратитесь в поддержку.')
+        return 1
+
+
+if __name__=='__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()
+    raise SystemExit(main())
