@@ -166,12 +166,12 @@ def main():
             filename,_=QFileDialog.getOpenFileName(None,'Подключить подготовленную историю','','Приватная история (*.zip)')
             if not filename:return 0
             result=restore_history(filename,user_root,user_root/'temporary')
-            QMessageBox.information(None,'История подключена','Сообщений: '+str(result['messages'])+'\nДве резервные копии проверены. Теперь откройте «Открыть приложение.vbs», затем войдите в MAX лично через «О программе».')
+            QMessageBox.information(None,'История подключена','Сообщений: '+str(result['messages'])+'\nДве резервные копии проверены.\nОткройте «Открыть приложение.vbs».\nЕсли WSH недоступен — «Открыть приложение без VBS.cmd».\nЛичный вход: «О программе» → «Войти в MAX».')
             return 0
         workspace=load_current(user_root)
         return modules['offline_desktop'].main(['--workspace',str(workspace),'--ui-offset','+03:00','--edit-flights'])
     except Exception:
-        QMessageBox.warning(None,'Не удалось подключить историю','Проверьте, что приватный архив и его .sha256 находятся рядом. Существующие данные не заменены. Если история ещё не подключена, запустите «Подключить историю.vbs». При повторной ошибке обратитесь в поддержку.')
+        QMessageBox.warning(None,'Не удалось подключить историю','Проверьте, что приватный архив и его .sha256 находятся рядом. Существующие данные не заменены. Если история ещё не подключена, запустите «Подключить историю.vbs» или «Подключить историю без VBS.cmd». При повторной ошибке обратитесь в поддержку.')
         return 1
 
 
