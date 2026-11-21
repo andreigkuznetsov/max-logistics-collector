@@ -119,6 +119,10 @@ class CorrectionSession(DesktopSession):
         receipt=self.store.change_terminal_membership(**values)
         return self.projection(),receipt
 
+    def author_suggestions(self):
+        from .author_suggestions import unique_author_names
+        return unique_author_names(self.store.author_names())
+
     def set_manual_author(self, entry, name):
         history = entry.record.manual_author_history
         self.store.set_manual_author(self._key(entry), name, expected_event=history[-1][0] if history else None)
