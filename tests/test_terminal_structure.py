@@ -145,3 +145,15 @@ def test_terminal_history_displays_verified_before_after_reason(structure_copy):
         assert 'Причина: Уточнено по реестру' in output
         assert 'directory_edit' not in output and 'operation_key' not in output
         assert any(event['request']['kind']=='directory_edit' for event in record['history'])
+
+def test_history_value_keeps_v9_period_region_and_division_names():
+    from max_logistics_collector.storage.structure import _history_value
+    record = dict(source='manual',name='Заречный',country_ref=None,
+        legacy_basis=dict(regions={'R':dict(name='Старый округ')},
+                          divisions={'D':dict(name='Старая линия')}),
+        periods=[dict(start=None,end=None,region_code='R',division_code='D',
+                      organization_state='division',legacy_basis=True)])
+    state = dict(terminals={'Z99':record},countries={},
+                 regions={'R':dict(name='Новый округ')},divisions={})
+    value = _history_value(state,'terminal','Z99')['periods'][0]
+    assert (value['region'],value['division'])==('Старый округ','Старая линия')

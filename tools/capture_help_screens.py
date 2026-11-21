@@ -68,6 +68,8 @@ def main():
             if object_name.endswith('Table'):
                 cell = target.visualItemRect(target.currentItem())
                 center = target.viewport().mapTo(dialog, cell.center())
+            elif object_name == 'search':
+                center = target.mapTo(dialog,QPoint(55, target.height()//2))
             elif object_name == 'terminalDetailsText':
                 match = target.document().find('История изменений')
                 center = target.viewport().mapTo(dialog,target.cursorRect(match).center())
@@ -93,7 +95,7 @@ def main():
             manage('country','add','RU',dict(name='Россия'))
             for suffix,label in [('N','Северный округ'),('S','Южный округ')]:
                 manage('region','add','ZZ-'+suffix,dict(name=''+label,country_ref='RU'))
-                manage('division','add','ZZ-D'+suffix,dict(name=''+label,region_code='ZZ-'+suffix))
+                manage('division','add','ZZ-D'+suffix,dict(name='Северная линия' if suffix=='N' else 'Южная линия',region_code='ZZ-'+suffix))
             controller.add_terminal(operation_key=str(uuid4()),code='Z99',name='Береговой',country_ref='RU',organization_state='division',region_code='ZZ-N',division_code='ZZ-DN')
         def terminal():return next(r for r in controller.directory()['entries'] if r['code']=='Z99')
         window=make_window(controller.projection(),controller,directory=controller.directory())

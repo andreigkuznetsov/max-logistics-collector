@@ -2,12 +2,12 @@
   "format": 1,
   "fixture": "SYNTHETIC-CHAT-V1",
   "method": "Actual PySide6 widgets; QWidget.grab; QPainter numbered arrows. Raw captures retained in task evidence.",
-  "base_commit": "1c949754735b86516f3f4aae627f23c9081bcf41",
+  "base_commit": "949235d1ad7113cfc9a43bb7da4de678a74ae69e",
   "capture_includes_worktree_changes": true,
   "screens": [
     {
       "file": "main-window.png",
-      "sha256": "93a0d6507051feda9b0b607c741c899a5e557e850e036b086c4bcb8dc98bfdc2",
+      "sha256": "8ce07584788ee84950bc9be14d72fef49dbe5b42c5cd1b532152723acbd0bbe6",
       "width": 1320,
       "height": 932,
       "elements": [
@@ -37,7 +37,7 @@
     },
     {
       "file": "directory-list.png",
-      "sha256": "04c0096b01130f2813c80596662b4ae0402d4aac61d131ac2bdaa126d2312e55",
+      "sha256": "8a541f8517730e8b8062fa5d5cfd3a4f5b1dbbfd4c870f294c7be4f3139402d6",
       "width": 1190,
       "height": 882,
       "elements": [
@@ -48,7 +48,7 @@
     },
     {
       "file": "terminal-add.png",
-      "sha256": "c7e1951d3095d2727246f5e72b72bed253ee95bca2236391a8d306c483184db5",
+      "sha256": "06f3378320141ee1e68d78d419344e67a7499140a906cfd4c9d2f70dcb3c2094",
       "width": 840,
       "height": 682,
       "elements": [
@@ -102,7 +102,7 @@
     },
     {
       "file": "terminal-transfer.png",
-      "sha256": "9e823a87c3173d7259ff078527c9d326865a7fe8adad4bccc2f19ceb765256be",
+      "sha256": "c8eb99231e54308bda265e512a1fee8a14d4094724ba1273eb691c1d0c392464",
       "width": 800,
       "height": 692,
       "elements": [
@@ -124,7 +124,7 @@
     },
     {
       "file": "terminal-history.png",
-      "sha256": "b46ad71202ba5d796ba4db466b2062d1151cac19e0572144e0e4b5a1d04d498a",
+      "sha256": "0e1e1ad924f4c64c010b369288196503c1316caaeb2cca1978a9a5d4b178beeb",
       "width": 860,
       "height": 642,
       "elements": [
@@ -193,7 +193,7 @@
     },
     {
       "file": "message-details.png",
-      "sha256": "b3137c9f41c4f0b5eaab7549ee2df970cc0cb80852788ad743750261ccac9dbe",
+      "sha256": "f54f502ffd7b902afc3997d2b26728c06ffc257c21c93fa7782de995e78287c3",
       "width": 840,
       "height": 742,
       "elements": [

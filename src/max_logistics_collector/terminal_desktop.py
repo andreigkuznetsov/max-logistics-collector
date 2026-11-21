@@ -145,7 +145,7 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
 
 def make_terminal_details(parent,row):
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QTextEdit,QDialogButtonBox
-    from .directory_history_text import history_lines, period_label
+    from .directory_history_text import history_lines, period_label, terminal_events
     d=QDialog(parent);d.setObjectName('terminalDetails');d.setWindowTitle('Терминал '+row['code']);d.resize(820,560)
     layout=QVBoxLayout(d);text=QTextEdit();text.setObjectName('terminalDetailsText');text.setReadOnly(True);layout.addWidget(text)
     parts=[row['code']+' - '+row['name'],'Страна: '+country_title(dict(name=row['country'] or 'не указана',code=row.get('country_code'))),'Регион: '+str(row['region'] or '-'),'Дивизион: '+str(row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '-')),'Применимость принадлежности:']
@@ -157,7 +157,7 @@ def make_terminal_details(parent,row):
                       'division':'Через дивизион'}[p['organization_state']]
         names = ', '.join(str(value) for value in (_period_country(row,p), p['region_code'], p['division_code']) if value)
         parts.append(bounds+': '+assignment+(' — '+names if names else ''))
-    parts.extend(history_lines(row.get('history', ())))
+    parts.extend(history_lines(terminal_events(row)))
     text.setPlainText('\n'.join(parts));buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть');buttons.rejected.connect(d.reject);layout.addWidget(buttons);return d
 
 

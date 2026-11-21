@@ -62,6 +62,11 @@ def test_v9_decision_prefixes_and_all_history_metadata_migrate_unchanged(directo
         after=legacy(directory_copy/'messages.sqlite3');assert all(after[k]==v for k,v in before.items())
         assert row(s,'MSQ')['legacy_effective_from']=='2030-01-01'
         assert row(s,'MSQ')['periods'][0]['start'] is None
+        from max_logistics_collector.directory_history_text import history_lines, terminal_events
+        history = '\n'.join(history_lines(terminal_events(row(s,'MSQ'))))
+        assert 'Добавление' in history
+        assert 'Было: Записи ещё не было' in history
+        assert '01.01.2030' in history
     with CorrectionSession(directory_copy) as s:assert s.store.flight_decision_snapshot()==decisions
 
 

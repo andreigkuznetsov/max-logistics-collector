@@ -292,8 +292,8 @@ def _history_value(state, kind, code):
     if row is None:
         return None
 
-    def label(group, key):
-        return state[group].get(key, {}).get('name', key)
+    def label(group, key, context=state):
+        return context[group].get(key, {}).get('name', key)
 
     value = dict(name=row['name'], archived=row.get('archived', False))
     if kind == 'region':
@@ -302,14 +302,14 @@ def _history_value(state, kind, code):
         value['region'] = label('regions', row.get('region_code'))
     if kind == 'terminal':
         value['country'] = label('countries', row.get('country_ref'))
-        value['periods'] = [
-            dict(start=period['start'], end=period['end'],
-                 country=label('countries', _period_country(row, period)),
-                 region=label('regions', period['region_code']),
-                 division=label('divisions', period['division_code']),
-                 organization=period['organization_state'])
-            for period in row['periods']
-        ]
+        value['periods'] = []
+        for period in row['periods']:
+            context = _period_context(state, row, period)
+            value['periods'].append(dict(start=period['start'], end=period['end'],
+                country=label('countries', _period_country(row, period), context),
+                region=label('regions', period['region_code'], context),
+                division=label('divisions', period['division_code'], context),
+                organization=period['organization_state']))
     return value
 
 
