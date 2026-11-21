@@ -152,7 +152,7 @@ def make_help_dialog(parent=None, *, root=None):
         def __init__(self, owner, path):
             super().__init__(owner)
             self.setObjectName('helpImageViewer')
-            self.setWindowTitle('Иллюстрация — нажмите + для увеличения')
+            self.setWindowTitle('Иллюстрация — используйте кнопки масштаба')
             self.setStyleSheet(CONTROL_STYLE)
             image = image_reader(path).read()
             if image.isNull():
