@@ -324,7 +324,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             label.setWordWrap(True)
             layout.addWidget(label)
             manual = entry.record.manual_author_name
-            automatic = version.author_name
+            from .author_suggestions import author_name_or_none
+            automatic = author_name_or_none(version.author_name)
             conflict = bool(manual and automatic and manual.casefold() != automatic.strip().casefold())
             author = QLabel('Автор: ' + (entry.record.effective_author_name or 'не установлен') +
                             (' (указан вручную)' if manual else '') +

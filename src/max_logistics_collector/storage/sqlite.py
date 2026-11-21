@@ -336,6 +336,16 @@ class Store:
             self._connection.execute('PRAGMA user_version=11')
             _check_schema(self._connection)
 
+    def author_names(self):
+        """Read names from this store's recorded versions and manual history only."""
+        with self._read():
+            values=[row[0] for row in self._connection.execute(
+                'SELECT DISTINCT author_name FROM message_versions WHERE author_name IS NOT NULL')]
+            if self._connection.execute('PRAGMA user_version').fetchone()[0]==11:
+                values.extend(row[0] for row in self._connection.execute(
+                    'SELECT DISTINCT name FROM manual_author_events WHERE name IS NOT NULL'))
+            return tuple(values)
+
     def set_manual_author(self, key, name, *, expected_event):
         if name is not None:
             name = name.strip()
