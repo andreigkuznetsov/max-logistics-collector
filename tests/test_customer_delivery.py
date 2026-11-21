@@ -1,0 +1,59 @@
+﻿"""Archive boundary checks use memory only; no private input or filesystem cleanup."""
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import unittest
+import zipfile
+
+spec=importlib.util.spec_from_file_location('customer_delivery',Path(__file__).parents[1]/'tools/customer_delivery.py')
+delivery=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(delivery)
+
+class CustomerArchiveTest(unittest.TestCase):
+    def archive(self,*,extra=None,alter_hash=False,link=False):
+        files={n:b'fixture' for n in delivery.REQUIRED}
+        entries={n:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()} for n,data in files.items()}
+        if alter_hash:entries['store/messages.sqlite3']['sha256']='0'*64
+        manifest=dict(format=1,kind='max-portable-history',files=entries)
+        memory=io.BytesIO()
+        with zipfile.ZipFile(memory,'w') as z:
+            z.writestr('MANIFEST.json',json.dumps(manifest))
+            for n,data in files.items():
+                info=zipfile.ZipInfo(n)
+                if link and n=='store/messages.sqlite3':info.create_system=3;info.external_attr=0o120777<<16
+                z.writestr(info,data)
+            if extra is not None:z.writestr(extra,b'unknown')
+        memory.seek(0)
+        return zipfile.ZipFile(memory)
+
+    def test_exact_members_and_checksums(self):
+        with self.archive() as z:self.assertEqual(delivery.validate_archive(z)['kind'],'max-portable-history')
+    def test_unknown_file_is_not_silently_extracted(self):
+        with self.archive(extra='profile/Cookies') as z:
+            with self.assertRaises(ValueError):delivery.validate_archive(z)
+    def test_windows_case_collision(self):
+        with self.archive(extra='STORE/messages.sqlite3') as z:
+            with self.assertRaises(ValueError):delivery.validate_archive(z)
+    def test_bad_checksum(self):
+        with self.archive(alter_hash=True) as z:
+            with self.assertRaises(ValueError):delivery.validate_archive(z)
+    def test_symlink(self):
+        with self.archive(link=True) as z:
+            with self.assertRaises(ValueError):delivery.validate_archive(z)
+    def test_traversal_and_windows_devices(self):
+        for name in ['reserves/../x.json','/reserves/x.json','reserves\\x.json','reserves/C:/x.json','reserves/CON.json','reserves/AUX/x.json','reserves/a./x.json','reserves//x.json','reserves/./x.json','journal/x.json:stream']:
+            with self.subTest(name=name):self.assertFalse(delivery.safe_member(name))
+    def test_authorization_and_database_outside_contract(self):
+        for name in ['profile/Cookies','settings/config.json','reserves/token.txt','store/other.sqlite3','MANIFEST.json']:
+            with self.subTest(name=name):self.assertFalse(delivery.safe_member(name))
+    def test_known_private_reserves_and_safe_journal(self):
+        for name in ['reserves/storage/snapshot/database.sqlite3','reserves/storage/index.json','journal/lock.bin','journal/owner.json','journal/slot-0.jsonl']:
+            with self.subTest(name=name):self.assertTrue(delivery.safe_member(name))
+    def test_expansion_limit_checked_before_read(self):
+        with self.archive() as z:
+            z.getinfo('store/messages.sqlite3').file_size=delivery.MAX_BYTES+1
+            with self.assertRaises(ValueError):delivery.validate_archive(z)
+
+if __name__=='__main__':unittest.main()
