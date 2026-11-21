@@ -60,6 +60,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.refresh_busy=False
             self.login_busy=False
             self._reopened_controller=None
+            self._help_dialog=None
             self.last_refresh_result=None
             self.refresh_source=refresh_source
             self.refresh_configuration_error='Источник обновления не настроен. Excel работает по сохранённым данным.'
@@ -93,7 +94,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             from .support_dialog import export_support
             self.about_button=about_button(self,open_login=self.open_login if controller else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
                 open_support=(lambda dialog: export_support(dialog,controller.workspace,busy=self.refresh_busy)) if controller else None)
-            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
+            self.help_button=QPushButton('Помощь');self.help_button.setObjectName('openHelp')
+            self.help_button.clicked.connect(self.open_help)
+            shortcut=QShortcut(QKeySequence('F1'),self);shortcut.activated.connect(self.open_help)
+            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.help_button,self.about_button)))
             layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
@@ -388,6 +392,18 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             close.rejected.connect(dialog.reject)
             layout.addWidget(close)
             dialog.exec()
+
+        def open_help(self):
+            from .help_dialog import make_help_dialog,HelpContentError
+            from PySide6.QtWidgets import QMessageBox
+            try:
+                if self._help_dialog is None:
+                    self._help_dialog=make_help_dialog(self)
+                self._help_dialog.show();self._help_dialog.raise_();self._help_dialog.activateWindow()
+            except (HelpContentError,OSError,UnicodeError):
+                QMessageBox.warning(self,'Помощь недоступна',
+                    'Локальные материалы помощи отсутствуют или повреждены. '
+                    'Установите полный комплект приложения или обратитесь в сопровождение.')
 
         def refresh_runs(self):
             return getattr(self.refresh_snapshot(),'collection_runs',())
