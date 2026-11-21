@@ -2,7 +2,7 @@
 from .app_identity import PRODUCT_NAME,AUTHOR,TELEGRAM,TELEGRAM_URL,DESCRIPTION,load_identity
 
 
-def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None):
+def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None,open_login=None,can_login=lambda:False):
     from PySide6.QtCore import Qt,QSize,QEvent,QUrl
     from PySide6.QtGui import QDesktopServices,QFont
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QFrame,QPushButton
@@ -55,6 +55,13 @@ def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None
     if open_support is not None:
         support=QPushButton('Сохранить диагностику');support.setObjectName('exportSupportDiagnostics')
         support.clicked.connect(lambda:open_support(d));footer.addWidget(support)
+    if open_login is not None:
+        login=QPushButton('Войти в MAX');login.setObjectName('loginMax')
+        login.setEnabled(can_login())
+        def show_login():
+            if can_login():open_login(d)
+            login.setEnabled(can_login())
+        login.clicked.connect(show_login);footer.addWidget(login)
     footer.addStretch()
     close=QPushButton('Закрыть');close.setObjectName('closeAbout');close.clicked.connect(d.reject)
     footer.addWidget(close);layout.addLayout(footer)

@@ -51,6 +51,9 @@ def _export_issued(repo,destination,identity):
     for name in ('pyproject.toml','README.md'):
         (destination/name).write_bytes(git(repo,'show',commit+':'+name))
     (destination/'launch-demo.py').write_bytes(git(repo,'show',commit+':tools/launch_offline_demo.py'))
+    available=set(git(repo,'ls-tree','-r','--name-only',commit,'--','tools').decode().splitlines())
+    for original,target in [('launch_portable.py','launch-portable.py'),('launch_portable.vbs','Открыть приложение.vbs')]:
+        if 'tools/'+original in available:(destination/target).write_bytes(git(repo,'show',commit+':tools/'+original))
     package=destination/'src/max_logistics_collector'
     (package/'data').mkdir(parents=True,exist_ok=True)
     (package/'data/application-build.json').write_text(json.dumps(identity,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
