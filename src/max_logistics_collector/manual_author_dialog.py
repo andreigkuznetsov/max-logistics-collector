@@ -2,7 +2,7 @@
 
 
 def make_author_dialog(parent, name, save, *, suggestions=()):
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import Qt,QObject,QEvent
     from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QLineEdit, QVBoxLayout, QCompleter
 
     dialog = QDialog(parent)
@@ -16,14 +16,17 @@ def make_author_dialog(parent, name, save, *, suggestions=()):
             # QCompleter handles popup selection before this handler. Any
             # remaining Enter belongs to the field, never the dialog's Apply.
             if event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter):
-                completer=self.completer()
-                if completer is not None and completer.popup().isVisible():
-                    index=completer.popup().currentIndex()
-                    if not index.isValid():index=completer.completionModel().index(0,0)
-                    if index.isValid():self.setText(index.data())
-                    completer.popup().hide()
+                self.choose_completion()
                 event.accept();return
             super().keyPressEvent(event)
+        def choose_completion(self):
+            completer=self.completer()
+            if completer is None or not completer.popup().isVisible():return False
+            index=completer.popup().currentIndex()
+            if not index.isValid():index=completer.completionModel().index(0,0)
+            if index.isValid():self.setText(index.data())
+            completer.popup().hide()
+            return True
     editor = AuthorEditor(name or '')
     from .author_suggestions import unique_author_names
     class NamesCompleter(QCompleter):
@@ -49,6 +52,17 @@ def make_author_dialog(parent, name, save, *, suggestions=()):
     apply.setObjectName('applyManualAuthor')
     apply.setText('Применить')
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
+    class AuthorKeys(QObject):
+        def eventFilter(self,watched,event):
+            if event.type()==QEvent.Type.KeyPress:
+                if event.key()==Qt.Key.Key_Escape:
+                    completer.popup().hide();dialog.reject();event.accept();return True
+                if watched in buttons.buttons() and event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter):
+                    if not editor.choose_completion() and watched.isEnabled():watched.click()
+                    event.accept();return True
+            return super().eventFilter(watched,event)
+    dialog._author_keys=AuthorKeys(dialog)
+    for target in (editor,completer.popup(),*buttons.buttons()):target.installEventFilter(dialog._author_keys)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons, alignment=Qt.AlignmentFlag.AlignRight)
 

@@ -44,11 +44,13 @@ class MessageRecord:
 
     @property
     def manual_author_name(self):
-        return self.manual_author_history[-1][1] if self.manual_author_history else None
+        from ..author_suggestions import author_name_or_none
+        return author_name_or_none(self.manual_author_history[-1][1]) if self.manual_author_history else None
 
     @property
     def effective_author_name(self):
-        return self.manual_author_name or self.current_version.author_name
+        from ..author_suggestions import author_name_or_none
+        return self.manual_author_name or author_name_or_none(self.current_version.author_name)
 
 
 @dataclass(frozen=True)
