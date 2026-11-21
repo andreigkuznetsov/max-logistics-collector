@@ -45,7 +45,8 @@ def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None
     telegram.setStyleSheet('QLabel{padding:2px;border:1px solid transparent;border-radius:3px} QLabel:focus{border-color:#2563eb}')
     details.addWidget(telegram)
     text('aboutDescription',DESCRIPTION);details.addStretch()
-    footer=QHBoxLayout()
+    from .desktop_style import ACTION_SPACING
+    footer=QHBoxLayout();footer.setSpacing(ACTION_SPACING)
     if open_backups is not None:
         backups=QPushButton('Резервные копии');backups.setObjectName('openBackups')
         def show_backups():

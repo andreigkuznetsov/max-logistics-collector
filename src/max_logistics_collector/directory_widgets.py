@@ -1,5 +1,6 @@
 """Presentation helpers shared by the directory dialogs; no persistence here."""
 import re
+from .desktop_style import ACTION_SPACING
 from PySide6.QtCore import QEvent,QPoint,QRect,QSize,Qt
 from PySide6.QtWidgets import (QLayout,QLabel,QScrollArea,QSizePolicy,QFrame,QLineEdit,
     QComboBox,QDateEdit)
@@ -8,7 +9,7 @@ from PySide6.QtWidgets import (QLayout,QLabel,QScrollArea,QSizePolicy,QFrame,QLi
 class ActionFlow(QLayout):
     """Stable action order, wrapping only where the available width requires it."""
     def __init__(self,parent=None):
-        super().__init__(parent);self._items=[];self.setContentsMargins(0,0,0,0);self.setSpacing(8)
+        super().__init__(parent);self._items=[];self.setContentsMargins(0,0,0,0);self.setSpacing(ACTION_SPACING)
 
     def addItem(self,item):self._items.append(item)
     def count(self):return len(self._items)
