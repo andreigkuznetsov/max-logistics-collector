@@ -58,6 +58,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
         def __init__(self):
             super().__init__()
             self.refresh_busy=False
+            self.login_busy=False
             self._reopened_controller=None
             self.last_refresh_result=None
             self.refresh_source=refresh_source
@@ -90,7 +91,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
             from .support_dialog import export_support
-            self.about_button=about_button(self,open_backups=self.open_backups if controller else None,
+            self.about_button=about_button(self,open_login=self.open_login if controller else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
                 open_support=(lambda dialog: export_support(dialog,controller.workspace,busy=self.refresh_busy)) if controller else None)
             heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
             layout.addLayout(heading)
@@ -478,8 +479,28 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 QTimer.singleShot(0,self.close)
             return restart
 
+        def can_login(self):
+            if self.refresh_busy or self.login_busy or controller is None or controller.closed:return False
+            try:
+                from .desktop_login import login_settings
+                login_settings(controller.workspace)
+                return True
+            except Exception:return False
+
+        def open_login(self,parent):
+            if not self.can_login():return
+            from .desktop_login import login_dialog
+            self.login_busy=True
+            self.refresh_button.setEnabled(False)
+            try:
+                self._login_dialog=login_dialog(parent,controller.workspace)
+                self._login_dialog.exec()
+            finally:
+                self.login_busy=False
+                self.refresh_button.setEnabled(not self.refresh_busy and not controller.closed)
+
         def open_refresh(self):
-            if self.refresh_busy:return
+            if self.refresh_busy or self.login_busy:return
             from .refresh_dialog import request_dialog
             from .message_refresh import execute
             snapshot=self.refresh_snapshot()
@@ -495,7 +516,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
 
         def launch_refresh(self,operation,*,dialog=None):
             nonlocal controller
-            if self.refresh_busy or controller is None:return
+            if self.refresh_busy or self.login_busy or controller is None:return
             if dialog is None:
                 from .refresh_dialog import request_dialog
                 snapshot=self.refresh_snapshot()
@@ -542,6 +563,9 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             start_job(self,operation_with_view,complete,dialog=dialog)
 
         def closeEvent(self,event):
+            if self.login_busy:
+                if getattr(self,'_login_dialog',None):self._login_dialog.reject()
+                event.ignore();return
             if self.refresh_busy:
                 self._refresh_job[3].set();event.ignore();return
             if self._reopened_controller:self._reopened_controller.close()

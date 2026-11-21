@@ -4,6 +4,8 @@ Qt stylesheet pixels are logical pixels. Native size/minimumSize hints follow
 the font; an explicit stylesheet minimum would override those natural hints.
 """
 
+ACTION_SPACING = 8
+
 CONTROL_PADDING_Y = 9
 CONTROL_PADDING_X = 8
 CONTROL_FRAME = (

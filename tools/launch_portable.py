@@ -7,7 +7,9 @@ no argument parsing, data preparation, Qt or browser side effects.
 
 def main():
     from pathlib import Path
-    import sys,os,argparse
+    import sys,os,argparse,multiprocessing
+    hidden=Path(sys.executable).with_name('pythonw.exe')
+    if sys.platform=='win32' and hidden.is_file():multiprocessing.set_executable(str(hidden))
     root=Path(__file__).resolve().parent
     sys.path.insert(0,str(root/'runtime'))
     from importlib.util import spec_from_file_location,module_from_spec
@@ -36,4 +38,14 @@ def main():
 if __name__ == '__main__':
     import multiprocessing
     multiprocessing.freeze_support()
-    raise SystemExit(main())
+    try:
+        code=main()
+    except Exception:
+        import ctypes,sys
+        if sys.platform=='win32':
+            ctypes.windll.user32.MessageBoxW(None,
+                'Не удалось открыть приложение. Проверьте комплект программы и путь к хранилищу. Данные не удалялись.',
+                'MAX Logistics Collector',0x10)
+        else:raise
+        code=1
+    raise SystemExit(code)
