@@ -186,6 +186,8 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
         lines.append('Проверенный период: '+date_text(requested))
         if result.messages_read==0 or (result.messages_read is None and not result.counts):lines.append('Сообщений за выбранный период не найдено')
     else:
+        if result.status == 'error' and result.stop_reason:
+            lines.append('Причина остановки: '+stop_text(result))
         if result.counts:lines.append('Успешно прочитанные сообщения и история сохранены.' if result.messages_read else 'Прежние сообщения и история сохранены.')
         else:lines.append('Новые сохранённые сообщения не подтверждены. Прежние данные и история сохраняются.')
         if result.checked:

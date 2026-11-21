@@ -68,7 +68,7 @@ def read_help(root):
 
 
 def make_help_dialog(parent=None, *, root=None):
-    from PySide6.QtCore import Qt, QUrl, QTimer, QSize
+    from PySide6.QtCore import Qt, QUrl, QTimer
     from PySide6.QtGui import (QImageReader, QTextDocument, QTextCursor, QPixmap,
                               QShortcut, QKeySequence)
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLineEdit,
@@ -104,7 +104,6 @@ def make_help_dialog(parent=None, *, root=None):
         return reader
 
     class Browser(QTextBrowser):
-        fitting = False
         def loadResource(self, kind, url):
             try:
                 if kind != QTextDocument.ResourceType.ImageResource:
@@ -113,40 +112,6 @@ def make_help_dialog(parent=None, *, root=None):
                 return image if not image.isNull() else None
             except (HelpContentError, OSError):
                 return None
-
-        def resizeEvent(self, event):
-            super().resizeEvent(event)
-            self.fit_images()
-
-        def fit_images(self):
-            if self.fitting:
-                return
-            self.fitting = True
-            try:
-                block = self.document().begin()
-                while block.isValid():
-                    iterator = block.begin()
-                    while not iterator.atEnd():
-                        fragment = iterator.fragment()
-                        if fragment.isValid() and fragment.charFormat().isImageFormat():
-                            fmt = fragment.charFormat().toImageFormat()
-                            try:
-                                size = image_reader(url_path(QUrl(fmt.name()))).size()
-                                width = max(100, min(760, self.viewport().width()-32, size.width()))
-                                height = width * size.height() / size.width()
-                                if abs(fmt.width()-width) > 1:
-                                    fmt.setWidth(width); fmt.setHeight(height)
-                                    cursor = QTextCursor(self.document())
-                                    cursor.setPosition(fragment.position())
-                                    cursor.movePosition(QTextCursor.MoveOperation.NextCharacter,
-                                                        QTextCursor.MoveMode.KeepAnchor)
-                                    cursor.setCharFormat(fmt)
-                            except (HelpContentError, OSError):
-                                pass
-                        iterator += 1
-                    block = block.next()
-            finally:
-                self.fitting = False
 
     class ImageDialog(QDialog):
         def __init__(self, owner, path):
@@ -220,6 +185,7 @@ def make_help_dialog(parent=None, *, root=None):
                 for child in section.get('children', []):
                     node = QTreeWidgetItem([child['title']]); node.setData(0, Qt.ItemDataRole.UserRole, child['id']); node.setToolTip(0, child['title']); item.addChild(node)
             self.browser = Browser(); self.browser.setObjectName('helpText')
+            self.browser.setMinimumWidth(328)
             self.browser.setOpenLinks(False); self.browser.setOpenExternalLinks(False)
             self.browser.document().setBaseUrl(QUrl.fromLocalFile(str(root)+'/'))
             self.browser.setHtml(html); split.addWidget(self.browser)
@@ -233,7 +199,6 @@ def make_help_dialog(parent=None, *, root=None):
             layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
             available = self.screen().availableGeometry()
             self.resize(min(1220, available.width()-40), min(870, available.height()-60))
-            QTimer.singleShot(0, self.browser.fit_images)
 
         def select_section(self, item, previous):
             if item:

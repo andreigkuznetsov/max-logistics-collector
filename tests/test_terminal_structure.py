@@ -129,3 +129,19 @@ def test_import_preserves_structure_and_blocks_silent_membership_change(structur
         with pytest.raises(CatalogError):s.store.apply_terminal_import(change,confirmation=change.digest)
         assert legacy(structure_copy/'messages.sqlite3')==saved
     with CorrectionSession(structure_copy) as s:assert row(s,'Z98')['country_code'] is None
+
+def test_terminal_history_displays_verified_before_after_reason(structure_copy):
+    from max_logistics_collector.directory_history_text import history_lines
+    with CorrectionSession(structure_copy) as session:
+        add(session,code='Z99',name='Заречный')
+        session.manage_directory(operation_key=op(),entity_kind='terminal',mode='edit',
+            code='Z99',values=dict(name='Заречный грузовой',country_ref='BY'),
+            reason='Уточнено по реестру',expected_revision=session.directory()['revision'])
+        record = row(session,'Z99')
+        output = '\n'.join(history_lines(record['history']))
+        assert 'Редактирование' in output
+        assert 'Было: Заречный, действует' in output
+        assert 'Стало: Заречный грузовой, действует' in output
+        assert 'Причина: Уточнено по реестру' in output
+        assert 'directory_edit' not in output and 'operation_key' not in output
+        assert any(event['request']['kind']=='directory_edit' for event in record['history'])

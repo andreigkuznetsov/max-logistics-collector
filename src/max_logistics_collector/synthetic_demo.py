@@ -9,7 +9,7 @@ def chat_fixture():
     return json.loads(files('max_logistics_collector').joinpath('data/synthetic_chat_v1.json').read_text(encoding='utf8'))
 
 
-def prepare_workspace(root, *, config=None):
+def prepare_workspace(root, *, config=None, terminal_names=None, decision_reasons=None):
     from pathlib import Path
     from .private_files import private_directory
     from .storage import open_store
@@ -25,7 +25,7 @@ def prepare_workspace(root, *, config=None):
     with managed_open(sid,profile_dir=root/'source-control') as store:
         store.enable_reply_authors(root/'before-v1.sqlite3')
         store.enable_terminal_catalog(root/'before-v2.sqlite3')
-        rows=tuple((i+2,Terminal(code,'Синтетический терминал '+code,None,None,'R','Синтетический регион')) for i,code in enumerate(('GOJ','MOI','LED','ROV','VGD')))
+        rows=tuple((i+2,Terminal(code,(terminal_names or {}).get(code,'Синтетический терминал '+code),None,None,'R',('Волжский округ' if terminal_names else 'Синтетический регион'))) for i,code in enumerate(('GOJ','MOI','LED','ROV','VGD')))
         source_hash=sha256(files('max_logistics_collector').joinpath('data/synthetic_chat_v1.json').read_bytes()).hexdigest()
         plan=store.preview_terminal_import(CatalogSource('synthetic_chat_v1.json',source_hash),rows)
         store.apply_terminal_import(plan,confirmation=plan.digest)
@@ -43,7 +43,7 @@ def prepare_workspace(root, *, config=None):
         session.store.enable_catalog_structure(root/'before-v10.sqlite3')
     with CorrectionSession(workspace,ui_offset='+03:00') as session:
         row=next(r for r in session.projection().clarification if r.record.source_message_id=='CORRECTED')
-        session.apply(row,'0711GOJMOI5','Синтетическая ручная проверка номера','00000000-0000-4000-8000-000000001191')
+        session.apply(row,'0711GOJMOI5',(decision_reasons or {}).get('flight','Синтетическая ручная проверка номера'),'00000000-0000-4000-8000-000000001191')
         row=next(r for r in session.projection().accepted if r.record.source_message_id=='EXCLUDED')
         session.exclude(row,'Служебный запрос не относится к некачественной загрузке','00000000-0000-4000-8000-000000001192')
     (workspace/'refresh-source.json').write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf8')

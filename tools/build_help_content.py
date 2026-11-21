@@ -34,7 +34,7 @@ def render(data):
         text.extend([value, ''])
     for section in data['sections']:
         key = anchor(section)
-        body.append(f'<h1 id="{key}"><a name="{key}"></a>'+escape(section['title'])+'</h1>')
+        body.append(f'<h1 id="{key}"><a name="{key}">'+escape(section['title'])+'</a></h1>')
         text.extend([section['title'], ''])
         paragraph(section['intro'])
         entry = dict(id=key, title=section['title'], children=[])
@@ -42,7 +42,7 @@ def render(data):
         for case in section['scenarios']:
             key = anchor(case)
             entry['children'].append(dict(id=key, title=case['title']))
-            body.append(f'<h2 id="{key}"><a name="{key}"></a>'+escape(case['title'])+'</h2>')
+            body.append(f'<h2 id="{key}"><a name="{key}">'+escape(case['title'])+'</a></h2>')
             text.extend([case['title'], ''])
             paragraph('Где начать: '+case['start'])
             body.append('<ol>')
@@ -51,14 +51,15 @@ def render(data):
                 text.append(str(number)+') '+step)
             body.append('</ol>'); text.append('')
             paragraph('Ожидаемый результат: '+case['result'])
-            paragraph('Как отменить: '+case['cancel'])
-            images = ([(case['image'], case['title'])] if case.get('image') else []) + case.get('extra_images', [])
+            if case.get('cancel'):
+                paragraph('Как отменить: '+case['cancel'])
+            images = ([(case['image'], case.get('caption', case['title']))] if case.get('image') else []) + case.get('extra_images', [])
             for filename, caption in images:
                 if '/' in filename or not filename.endswith('.png'):
                     raise ValueError('Invalid screenshot name')
                 location = 'images/'+filename
-                body.append(f'<p><a href="{location}"><img src="{location}" width="640" alt="'+escape(caption,quote=True)+'"></a></p>')
-                paragraph('Иллюстрация: '+caption+'. Учебные синтетические данные.')
+                body.append(f'<p><a href="{location}"><img src="{location}" width="300" alt="'+escape(caption,quote=True)+'"></a></p>')
+                paragraph(caption.rstrip('.')+'.')
     body.append('</body></html>')
     return '\n'.join(body)+'\n', json.dumps(toc,ensure_ascii=False,indent=2)+'\n', '\n'.join(text).rstrip()+'\n'
 

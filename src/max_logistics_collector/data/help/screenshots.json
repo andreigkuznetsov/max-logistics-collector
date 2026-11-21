@@ -2,22 +2,44 @@
   "format": 1,
   "fixture": "SYNTHETIC-CHAT-V1",
   "method": "Actual PySide6 widgets; QWidget.grab; QPainter numbered arrows. Raw captures retained in task evidence.",
-  "base_commit": "1c46b7daf0ef56a5484a2e56500d803543247c29",
+  "base_commit": "1c949754735b86516f3f4aae627f23c9081bcf41",
+  "capture_includes_worktree_changes": true,
   "screens": [
     {
       "file": "main-window.png",
-      "sha256": "5b91c0a94ab1f1d0f966d25702e8d54a79c1b5516bccaa162b2aeaa2643a9be5",
+      "sha256": "93a0d6507051feda9b0b607c741c899a5e557e850e036b086c4bcb8dc98bfdc2",
       "width": 1320,
-      "height": 922,
+      "height": 932,
       "elements": [
-        "openHelp"
+        "search",
+        "acceptedTable"
+      ]
+    },
+    {
+      "file": "exclude-action.png",
+      "sha256": "bb8d5c04e6ae0c36e92b8b5d7f92568c052c57e5697a90fc77e07a7289248e60",
+      "width": 1320,
+      "height": 932,
+      "elements": [
+        "acceptedTable",
+        "excludeFlight"
+      ]
+    },
+    {
+      "file": "flight-action.png",
+      "sha256": "045fea3353855fc5c18c9f36c96c9763c48e29cb37a416d5cfac5d658e023ea4",
+      "width": 1320,
+      "height": 932,
+      "elements": [
+        "clarificationTable",
+        "correctFlight"
       ]
     },
     {
       "file": "directory-list.png",
-      "sha256": "18c1d919a49d42d068898464370cba4ff5bdafb41991367b3e3b051e3017b6dd",
+      "sha256": "04c0096b01130f2813c80596662b4ae0402d4aac61d131ac2bdaa126d2312e55",
       "width": 1190,
-      "height": 902,
+      "height": 882,
       "elements": [
         "directoryKind",
         "terminalSearch",
@@ -26,9 +48,9 @@
     },
     {
       "file": "terminal-add.png",
-      "sha256": "d6ba2879204e07c10b2b53453844e2fe95c17f262ecdf171409f1537b1dfedf5",
+      "sha256": "c7e1951d3095d2727246f5e72b72bed253ee95bca2236391a8d306c483184db5",
       "width": 840,
-      "height": 702,
+      "height": 682,
       "elements": [
         "terminalCode",
         "terminalOrganization",
@@ -37,9 +59,9 @@
     },
     {
       "file": "country-draft.png",
-      "sha256": "82dbe76508c42ae2cafb6db22cf9d40e6101a49542bb3ea595c608ef0386a48f",
+      "sha256": "d4760975a71c5984f47eb4f011ab680862f9b17062b34cddf8566d218af7ac71",
       "width": 550,
-      "height": 382,
+      "height": 362,
       "elements": [
         "entityCode",
         "saveEntity"
@@ -47,9 +69,9 @@
     },
     {
       "file": "region-draft.png",
-      "sha256": "56a1f46e103ad56b143de99e2e10413424acc22b8a4e6d696589202be7a52df9",
+      "sha256": "427172925b6164e6192f1ea54fc6cc86da7dd9d2762b74b4cdaf0670c8450541",
       "width": 550,
-      "height": 412,
+      "height": 392,
       "elements": [
         "entityCode",
         "entityParent",
@@ -58,9 +80,9 @@
     },
     {
       "file": "division-draft.png",
-      "sha256": "413423b2e097f081c28d2462b11d14d599efa26c3897830af14782f7b8b8bd59",
+      "sha256": "85ce096950a71d508c2eb44844e59e6272218780f2dc19da39f2c1d8e493f5f1",
       "width": 550,
-      "height": 412,
+      "height": 392,
       "elements": [
         "entityCode",
         "entityParent",
@@ -69,9 +91,9 @@
     },
     {
       "file": "terminal-edit.png",
-      "sha256": "b090065aee5104d974843990de0141f9c4ff7fc558c172656fa1447356be4813",
+      "sha256": "22b3fa4586f13a71f1bc15cbefcc9baa8d193a917e3d3e7e059d264fe8d652b0",
       "width": 660,
-      "height": 522,
+      "height": 502,
       "elements": [
         "directoryCode",
         "directoryName",
@@ -80,9 +102,9 @@
     },
     {
       "file": "terminal-transfer.png",
-      "sha256": "3b3894bf7db082adcb679b2d301dc6a1b14939470af6b24f18689ff9d3257ee6",
+      "sha256": "9e823a87c3173d7259ff078527c9d326865a7fe8adad4bccc2f19ceb765256be",
       "width": 800,
-      "height": 712,
+      "height": 692,
       "elements": [
         "membershipDate",
         "membershipAfter",
@@ -91,9 +113,9 @@
     },
     {
       "file": "terminal-correct.png",
-      "sha256": "e96933094e46b93dd9cc80490e9c2885bc984d0c6e54e1a24c6d2daedf7ad7b9",
+      "sha256": "d13ef6680fbf1eec1dad9d92471e24071e7e122155594009266a164b00deb3e4",
       "width": 800,
-      "height": 712,
+      "height": 692,
       "elements": [
         "membershipPeriod",
         "membershipAfter",
@@ -102,18 +124,18 @@
     },
     {
       "file": "terminal-history.png",
-      "sha256": "2b53e783ecf9e29b6e840e11788b98d175541a11a6c070f33827581b9a25f06a",
+      "sha256": "b46ad71202ba5d796ba4db466b2062d1151cac19e0572144e0e4b5a1d04d498a",
       "width": 860,
-      "height": 662,
+      "height": 642,
       "elements": [
         "terminalDetailsText"
       ]
     },
     {
       "file": "terminal-archive.png",
-      "sha256": "e0da1da1ed0a3851f9255cccf14a1ac7762a3fd8a68e30ed3a73b395ca4df09a",
+      "sha256": "402fe2578bd38338df9f3061c72d4d13eb7cd487eb7418e5c5f26c49b30b3b32",
       "width": 640,
-      "height": 422,
+      "height": 402,
       "elements": [
         "directoryReason",
         "saveDirectory"
@@ -121,28 +143,38 @@
     },
     {
       "file": "terminal-restore.png",
-      "sha256": "1d73b7f817f7e8e63531c34b9928176fc1bbce1dcdd5bf72a601beca79a3ef4e",
+      "sha256": "c14b4fe35af0ae624de415129476c1338160b5b5da62be3503ba707b647287ef",
       "width": 640,
-      "height": 422,
+      "height": 402,
       "elements": [
         "directoryReason",
         "saveDirectory"
       ]
     },
     {
+      "file": "terminal-error.png",
+      "sha256": "28ecc6b618cfc967dc96df9d712494e188f94443ee792712319b3d858ad764a4",
+      "width": 660,
+      "height": 472,
+      "elements": [
+        "directoryCode",
+        "directoryError"
+      ]
+    },
+    {
       "file": "directory-dependency.png",
-      "sha256": "dcfb43b92965cf72fa00cde0418904ea9ea28d36380a2f4ea0e44edf22ba312a",
+      "sha256": "7bd5be565dbb527adb0c6470d3fe0dff4d276b65673464e18cc3752ca6133bf1",
       "width": 640,
-      "height": 392,
+      "height": 372,
       "elements": [
         "directoryError"
       ]
     },
     {
       "file": "flight-correction.png",
-      "sha256": "a40d76c1092080502584917cfa0f2f27b68624dcb000842df41e09b37d0499ef",
+      "sha256": "ce598040e76e746840b71cd8704166731bf6ca3d52cef84eeb589b3d75fda03b",
       "width": 820,
-      "height": 842,
+      "height": 822,
       "elements": [
         "flightNumber",
         "decisionReason",
@@ -151,9 +183,9 @@
     },
     {
       "file": "author-edit.png",
-      "sha256": "03022a2d63156094f956b22bc9af51a72f6742b08667908a06d821c6091d8feb",
+      "sha256": "d3bb50a17c87b898b80910001f7fced9c50386ca2a78df2261b78e0bef1d636f",
       "width": 480,
-      "height": 292,
+      "height": 272,
       "elements": [
         "manualAuthorName",
         "applyManualAuthor"
@@ -161,9 +193,9 @@
     },
     {
       "file": "message-details.png",
-      "sha256": "f662871f75e5ea4da72303b6b839086b38cb3b3927ed6117298ce1df61469cae",
+      "sha256": "b3137c9f41c4f0b5eaab7549ee2df970cc0cb80852788ad743750261ccac9dbe",
       "width": 840,
-      "height": 762,
+      "height": 742,
       "elements": [
         "messageAuthor",
         "fullText",
@@ -172,41 +204,60 @@
     },
     {
       "file": "excel-parameters.png",
-      "sha256": "6051bc11552ce33fc397a996d8c0fb27fb236baf276d85af61b889ec22fbd1e4",
+      "sha256": "13edf5f01b5f4aba8c62d0a520c8a7737f738fc61b35b24a9ac4789f84aa73b3",
       "width": 660,
-      "height": 402,
+      "height": 382,
       "elements": [
         "reportPeriodEnabled"
       ]
     },
     {
       "file": "refresh-period.png",
-      "sha256": "f9512a9033ccfc2921dd5ebe5cc3ea087d5239c9d2bfe30fe4da9b2f1f75b2a6",
+      "sha256": "ad6cce88c37404e1f500d8ba5478ebff088c1bb68af9dfa8a5671499bf9a6dce",
       "width": 700,
-      "height": 442,
+      "height": 420,
       "elements": [
         "messageDateFrom",
         "startMessageRefresh"
       ]
     },
     {
-      "file": "refresh-partial.png",
-      "sha256": "20bdeaa7fd8658ec7e8a30417e6563410e3804ce87a6315d4fb08cd7f41fa13e",
+      "file": "refresh-success.png",
+      "sha256": "3230684b53bce5382f88e1e79c978fad2a636a4d741d2770fcee49d5d977b732",
       "width": 700,
-      "height": 682,
+      "height": 726,
       "elements": [
-        "refreshResult",
-        "refreshTechnicalToggle"
+        "refreshResult"
       ]
     },
     {
-      "file": "terminal-error.png",
-      "sha256": "4a55b758b6f625eaebd6bf7b7aec1b6de856d88302d058c8d94c9655af888309",
-      "width": 660,
-      "height": 492,
+      "file": "refresh-partial.png",
+      "sha256": "8eda198ad19c04d9c8a40465163743884b1f0ab83fb051747fd976550a38c170",
+      "width": 700,
+      "height": 756,
       "elements": [
-        "directoryCode",
-        "directoryError"
+        "refreshResult",
+        "reportRefreshProblem"
+      ]
+    },
+    {
+      "file": "refresh-error.png",
+      "sha256": "7625ebe1d25bb8caa7fa4c901b67faf8c212504889467c5406cf439806131041",
+      "width": 700,
+      "height": 756,
+      "elements": [
+        "refreshResult",
+        "reportRefreshProblem"
+      ]
+    },
+    {
+      "file": "refresh-cancelled.png",
+      "sha256": "2e4a26fb169d4f8c3269a7e8df38fab9e9d059f9409284f04a35d1f6c2547756",
+      "width": 700,
+      "height": 756,
+      "elements": [
+        "refreshResult",
+        "reportRefreshProblem"
       ]
     }
   ]

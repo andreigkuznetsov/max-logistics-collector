@@ -177,13 +177,10 @@ def make_membership_dialog(parent, controller, on_saved, row, *, transfer=False)
 
 def make_entity_details(parent, directory, kind, row):
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QTextEdit,QDialogButtonBox
-    import json
+    from .directory_history_text import history_lines
     d=QDialog(parent);d.setObjectName('directoryEntityDetails');d.setWindowTitle(TITLES[kind]+' '+row['code']);d.resize(800,540)
     layout=QVBoxLayout(d);text=QTextEdit();text.setReadOnly(True);text.setObjectName('directoryHistory');layout.addWidget(text)
     parts=[TITLES[kind]+': '+row['code']+' - '+row['name'],'Состояние: '+('В архиве' if row.get('archived',False) else 'Действует')]
-    parts.append('История изменений:')
-    for event in directory['operations']:
-        req=event['request']
-        if req.get('code')==row['code'] and req.get('entity_kind','terminal')==kind:
-            parts.append(event['recorded_at']+' · '+event['actor']+' · '+json.dumps(req,ensure_ascii=False))
+    parts.extend(history_lines(event for event in directory['operations']
+        if event['request'].get('code') == row['code'] and event['request'].get('entity_kind') == kind))
     text.setPlainText('\n'.join(parts));buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть');buttons.rejected.connect(d.reject);layout.addWidget(buttons);return d

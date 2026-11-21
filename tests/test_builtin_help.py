@@ -15,11 +15,11 @@ def test_all_agreed_chapters_scenarios_and_real_images():
     cases=[case for section in data['sections'] for case in section['scenarios']]
     assert len(cases)==25
     for case in cases:
-        assert all(case.get(key) for key in ('id','title','start','steps','result','cancel'))
+        assert all(case.get(key) for key in ('id','title','start','steps','result'))
         assert len(case['steps'])>=2
     assert {'catalog-correct','catalog-transfer','catalog-drafts','catalog-archive','catalog-restore'} <= {c['id'] for c in cases}
     media=json.loads((root/'screenshots.json').read_text(encoding='utf8'))
-    assert media['fixture']=='SYNTHETIC-CHAT-V1' and len(media['screens'])==20
+    assert media['fixture']=='SYNTHETIC-CHAT-V1' and len(media['screens'])==25
     declared={s['file']:s for s in media['screens']}
     referenced=set(re.findall(r'src="images/([^"<>]+)"',html))
     assert referenced==declared.keys()
@@ -140,3 +140,90 @@ def test_missing_help_warns_without_changing_main(app,tmp_path,monkeypatch):
         assert window._help_dialog is None
         assert notices and 'Помощь недоступна' in notices[0][1]
     finally:window.close()
+
+def test_all_headings_and_text_blocks_reflow_at_standard_and_narrow_sizes(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtWidgets import QPushButton
+    dialog = make_help_dialog()
+    dialog.show()
+    try:
+        document = dialog.browser.document()
+        expected = document.toPlainText()
+        nodes = []
+        for index in range(dialog.toc.topLevelItemCount()):
+            chapter = dialog.toc.topLevelItem(index)
+            nodes.extend([chapter, *(chapter.child(i) for i in range(chapter.childCount()))])
+        heights = []
+        for width in (dialog.width(), 710, 1100, 710):
+            dialog.resize(width, min(dialog.height(), 640))
+            app.processEvents()
+            layout = document.documentLayout()
+            layout.documentSize()
+            assert document.toPlainText() == expected
+            assert dialog.browser.horizontalScrollBar().maximum() == 0
+            heights.append(layout.documentSize().height())
+            for item in nodes:
+                dialog.toc.setCurrentItem(item)
+                app.processEvents()
+                heading = document.find(item.text(0), QTextCursor(document)).block()
+                while heading.isValid() and heading.text() != item.text(0):
+                    heading = heading.next()
+                assert heading.isValid(), item.text(0)
+                center = layout.blockBoundingRect(heading).center().y()
+                viewport_top = dialog.browser.verticalScrollBar().value()
+                assert viewport_top <= center <= viewport_top + dialog.browser.viewport().height(), item.text(0)
+            block = document.begin()
+            previous = 0
+            while block.isValid():
+                bounds = layout.blockBoundingRect(block)
+                assert bounds.top() >= previous - 1, block.text()
+                if block.text():
+                    assert bounds.height() > 0, block.text()
+                previous = bounds.bottom()
+                block = block.next()
+        assert heights[1] > heights[2]
+        assert heights[1] == heights[3]
+    finally:
+        dialog.close()
+
+def test_each_illustration_opens_from_the_visible_document(app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+    dialog = make_help_dialog()
+    dialog.show()
+    app.processEvents()
+    browser = dialog.browser
+    document = browser.document()
+    links = []
+    block = document.begin()
+    while block.isValid():
+        iterator = block.begin()
+        while not iterator.atEnd():
+            fragment = iterator.fragment()
+            fmt = fragment.charFormat()
+            if fmt.isImageFormat():
+                links.append((fragment.position(), fmt.anchorHref()))
+            iterator += 1
+        block = block.next()
+    try:
+        assert len(links) == 25
+        for position, link in links:
+            cursor = QTextCursor(document)
+            cursor.setPosition(position)
+            browser.setTextCursor(cursor)
+            browser.ensureCursorVisible()
+            app.processEvents()
+            corner = browser.cursorRect(cursor)
+            # The cursor is at the left edge of the linked image.
+            point = QPoint(corner.x()+12, max(3, corner.center().y()))
+            assert browser.anchorAt(point).endswith(link), link
+            QTest.mouseClick(browser.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            app.processEvents()
+            viewer = dialog.image_dialog
+            assert viewer is not None and viewer.isVisible(), link
+            QTest.keyClick(viewer, Qt.Key.Key_Escape)
+            assert not viewer.isVisible()
+    finally:
+        dialog.close()
