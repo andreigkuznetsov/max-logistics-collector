@@ -131,7 +131,7 @@ def test_author_failure_preserves_message_then_quote_is_independent(setup):
         keys=collect(adapter,store,run);key=next(k for k in keys if k.source_message_id=='REPLY')
         record=store.get_message(key);before=record.current_version
         result=ReplyAuthorResolver(adapter).resolve(key,before.text)
-        assert result.author is None and 'author_read' in result.unknown_reason
+        assert result.author is None and result.unknown_reason == 'reply_name_absent'
         assert store.get_message(key).current_version==before
         assert adapter.page.evaluate('window.replyInputs')==1 and adapter.page.evaluate('window.closeInputs')==1
         relation=confirm_relation(adapter,key,before.text,guard=lambda:None)

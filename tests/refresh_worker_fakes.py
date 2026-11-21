@@ -52,6 +52,10 @@ def scenario(settings,period,cancel,deadline,trace,checkpoint):
         finally:
             with trace.span('phase','driver_stop'):
                 raise RuntimeError('SECONDARY_SECRET')
+    if mode == 'support_native_input_unconfirmed':
+        from max_logistics_collector.ui_recovery import UIUnsafe
+        with trace.span('phase','author_enrichment'):
+            raise UIUnsafe('copy_native_input_state_unconfirmed')
     if mode == 'support_author_failure':
         with trace.span('phase','period_reading'):
             with trace.span('phase','author_enrichment'):

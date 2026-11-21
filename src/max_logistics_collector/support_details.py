@@ -1,5 +1,6 @@
 """Strict projection for technical diagnostics at capture and export boundaries."""
 from datetime import datetime
+import math
 from pathlib import PureWindowsPath
 
 STAGES = frozenset("""
@@ -10,6 +11,7 @@ history_transition_wait browser_close driver_stop supervisor_admission superviso
 """.split())
 REASONS = frozenset("""
 cancelled browser_call_stalled reading_not_advancing refresh_deadline diagnostic_timeout
+copy_native_input_state_unconfirmed native_input_completion_unconfirmed native_input_evidence_unavailable
 authorization_required browser_worker_interrupted browser_executable_missing copy_limit
 time_limit scroll_limit unique_limit unknown_card history_item_gap window_overlap_missing
 window_overlap_changed window_overlap_reordered window_overlap_ambiguous history_loading_not_finished
@@ -29,7 +31,7 @@ MemoryError SystemExit GeneratorExit Error TargetClosedError UIUnsafe UIExhauste
 AuthRequired UIAuthenticationRequired StorageError ValidationError DiagnosticStop OperationalError
 IntegrityError DatabaseError RefreshCancelled UIFieldUnavailable ExperimentError StorageBusyError
 DatabaseNotFoundError UnsupportedSchemaError RunNotFoundError RunStateError ScopeMismatchError
-IdempotencyConflictError UnsupportedObservationError StaleObservationError
+IdempotencyConflictError UnsupportedObservationError StaleObservationError HistoryGap
 """.split())
 MODULES = frozenset("""
 message_refresh refresh_process refresh_sources refresh_diagnostic observed_history diagnostic_result_io
@@ -104,6 +106,10 @@ def interval(value):
     return None
 
 
+def duration(value):
+    return round(float(value),3) if type(value) in (int,float) and math.isfinite(value) and 0<=value<7*24*3600 else None
+
+
 def safe_attempt(value):
     stage = enum(value.get('stage'), STAGES)
     reason = enum(value.get('reason'), REASONS | EXCEPTIONS)
@@ -112,6 +118,8 @@ def safe_attempt(value):
             'recovery_scheduled': value.get('recovery_scheduled') is True,
             'worker_reaped': value.get('worker_reaped') is True,
             'exception': safe_exception(value.get('exception'), 'worker_no_exception_packet')}
+    item['elapsed_s']=duration(value.get('elapsed_s'))
+    item['elapsed_s_unavailable']=None if item['elapsed_s'] is not None else 'not_recorded'
     for key in ('number', 'checkpoint_before', 'checkpoint_after',
                 'committed_observations', 'traversed', 'worker_exitcode', 'telemetry_gaps'):
         item[key] = natural(value.get(key), signed=key == 'worker_exitcode')
@@ -121,7 +129,7 @@ def safe_attempt(value):
 def project(value, result):
     legacy = 'diagnostic_version' not in value
     missing = 'legacy_record' if legacy else 'not_recorded'
-    result['diagnostic_version'] = 2
+    result['diagnostic_version'] = 3
     bounds = interval(value.get('requested_period'))
     result['requested_period'] = bounds
     zone = value.get('requested_timezone')
@@ -156,9 +164,23 @@ def project(value, result):
     for key in ('confirmed_bounds', 'requested_period', 'requested_timezone',
                 'attempts', 'stop_stage', 'stop_reason'):
         field = key+'_unavailable'
-        if value.get(field) == 'legacy_record' and (
+        if value.get(field) in ('legacy_record','not_recorded') and (
                 result[field] is not None or key == 'confirmed_bounds' and not checked):
-            result[field] = 'legacy_record'
+            result[field] = value[field]
     if not result['stop_reason'] and value.get('stop_reason_unavailable') == 'reason_not_allowlisted':
         result['stop_reason_unavailable'] = 'reason_not_allowlisted'
     return result
+
+
+def failure_context(result, attempts):
+    """Same final worker phase for UI and export, only for its matching read stop.
+
+    A later save/finish/backup failure takes precedence over an earlier worker.
+    No arbitrary browser text or unknown phase becomes a user-facing reason.
+    """
+    final = attempts[-1] if attempts else {}
+    if result.stop_stage == 'read' and final.get('reason') == result.stop_reason:
+        stage = enum(final.get('stage'), STAGES) or 'supervisor'
+        error = result.exception or final.get('exception') or {'type_unavailable': 'worker_no_exception_packet'}
+        return stage, safe_exception(error)
+    return result.stop_stage, result.exception

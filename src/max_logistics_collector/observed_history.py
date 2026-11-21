@@ -27,10 +27,26 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const spacer=n=>n.matches('div.spacer')&&n.children.length===0&&!n.textContent.trim()&&
         n.parentElement===items.at(-1)&&n===n.parentElement.lastElementChild&&
         n.previousElementSibling?.matches('.block')&&n.previousElementSibling.querySelectorAll('.messageWrapper').length===1;
-      const unread=n=>n.matches('div.unreadSeparator')&&n.children.length===0&&
-        n.textContent.trim()==='Новые сообщения'&&n.parentElement?.matches('.item')&&
-        n.parentElement.parentElement===sequence&&n.nextElementSibling?.matches('.block')&&
-        n.nextElementSibling.querySelectorAll('.messageWrapper').length===1;
+      const unread=n=>{
+        if(!n.matches('div.unreadSeparator')||n.children.length!==0||
+           n.textContent.trim()!=='Новые сообщения'||!n.parentElement?.matches('.item')||
+           n.parentElement.parentElement!==sequence)return false;
+        const next=n.nextElementSibling;
+        // Previously observed form: the marker directly precedes its block.
+        if(next?.matches('.block')&&next.querySelectorAll('.messageWrapper').length===1)return true;
+        // Run111: first unread marker, one day capsule, then one ordinary card.
+        // Do not skip arbitrary neighbours or recursively search for a block.
+        const item=n.parentElement,day=next,block=day?.nextElementSibling;
+        return n.matches('.unreadSeparator--first')&&item.matches('div.item')&&
+          item.children.length===3&&item.firstElementChild===n&&
+          day?.matches('div.capsuleSeparator')&&day.children.length===1&&
+          ![...day.childNodes].some(x=>x.nodeType===3&&x.textContent.trim())&&
+          day.firstElementChild.matches('span.capsule')&&day.firstElementChild.matches(c.day)&&
+          day.firstElementChild.children.length===0&&!!day.firstElementChild.textContent.trim()&&
+          block?.matches('div.block[role="listitem"]')&&block.children.length===1&&
+          block.firstElementChild.matches('.messageWrapper')&&
+          block.querySelectorAll('.messageWrapper').length===1&&block.querySelectorAll(c.message).length===1;
+      };
       const aux=n=>spacer(n)||unread(n)||((n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
         !n.querySelector('.messageWrapper,'+c.day+',.bubbleContent,img,video,audio'));
       const branch=n=>isData(n)||aux(n)||(!n.matches('.spacer')&&
@@ -184,7 +200,8 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     original_period=adapter.period
     missing=object()
     hook_names=('period_evidence','window_facts','window_selection','observation_author_needed',
-        'window_observer','window_validator','window_committer','before_window','identity_observer')
+        'window_observer','window_validator','window_committer','before_window','identity_observer',
+        'prepare_window_commit','emit_window_commits')
     previous_hooks={name:getattr(adapter,name,missing) for name in hook_names}
     adapter.period=RequestedPeriod('1970-01-01T00:00:00Z','2100-01-01T00:00:00Z')
     adapter.period_evidence=True
@@ -283,6 +300,15 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         if complete:
             completed[0]=True
             return 'observed_period_complete'
+    def prepare_commit(timeline,facts):
+        # Native copy/hover can move the viewport away from the prepared UI end.
+        # Restore only an end actually observed at this window's start. The same
+        # node/text/structure/identity checks still run AFTER this UI input;
+        # a redraw, loader, hidden tail or unexpected item cannot commit proof.
+        if getattr(adapter,'latest_prepared',False) and facts['terminal']:
+            adapter._scroll(timeline,newest=True)
+    adapter.prepare_window_commit=prepare_commit
+    adapter.emit_window_commits=True
     adapter.window_observer=window
     adapter.window_validator=lambda timeline,nodes,text,facts:window_facts(timeline,adapter.contract,nodes=nodes,text=text,expected=facts)
     adapter.window_committer=commit
@@ -315,13 +341,16 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     adapter.identity_observer=identity
     try:
         record(dict(stage='observed_start',facts={k:v for k,v in window_facts(adapter._timeline(),adapter.contract).items() if k!='control_markup'}))
+        from .max_browser import WindowValidated
         for observation in adapter.read_pass(1,prepare_newest=False):
             while pending:yield pending.pop(0)
+            if isinstance(observation,WindowValidated):continue
             local=datetime.fromisoformat(observation.message_time.value)
             moment=local.replace(tzinfo=adapter.offset).astimezone(UTC)
             if wanted.requested_from<=moment<wanted.requested_to:
-                position=dict(key=observation.key.source_message_id,instant=moment.isoformat())
-                yield Batch((observation,),checkpoint=dict(position=position,proof=proof.snapshot()))
+                # Saving a card is not validation of its containing window.
+                # Only commit() publishes a resumable proof/position pair.
+                yield Batch((observation,))
         while pending:yield pending.pop(0)
         if completed[0]:yield Batch(checked=((wanted.requested_from,wanted.requested_to),))
         else:raise DiagnosticStop('period_boundary_not_observed')

@@ -11,6 +11,11 @@ MAX_HISTORY_HELP='Проверяется доступная через инте�
 
 
 def stop_text(result):
+    if result.stop_reason in ('UIUnsafe', 'copy_native_input_state_unconfirmed',
+                              'native_input_completion_unconfirmed', 'native_input_evidence_unavailable'):
+        stage = ' при уточнении автора' if result.stop_stage == 'author_enrichment' else ''
+        return ('Не удалось подтвердить безопасность действия в MAX' + stage +
+                '. Автоматический повтор не выполнялся; прочитанные сообщения сохранены.')
     return {
         'unsupported_quote_structure':'Не удалось прочитать структуру цитаты в сообщении.',
         'unsupported_media_structure':'Не удалось прочитать структуру вложения.',
@@ -25,6 +30,7 @@ def stop_text(result):
         'scroll_limit':'Достигнут предел прокруток.',
         'copy_limit':'Достигнут предел копирования ссылок.',
         'unique_limit':'Достигнут предел сообщений.',
+        'unknown_history_item':'В истории MAX найден нераспознанный элемент. Чтение остановлено, чтобы не пропустить сообщение.',
         'history_item_gap':'Не подтверждена непрерывность истории.',
         'window_overlap_missing':'Не подтверждено перекрытие участков истории.',
         'period_boundary_not_observed':'Не достигнута подтверждённая граница периода.',

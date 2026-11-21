@@ -43,7 +43,7 @@ def outcome(error):
         return dict(auth=False,retryable=False,code='browser_executable_missing')
     retryable=(kind in ('TimeoutError','TargetClosedError') or text=='history_traversal_progress_unconfirmed') and not auth
     # Only static contract codes cross IPC; never Playwright's raw error text.
-    codes={'time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
+    codes={'copy_native_input_state_unconfirmed','native_input_completion_unconfirmed','native_input_evidence_unavailable','time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
         'history_item_gap','window_overlap_missing','window_overlap_changed','window_overlap_reordered',
         'window_overlap_ambiguous','history_loading_not_finished','window_changed_during_reading',
         'unknown_history_item','duplicate_identity_in_window','message_order_unconfirmed',
@@ -291,6 +291,8 @@ def supervised_open(source,period,cancel,progress):
                 source.notice='Истекло время обновления. Прочитанные сообщения сохранены; полнота периода не подтверждена.'
                 yield Batch(errors=(source.notice,));return
             attempt+=1
+            attempt_started=time.monotonic()
+            last_reported_phase=None
             settings['directory']=str(directory/('browser-'+str(attempt).zfill(2)))
             go=ctx.Event();stop=ctx.Event();ready=ctx.Event()
             buffer=ctx.RawArray('B',8*1024*1024);length=ctx.RawValue('I',0);crc=ctx.RawValue('I',0)
@@ -328,6 +330,15 @@ def supervised_open(source,period,cancel,progress):
                     if cancel.is_set():raise RefreshCancelled()
                     now=time.monotonic();collector.poll()
                     known_outcome=collector.outcome or collector.capture_outcome
+                    phase=_attempt_phase(collector,None)
+                    if phase!=last_reported_phase:
+                        last_reported_phase=phase
+                        labels=dict(driver_start='Запуск браузера MAX',browser_launch='Запуск браузера MAX',
+                            navigation='Открытие MAX',readiness_wait='Ожидание истории MAX',
+                            chat_selection='Проверка выбранного чата',seek_latest='Переход к последним сообщениям',
+                            checkpoint_return='Возврат к подтверждённой позиции',author_enrichment='Уточнение авторов',
+                            browser_close='Завершение чтения MAX',driver_stop='Завершение чтения MAX')
+                        progress(dict(stage=labels.get(phase,'Чтение и проверка истории'),counts={}))
                     if known_outcome is not None and known_outcome.get('state',{}).get('auth_detected'):
                         reason='authorization_required';break
                     if collector.last_state is not None and collector.last_state.get('state',{}).get('auth_detected'):
@@ -408,6 +419,7 @@ def supervised_open(source,period,cancel,progress):
                 if attempts is not None:
                     attempt_record=dict(number=attempt,stage=phase,reason=reason or (
                         'completed' if done is not None else 'operation_exception' if supervisor_error else 'stream_closed'),
+                        elapsed_s=time.monotonic()-attempt_started,
                         checkpoint_before=initial_generation,checkpoint_after=counter.generation,
                         committed_observations=committed_observations,traversed=collector.traversal_count,
                         worker_exitcode=process.exitcode,worker_reaped=process.pid is None or not process.is_alive(),
@@ -437,6 +449,11 @@ def supervised_open(source,period,cancel,progress):
                 yield Batch(errors=(source.notice,));return
             if reason=='browser_executable_missing':
                 source.notice='Не найден подготовленный браузер Chromium. Проверьте установку браузера и путь к его кэшу. MAX не прочитан; автоматический перезапуск не выполнялся.'
+                yield Batch(errors=(source.notice,));return
+            if reason in ('UIUnsafe', 'copy_native_input_state_unconfirmed',
+                          'native_input_completion_unconfirmed', 'native_input_evidence_unavailable'):
+                source.notice=('Не удалось подтвердить безопасность действия в MAX. Автоматический повтор не выполнялся. '
+                    'Прочитанные сообщения сохранены; полнота периода не подтверждена.')
                 yield Batch(errors=(source.notice,));return
             if retryable and time.monotonic()<deadline and counter.recover():
                 if attempt_record is not None:

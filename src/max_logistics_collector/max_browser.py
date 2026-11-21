@@ -32,6 +32,11 @@ def parse_offset(value):
 
 
 @dataclass(frozen=True)
+class WindowValidated:
+    """Opt-in stream boundary after all window handles passed atomic validation."""
+
+
+@dataclass(frozen=True)
 class DomContract:
     timeline: str
     message: str
@@ -601,6 +606,20 @@ class BrowserAdapter:
                         raise ExperimentError('menu_trigger_not_unique')
                     if not count:
                         continue  # Controls disappeared after the visibility wait.
+                    # Prepare actionability and pointer position BEFORE entering
+                    # the guarded click API. Native click may otherwise scroll a
+                    # clipped hover-only control out of existence and leave its
+                    # input completion unprovable. Hover failures have sent no
+                    # button input; the SAME operation budget/identity guards apply.
+                    if self.recovery_enabled and buttons.evaluate("""(b,selector)=>{
+                        const root=document.querySelector(selector);
+                        if(!root||!b.isConnected)return true;
+                        const r=b.getBoundingClientRect(),v=root.getBoundingClientRect();
+                        return r.top<Math.max(0,v.top)||r.bottom>Math.min(innerHeight,v.bottom)||
+                               r.left<Math.max(0,v.left)||r.right>Math.min(innerWidth,v.right);
+                    }""",self.contract.timeline):
+                        action('controls_hover', lambda: buttons.hover(timeout=attempt_remaining()))
+                        check_target()
                     # Locator resolves a replacement button inside the SAME card.
                     action('controls_click', lambda: native_trigger(buttons,timeout=attempt_remaining()))
                     ownership_error = interaction.evaluate('state => state.error')
@@ -1057,6 +1076,8 @@ class BrowserAdapter:
                         yield observation
                         if rescan:break
                     if self.window_observer is not None and not rescan:
+                        prepare_commit=getattr(self,'prepare_window_commit',None)
+                        if prepare_commit is not None:prepare_commit(timeline,facts_before)
                         def stable():
                             return timeline.evaluate('''(root,v)=>{
                                 const current=[...root.querySelectorAll(v.selector)];
@@ -1078,6 +1099,10 @@ class BrowserAdapter:
                 if self.window_observer is not None:
                     if not window_stable:
                         rescan=True;quiet=0;continue
+                    if window_value.get('proof_committed',False) and getattr(self,'emit_window_commits',False):
+                        # Let the owner acknowledge this proof before a scroll or
+                        # a second window which may contain no new observations.
+                        yield WindowValidated()
                     if stop is not None:
                         if not isinstance(stop,str) or not stop:raise ExperimentError('invalid_window_stop')
                         self.pass_stops[number]=stop
