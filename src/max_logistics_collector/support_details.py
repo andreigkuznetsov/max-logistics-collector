@@ -31,7 +31,7 @@ MemoryError SystemExit GeneratorExit Error TargetClosedError UIUnsafe UIExhauste
 AuthRequired UIAuthenticationRequired StorageError ValidationError DiagnosticStop OperationalError
 IntegrityError DatabaseError RefreshCancelled UIFieldUnavailable ExperimentError StorageBusyError
 DatabaseNotFoundError UnsupportedSchemaError RunNotFoundError RunStateError ScopeMismatchError
-IdempotencyConflictError UnsupportedObservationError StaleObservationError
+IdempotencyConflictError UnsupportedObservationError StaleObservationError HistoryGap
 """.split())
 MODULES = frozenset("""
 message_refresh refresh_process refresh_sources refresh_diagnostic observed_history diagnostic_result_io

@@ -27,10 +27,26 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const spacer=n=>n.matches('div.spacer')&&n.children.length===0&&!n.textContent.trim()&&
         n.parentElement===items.at(-1)&&n===n.parentElement.lastElementChild&&
         n.previousElementSibling?.matches('.block')&&n.previousElementSibling.querySelectorAll('.messageWrapper').length===1;
-      const unread=n=>n.matches('div.unreadSeparator')&&n.children.length===0&&
-        n.textContent.trim()==='Новые сообщения'&&n.parentElement?.matches('.item')&&
-        n.parentElement.parentElement===sequence&&n.nextElementSibling?.matches('.block')&&
-        n.nextElementSibling.querySelectorAll('.messageWrapper').length===1;
+      const unread=n=>{
+        if(!n.matches('div.unreadSeparator')||n.children.length!==0||
+           n.textContent.trim()!=='Новые сообщения'||!n.parentElement?.matches('.item')||
+           n.parentElement.parentElement!==sequence)return false;
+        const next=n.nextElementSibling;
+        // Previously observed form: the marker directly precedes its block.
+        if(next?.matches('.block')&&next.querySelectorAll('.messageWrapper').length===1)return true;
+        // Run111: first unread marker, one day capsule, then one ordinary card.
+        // Do not skip arbitrary neighbours or recursively search for a block.
+        const item=n.parentElement,day=next,block=day?.nextElementSibling;
+        return n.matches('.unreadSeparator--first')&&item.matches('div.item')&&
+          item.children.length===3&&item.firstElementChild===n&&
+          day?.matches('div.capsuleSeparator')&&day.children.length===1&&
+          ![...day.childNodes].some(x=>x.nodeType===3&&x.textContent.trim())&&
+          day.firstElementChild.matches('span.capsule')&&day.firstElementChild.matches(c.day)&&
+          day.firstElementChild.children.length===0&&!!day.firstElementChild.textContent.trim()&&
+          block?.matches('div.block[role="listitem"]')&&block.children.length===1&&
+          block.firstElementChild.matches('.messageWrapper')&&
+          block.querySelectorAll('.messageWrapper').length===1&&block.querySelectorAll(c.message).length===1;
+      };
       const aux=n=>spacer(n)||unread(n)||((n.matches('.loader,.messageControls')&&!n.textContent.trim())&&
         !n.querySelector('.messageWrapper,'+c.day+',.bubbleContent,img,video,audio'));
       const branch=n=>isData(n)||aux(n)||(!n.matches('.spacer')&&
