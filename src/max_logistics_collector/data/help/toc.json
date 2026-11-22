@@ -198,8 +198,16 @@
       "title": "13. Если возникла проблема",
       "children": [
         {
-          "id": "problem-actions",
-          "title": "Остановиться безопасно и передать диагностику"
+          "id": "problem-refresh-report",
+          "title": "Сохранить отчёт из окна обновления"
+        },
+        {
+          "id": "problem-about-report",
+          "title": "Сохранить отчёт через «О программе»"
+        },
+        {
+          "id": "problem-max-login",
+          "title": "Если приложение просит войти в MAX"
         }
       ]
     },

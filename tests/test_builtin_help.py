@@ -13,10 +13,15 @@ def test_all_agreed_chapters_scenarios_and_real_images():
     assert len(sections)==14
     data=json.loads((root/'content.json').read_text(encoding='utf8'))
     cases=[case for section in data['sections'] for case in section['scenarios']]
-    assert len(cases)==32
+    assert len(cases)==34
     for case in cases:
-        assert all(case.get(key) for key in ('id','title','start','steps','result','trouble'))
-        assert len(case['steps'])>=2
+        assert all(case.get(key) for key in ('id','title'))
+        if case['id'] in {'problem-about-report', 'problem-max-login'}:
+            assert case['paragraphs']
+        else:
+            assert case['start'] and len(case['steps']) >= 2
+            if case['id'] != 'problem-refresh-report':
+                assert case['result'] and case['trouble']
     assert {'catalog-correct','catalog-transfer','catalog-drafts','catalog-archive','catalog-restore'} <= {c['id'] for c in cases}
     media=json.loads((root/'screenshots.json').read_text(encoding='utf8'))
     assert media['fixture']=='SYNTHETIC-CHAT-V1' and len(media['screens'])==27
@@ -256,6 +261,35 @@ def test_each_illustration_opens_from_the_visible_document(app):
             assert not viewer.isVisible()
     finally:
         dialog.close()
+
+def test_problem_report_routes_have_separate_headings_and_search_entries(app):
+    dialog = make_help_dialog()
+    dialog.show()
+    app.processEvents()
+    try:
+        nodes = dialog.toc_items
+        chapter = nodes['chapter-12']
+        routes = {
+            'problem-refresh-report': 'Сохранить отчёт из окна обновления',
+            'problem-about-report': 'Сохранить отчёт через «О программе»',
+            'problem-max-login': 'Если приложение просит войти в MAX',
+        }
+        assert [chapter.child(i).text(0) for i in range(chapter.childCount())] == list(routes.values())
+        for anchor, title in routes.items():
+            dialog.search.setText(title)
+            assert dialog.result.text() == 'Найдено: 1'
+            assert dialog.toc.currentItem() is nodes[anchor]
+            assert not chapter.isHidden()
+            assert all(nodes[key].isHidden() == (key != anchor) for key in routes)
+
+        dialog.search.setText('Передайте сам ZIP-файл в поддержку')
+        assert dialog.result.text() == 'Найдено: 1'
+        assert dialog.toc.currentItem() is nodes['problem-refresh-report']
+        dialog.search.clear()
+        assert all(not nodes[key].isHidden() for key in routes)
+    finally:
+        dialog.close()
+
 
 def test_search_count_parent_scope_and_reset(app):
     from PySide6.QtCore import Qt

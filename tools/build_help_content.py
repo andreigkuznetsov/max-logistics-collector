@@ -38,7 +38,8 @@ def render(data):
         key = anchor(section)
         body.append(f'<h1 id="{key}"><a name="{key}">'+escape(section['title'])+'</a></h1>')
         text.extend([section['title'], ''])
-        paragraph(section['intro'])
+        for intro in section['intro'].split('\n\n'):
+            paragraph(intro)
         entry = dict(id=key, title=section['title'], children=[])
         toc['sections'].append(entry)
         for case in section['scenarios']:
@@ -46,16 +47,25 @@ def render(data):
             entry['children'].append(dict(id=key, title=case['title']))
             body.append(f'<h2 id="{key}"><a name="{key}">'+escape(case['title'])+'</a></h2>')
             text.extend([case['title'], ''])
-            paragraph('Где начать: '+case['start'])
-            body.append('<ol>')
-            for number, step in enumerate(case['steps'], 1):
-                body.append('<li>'+escape(step)+'</li>')
-                text.append(str(number)+') '+step)
-            body.append('</ol>'); text.append('')
-            paragraph('Ожидаемый результат: '+case['result'])
+            if case.get('intro'):
+                paragraph(case['intro'])
+            if case.get('start'):
+                paragraph('Где начать: '+case['start'])
+            if case.get('steps'):
+                body.append('<ol>')
+                for number, step in enumerate(case['steps'], 1):
+                    body.append('<li>'+escape(step)+'</li>')
+                    text.append(str(number)+') '+step)
+                body.append('</ol>')
+                text.append('')
+            for value in case.get('paragraphs', []):
+                paragraph(value)
+            if case.get('result'):
+                paragraph('Ожидаемый результат: '+case['result'])
             if case.get('cancel'):
                 paragraph('Как отменить: '+case['cancel'])
-            paragraph('Если возникла проблема. '+case['trouble'])
+            if case.get('trouble'):
+                paragraph('Если возникла проблема. '+case['trouble'])
             images = ([(case['image'], case.get('caption', case['title']))] if case.get('image') else []) + case.get('extra_images', [])
             for filename, caption in images:
                 if '/' in filename or not filename.endswith('.png'):
