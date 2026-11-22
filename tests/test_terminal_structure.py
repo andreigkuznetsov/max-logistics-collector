@@ -157,3 +157,43 @@ def test_history_value_keeps_v9_period_region_and_division_names():
                  regions={'R':dict(name='Новый округ')},divisions={})
     value = _history_value(state,'terminal','Z99')['periods'][0]
     assert (value['region'],value['division'])==('Старый округ','Старая линия')
+
+
+def test_qt_first_membership_keeps_all_history_and_comparison_omits_catalog(structure_copy,tmp_path):
+    from datetime import date
+    from PySide6.QtWidgets import QApplication,QComboBox,QLineEdit,QPushButton
+    from max_logistics_collector.backup_comparison import differences
+    from max_logistics_collector.directory_editor_desktop import make_membership_dialog
+
+    app=QApplication.instance() or QApplication([])
+    with CorrectionSession(structure_copy) as session:
+        add(session,code='Z99',name='Береговой')
+        copy=session.store.backup_to(tmp_path/'before.sqlite3')
+        dialog=make_membership_dialog(None,session,lambda _:None,row(session,'Z99'))
+        dialog.show();app.processEvents()
+        periods=dialog.findChild(QComboBox,'membershipPeriod')
+        assert periods.count()==1 and periods.currentText()=='Вся история'
+        original=(row(session,'Z99')['periods'][0]['start'],row(session,'Z99')['periods'][0]['end'])
+        for name,value in [('membershipOrganization','region_direct'),('membershipRegion','BY1')]:
+            combo=dialog.findChild(QComboBox,name)
+            index=combo.findData(value)
+            assert index>=0
+            combo.setCurrentIndex(index)
+        dialog.findChild(QLineEdit,'directoryReason').setText('Членство подтверждено документами')
+        dialog.findChild(QPushButton,'saveDirectory').click()
+        assert not dialog.isVisible()
+        terminal=row(session,'Z99')
+        assert membership(terminal,date(1900,1,1))
+        assert (terminal['periods'][0]['start'],terminal['periods'][0]['end'])==original==(None,None)
+        add(session,code='Z98',name='Лесная станция')
+        for mode in ('edit','archive','restore'):
+            session.manage_directory(operation_key=op(),entity_kind='terminal',mode=mode,
+                code='Z98',values=dict(name='Лесная грузовая',country_ref='BY') if mode=='edit' else None,
+                reason='Обновление сведений',expected_revision=session.directory()['revision'])
+        from contextlib import closing
+        import sqlite3
+        with closing(sqlite3.connect(copy.path.as_uri()+'?mode=ro',uri=True)) as previous:
+            compared=differences(session.store._connection,previous,ui_offset='+03:00')
+        assert compared.counts==(0,0,0,0,0)
+        assert 'Береговой' not in compared.report_details
+        assert 'Лесная грузовая' not in compared.report_details

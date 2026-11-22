@@ -127,6 +127,7 @@ def make_help_dialog(parent=None, *, root=None):
             self.factor = 1.0
             layout = QVBoxLayout(self); buttons = QHBoxLayout(); layout.addLayout(buttons)
             self.percent = QLabel(); self.percent.setObjectName('helpImageScale')
+            zoom_buttons = []
             for title, name, action in (
                 ('Уменьшить', 'helpImageZoomOut', lambda: self.zoom(self.factor/1.25)),
                 ('Увеличить', 'helpImageZoomIn', lambda: self.zoom(self.factor*1.25)),
@@ -134,8 +135,10 @@ def make_help_dialog(parent=None, *, root=None):
                 ('100%', 'helpImageActual', lambda: self.zoom(1.0))):
                 button = QPushButton(title); button.setObjectName(name); button.setAutoDefault(False)
                 button.clicked.connect(action); buttons.addWidget(button)
+                zoom_buttons.append(button)
             buttons.addWidget(self.percent); buttons.addStretch()
             self.scroll = QScrollArea(); self.scroll.setObjectName('helpImageScroll')
+            self.scroll.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             self.label = QLabel(); self.label.setObjectName('helpFullImage')
             self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.scroll.setWidget(self.label); layout.addWidget(self.scroll, 1)
@@ -143,7 +146,12 @@ def make_help_dialog(parent=None, *, root=None):
             layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
             available = self.screen().availableGeometry()
             self.resize(min(1180, available.width()-40), min(850, available.height()-60))
-            QTimer.singleShot(0, self.fit)
+            self.setTabOrder(self.scroll, zoom_buttons[0])
+            QTimer.singleShot(0, self.start_viewing)
+
+        def start_viewing(self):
+            self.fit()
+            self.scroll.setFocus(Qt.FocusReason.OtherFocusReason)
 
         def zoom(self, factor):
             limit = min(4.0, (32_000_000 / (self.original.width()*self.original.height()))**0.5)

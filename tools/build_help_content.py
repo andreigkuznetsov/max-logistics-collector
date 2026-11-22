@@ -66,7 +66,7 @@ def render(data):
                 marks = annotations[filename]
                 if marks:
                     paragraph('На изображении — ' + ' '.join(
-                        f"{mark['number']} — {mark['text'].rstrip('.')}." for mark in marks))
+                        f"{mark['number']}. {mark['text'].rstrip('.')}." for mark in marks))
     body.append('</body></html>')
     return '\n'.join(body)+'\n', json.dumps(toc,ensure_ascii=False,indent=2)+'\n', '\n'.join(text).rstrip()+'\n'
 

@@ -205,3 +205,58 @@ def test_backup_and_restore_refuse_invalid_manual_author_timestamp(tmp_path):
             restore.prepare_backup(replace(selected, manifest_sha256=manifest_hash),
                                    attempt, confirm_data_loss=True)
     assert not (control / 'restore-candidates' / sid / attempt / 'ready.json').exists()
+
+
+def test_qt_author_choice_close_keep_and_remove_with_or_without_source(tmp_path):
+    config = chat_fixture()
+    next(m for m in config['messages'] if m['id']=='A1').pop('author',None)
+    workspace = prepare_workspace(tmp_path/'synthetic',config=config)
+    assert main(['--workspace',str(workspace),'--prepare-manual-authors',str(tmp_path/'before.sqlite3')]) == 0
+    app = QApplication.instance() or QApplication([])
+    with CorrectionSession(workspace,ui_offset='+03:00') as session:
+        def entry(key):
+            return next(row for row in session.projection().accepted if row.key[-1]==key)
+        known = entry('CORRECTED').record.current_version.author_name
+        session.set_manual_author(entry('A1'),'Яна Лескова')
+        session.set_manual_author(entry('CORRECTED'),'Илья Соснов')
+        window = make_window(session.projection(),session)
+        window.show()
+        def inspect(key, action, expected, *, has_conflict=False):
+            table = window.tables[0]
+            row = next(i for i in range(table.rowCount())
+                       if table.item(i,0).data(Qt.ItemDataRole.UserRole).key[-1]==key)
+            errors=[]
+            def ready():
+                dialog=app.activeModalWidget()
+                try:
+                    label=dialog.findChild(QLabel,'messageAuthor').text()
+                    assert expected in label
+                    assert ('Автоматически считано:' in label)==has_conflict
+                    options=[button for button in dialog.findChildren(QPushButton) if button.text()==action]
+                    assert len(options)==1,(action,label)
+                    options[0].click()
+                except BaseException as error:
+                    errors.append(error)
+                finally:
+                    if dialog.isVisible():
+                        dialog.reject()
+            QTimer.singleShot(0,ready)
+            window.open_detail(0,row)
+            assert not errors, errors
+        inspect('CORRECTED','Закрыть','Илья Соснов',has_conflict=True)
+        assert entry('CORRECTED').record.manual_author_name=='Илья Соснов'
+        inspect('CORRECTED','Оставить ручное имя','Илья Соснов',has_conflict=True)
+        assert entry('CORRECTED').record.manual_author_name=='Илья Соснов'
+        inspect('CORRECTED','Использовать считанное имя','Илья Соснов',has_conflict=True)
+        assert entry('CORRECTED').record.effective_author_name==known
+        session.set_manual_author(entry('CORRECTED'),known)
+        window.load_projection(session.projection())
+        inspect('CORRECTED','Отменить указание',known)
+        assert entry('CORRECTED').record.manual_author_name is None
+        assert entry('CORRECTED').record.effective_author_name==known
+        inspect('A1','Отменить указание','Яна Лескова')
+        assert entry('A1').record.effective_author_name is None
+        inspect('A1','Закрыть','Автор: не установлен')
+        assert 'Автор неизвестен' in [window.tables[0].item(i,2).text()
+                                      for i in range(window.tables[0].rowCount())]
+        window.close()

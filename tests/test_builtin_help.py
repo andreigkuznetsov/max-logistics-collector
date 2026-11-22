@@ -13,7 +13,7 @@ def test_all_agreed_chapters_scenarios_and_real_images():
     assert len(sections)==14
     data=json.loads((root/'content.json').read_text(encoding='utf8'))
     cases=[case for section in data['sections'] for case in section['scenarios']]
-    assert len(cases)==31
+    assert len(cases)==32
     for case in cases:
         assert all(case.get(key) for key in ('id','title','start','steps','result','trouble'))
         assert len(case['steps'])>=2
@@ -34,6 +34,13 @@ def test_all_agreed_chapters_scenarios_and_real_images():
             x,y,w,h=mark['rect']
             assert w>0 and h>0 and 0<=x<=image['width']-w and 0<=y<=image['height']-h
             assert mark['text']
+            bx,by,bw,bh = mark['badge']
+            assert 0<=bx<=image['width']-bw and 0<=by<=image['height']-bh
+            assert bx+bw<=x or x+w<=bx or by+bh<=y or y+h<=by
+            sx,sy,ex,ey = mark['line']
+            assert (sx==ex or sy==ey) and abs(sx-ex)+abs(sy-ey)<=34
+            assert x<=ex<x+w and y<=ey<y+h
+            assert ex in (x,x+w-1) or ey in (y,y+h-1)
     assert not re.search(r'(?:src|href)="(?:https?:|//|data:)',html,re.I)
     assert not re.search(r'<(?:script|iframe|object)\b',html,re.I)
     assert html.count('На изображении — ')==len(referenced)
@@ -322,3 +329,26 @@ def test_native_maximize_restore_and_fit_when_owner_is_at_screen_edge(app):
     finally:
         dialog.close()
         owner.close()
+
+def test_image_viewer_starts_on_image_then_tab_focuses_zoom_button(app):
+    from PySide6.QtCore import QUrl, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+    dialog = make_help_dialog()
+    dialog.show()
+    try:
+        dialog.activate_link(QUrl('images/refresh-period.png'))
+        viewer = dialog.image_dialog
+        viewer.activateWindow()
+        app.processEvents()
+        assert viewer.focusWidget() is viewer.scroll
+        assert not any(b.isDefault() for b in viewer.findChildren(QPushButton))
+        QTest.keyClick(viewer.scroll, Qt.Key.Key_Tab)
+        button = viewer.findChild(QPushButton,'helpImageZoomOut')
+        assert viewer.focusWidget() is button
+        before = viewer.factor
+        QTest.keyClick(button, Qt.Key.Key_Space)
+        assert viewer.factor < before
+        viewer.close()
+    finally:
+        dialog.close()
