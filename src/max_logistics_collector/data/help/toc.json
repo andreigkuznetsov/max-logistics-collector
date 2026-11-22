@@ -1,0 +1,225 @@
+{
+  "format": 1,
+  "sections": [
+    {
+      "id": "chapter-1",
+      "title": "1. Начало работы",
+      "children": [
+        {
+          "id": "first-collection",
+          "title": "Запустить приложение и обновить сообщения"
+        }
+      ]
+    },
+    {
+      "id": "application-interface",
+      "title": "2. Интерфейс приложения",
+      "children": [
+        {
+          "id": "window-controls",
+          "title": "Кнопки, категории и строка состояния"
+        },
+        {
+          "id": "main-window",
+          "title": "Найти сообщение на вкладке"
+        }
+      ]
+    },
+    {
+      "id": "chapter-2",
+      "title": "3. Вход в MAX",
+      "children": [
+        {
+          "id": "max-login",
+          "title": "Первый и повторный вход"
+        }
+      ]
+    },
+    {
+      "id": "chapter-3",
+      "title": "4. Обновление сообщений",
+      "children": [
+        {
+          "id": "refresh-day",
+          "title": "Прочитать выбранные дни"
+        },
+        {
+          "id": "refresh-edits",
+          "title": "Повторно прочитать день и получить исправления MAX"
+        }
+      ]
+    },
+    {
+      "id": "chapter-4",
+      "title": "5. Результат сбора",
+      "children": [
+        {
+          "id": "refresh-result",
+          "title": "Как читать итог и счётчики"
+        }
+      ]
+    },
+    {
+      "id": "chapter-5",
+      "title": "6. Просмотр сообщения",
+      "children": [
+        {
+          "id": "message-detail",
+          "title": "Посмотреть текст, автора и источник"
+        }
+      ]
+    },
+    {
+      "id": "chapter-6",
+      "title": "7. Исправление номера рейса",
+      "children": [
+        {
+          "id": "flight-correction",
+          "title": "Выбрать подсказку или ввести рейс"
+        }
+      ]
+    },
+    {
+      "id": "chapter-7",
+      "title": "8. Указание автора",
+      "children": [
+        {
+          "id": "author-edit",
+          "title": "Указать новое имя или выбрать подсказку"
+        },
+        {
+          "id": "author-undo",
+          "title": "Снять сохранённое ручное имя"
+        },
+        {
+          "id": "author-conflict",
+          "title": "Что делать, если после обновления появилось другое имя автора"
+        }
+      ]
+    },
+    {
+      "id": "chapter-8",
+      "title": "9. Исключение из статистики",
+      "children": [
+        {
+          "id": "exclude-message",
+          "title": "Исключить и вернуть сообщение"
+        }
+      ]
+    },
+    {
+      "id": "chapter-9",
+      "title": "10. Справочник терминалов и структура организации",
+      "children": [
+        {
+          "id": "catalog-search",
+          "title": "Найти терминал, страну, регион или дивизион"
+        },
+        {
+          "id": "catalog-add",
+          "title": "Добавить терминал"
+        },
+        {
+          "id": "catalog-drafts",
+          "title": "Создать недостающие страну, регион и дивизион"
+        },
+        {
+          "id": "catalog-create-country",
+          "title": "Добавить страну отдельно"
+        },
+        {
+          "id": "catalog-create-region",
+          "title": "Добавить регион отдельно"
+        },
+        {
+          "id": "catalog-create-division",
+          "title": "Добавить дивизион отдельно"
+        },
+        {
+          "id": "catalog-edit",
+          "title": "Исправить название, страну или регион"
+        },
+        {
+          "id": "catalog-correct",
+          "title": "Исправить ошибочную принадлежность за прежний период"
+        },
+        {
+          "id": "catalog-transfer",
+          "title": "Перевести терминал с новой даты"
+        },
+        {
+          "id": "catalog-history",
+          "title": "Проверить историю терминала"
+        },
+        {
+          "id": "catalog-archive",
+          "title": "Архивировать запись"
+        },
+        {
+          "id": "catalog-restore",
+          "title": "Восстановить запись из архива"
+        },
+        {
+          "id": "catalog-errors",
+          "title": "Исправить ввод или разобрать ограничение связей"
+        },
+        {
+          "id": "catalog-excel",
+          "title": "Проверить влияние дат на Excel"
+        }
+      ]
+    },
+    {
+      "id": "chapter-10",
+      "title": "11. Excel",
+      "children": [
+        {
+          "id": "excel-export",
+          "title": "Выгрузить весь набор или период рейсов"
+        }
+      ]
+    },
+    {
+      "id": "chapter-11",
+      "title": "12. Резервные копии и восстановление",
+      "children": [
+        {
+          "id": "backup-create",
+          "title": "Получить две проверенные резервные копии"
+        },
+        {
+          "id": "backup-restore",
+          "title": "Сравнить копию и восстановить данные"
+        }
+      ]
+    },
+    {
+      "id": "chapter-12",
+      "title": "13. Если возникла проблема",
+      "children": [
+        {
+          "id": "problem-refresh-report",
+          "title": "Сохранить отчёт из окна обновления"
+        },
+        {
+          "id": "problem-about-report",
+          "title": "Сохранить отчёт через «О программе»"
+        },
+        {
+          "id": "problem-max-login",
+          "title": "Если приложение просит войти в MAX"
+        }
+      ]
+    },
+    {
+      "id": "chapter-13",
+      "title": "14. Обновление приложения и сохранность данных",
+      "children": [
+        {
+          "id": "app-update",
+          "title": "Подготовить безопасное обновление"
+        }
+      ]
+    }
+  ]
+}

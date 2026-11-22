@@ -60,6 +60,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.refresh_busy=False
             self.login_busy=False
             self._reopened_controller=None
+            self._help_dialog=None
             self.last_refresh_result=None
             self.refresh_source=refresh_source
             self.refresh_configuration_error='Источник обновления не настроен. Excel работает по сохранённым данным.'
@@ -90,10 +91,12 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
-            from .support_dialog import export_support
             self.about_button=about_button(self,open_login=self.open_login if controller else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
-                open_support=(lambda dialog: export_support(dialog,controller.workspace,busy=self.refresh_busy)) if controller else None)
-            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.about_button)))
+                open_support=self.export_support if controller else None)
+            self.help_button=QPushButton('Помощь');self.help_button.setObjectName('openHelp')
+            self.help_button.clicked.connect(self.open_help)
+            shortcut=QShortcut(QKeySequence('F1'),self);shortcut.activated.connect(self.open_help)
+            heading.addWidget(header_actions((self.refresh_button,self.catalog_button,self.export_button,self.help_button,self.about_button)))
             layout.addLayout(heading)
             self.directory_snapshot=directory or (controller.directory() if controller else dict(entries=(),countries=(),regions={},divisions={},operations=()))
             self.catalog_button.clicked.connect(self.open_catalog)
@@ -356,6 +359,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             layout.addWidget(text, 1)
             history = QTextEdit(); history.setObjectName('decisionHistory'); history.setReadOnly(True)
             history.setPlainText(history_text(entry)); history.setMaximumHeight(165)
+            layout.addWidget(QLabel('История ручных решений'))
             layout.addWidget(history)
             link = QLineEdit(entry.link)
             link.setObjectName('sourceLink')
@@ -388,6 +392,18 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             close.rejected.connect(dialog.reject)
             layout.addWidget(close)
             dialog.exec()
+
+        def open_help(self):
+            from .help_dialog import make_help_dialog,HelpContentError
+            from PySide6.QtWidgets import QMessageBox
+            try:
+                if self._help_dialog is None:
+                    self._help_dialog=make_help_dialog(self)
+                self._help_dialog.show();self._help_dialog.raise_();self._help_dialog.activateWindow()
+            except (HelpContentError,OSError,UnicodeError):
+                QMessageBox.warning(self,'Помощь недоступна',
+                    'Локальные материалы помощи отсутствуют или повреждены. '
+                    'Установите полный комплект приложения или обратитесь в сопровождение.')
 
         def refresh_runs(self):
             return getattr(self.refresh_snapshot(),'collection_runs',())
@@ -500,6 +516,11 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 self.login_busy=False
                 self.refresh_button.setEnabled(not self.refresh_busy and not controller.closed)
 
+        def export_support(self, parent):
+            if controller is not None:
+                from .support_dialog import export_support
+                export_support(parent, controller.workspace, busy=self.refresh_busy)
+
         def open_refresh(self):
             if self.refresh_busy or self.login_busy:return
             from .refresh_dialog import request_dialog
@@ -511,7 +532,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 period=dialog.period;source=self.refresh_source
                 offset=controller.ui_offset
                 self.launch_refresh(lambda cancel,progress:execute(workspace,source,period,mode='selected',cancel=cancel,progress=progress,ui_offset=offset),dialog=dialog)
-            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start,can_start=controller is not None)
+            dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_start=start,can_start=controller is not None,on_report=self.export_support if controller else None)
             self.refresh_maintenance(dialog,snapshot)
             dialog.exec()
 
@@ -521,7 +542,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             if dialog is None:
                 from .refresh_dialog import request_dialog
                 snapshot=self.refresh_snapshot()
-                dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup)
+                dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_report=self.export_support)
             workspace=controller.workspace;offset=controller.ui_offset
             controller.close()
             self.refresh_busy=True

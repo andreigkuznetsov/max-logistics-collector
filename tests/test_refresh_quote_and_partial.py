@@ -230,25 +230,30 @@ def test_partial_result_compact_current_counts_and_distinct_technical_detail():
     assert 'Raw synthetic technical detail' in technical_lines(r)
 
 
-def test_native_partial_disclosure_help_and_reopen_reset(tmp_path,monkeypatch):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication,QPushButton,QPlainTextEdit,QMessageBox
-    from PySide6.QtTest import QTest
+@pytest.mark.parametrize('status,enabled',[('success',False),('incomplete',True),('error',True),('cancelled',True)])
+def test_refresh_problem_report_enabled_only_after_unsuccessful_result(status,enabled,monkeypatch):
+    from dataclasses import replace
+    from PySide6.QtWidgets import QApplication,QPushButton,QMessageBox
     from max_logistics_collector.refresh_dialog import request_dialog
     from tests.test_message_refresh import Script
-    app=QApplication.instance() or QApplication([]);r=partial()
-    d=request_dialog(None,(),Script([]));d.show();app.processEvents();d.begin(Event());d.finish(r,(),None);app.processEvents()
-    details=d.findChild(QPlainTextEdit,'refreshTechnicalDetails');toggle=d.findChild(QPushButton,'refreshTechnicalToggle')
-    assert toggle.isVisible() and not details.isVisible()
-    QTest.mouseClick(toggle,Qt.MouseButton.LeftButton);assert details.isVisible() and 'unsupported_quote_structure' in details.toPlainText()
-    QTest.mouseClick(toggle,Qt.MouseButton.LeftButton);assert not details.isVisible()
-    help_seen=[];monkeypatch.setattr(QMessageBox,'information',lambda *args:help_seen.append(args[2]))
-    d.findChild(QPushButton,'refreshCoverageHelp').click();assert help_seen==[MAX_HISTORY_HELP]
-    d.begin(Event());assert not toggle.isVisible() and not details.isVisible();d.finish(r,(),None);d.reject()
-    d=request_dialog(None,(),Script([]));d.show();app.processEvents()
-    assert not d.findChild(QPlainTextEdit,'refreshResult').isVisible()
-    assert not d.findChild(QPushButton,'refreshTechnicalToggle').isVisible()
-    d.reject();app.processEvents()
+    app=QApplication.instance() or QApplication([])
+    calls=[]
+    d=request_dialog(None,(),Script([]),on_report=calls.append)
+    button=d.findChild(QPushButton,'reportRefreshProblem')
+    d.show();app.processEvents()
+    assert button.isVisible() and not button.isEnabled()
+    button.click();assert not calls
+    d.begin(Event());assert not button.isEnabled()
+    d.finish(replace(partial(),status=status),(),None)
+    assert button.isEnabled() is enabled
+    button.click();assert calls==([d] if enabled else [])
+    help_seen=[]
+    monkeypatch.setattr(QMessageBox,'information',lambda *args:help_seen.append(args[2]))
+    d.findChild(QPushButton,'refreshCoverageHelp').click()
+    assert help_seen==[MAX_HISTORY_HELP]
+    d.begin(Event());assert not button.isEnabled()
+    d.finish(partial(),(),None);d.reject();app.processEvents()
+
 
 @pytest.mark.parametrize('variant',['valid','no_own_text','caption','wrong_author','pending_image','extra_child','two_images','no_own_text_pending'])
 def test_quoted_image_preview_is_not_own_body_or_author(page,variant):

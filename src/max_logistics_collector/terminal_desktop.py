@@ -145,22 +145,19 @@ def make_add_dialog(parent,controller,on_saved,*,codes=(),source_entry=None):
 
 def make_terminal_details(parent,row):
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QTextEdit,QDialogButtonBox
-    import json
+    from .directory_history_text import history_lines, period_label, terminal_events
     d=QDialog(parent);d.setObjectName('terminalDetails');d.setWindowTitle('Терминал '+row['code']);d.resize(820,560)
     layout=QVBoxLayout(d);text=QTextEdit();text.setObjectName('terminalDetailsText');text.setReadOnly(True);layout.addWidget(text)
-    parts=[row['code']+' - '+row['name'],'Страна: '+country_title(dict(name=row['country'] or 'не указана',code=row.get('country_code'))),'Источник: '+row['source'],'Регион: '+str(row['region'] or '-'),'Дивизион: '+str(row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '-')),'Применимость принадлежности:']
+    parts=[row['code']+' - '+row['name'],'Страна: '+country_title(dict(name=row['country'] or 'не указана',code=row.get('country_code'))),'Регион: '+str(row['region'] or '-'),'Дивизион: '+str(row['division'] or ('Без дивизиона' if row['organization_state']=='region_direct' else '-')),'Применимость принадлежности:']
+    from .storage.structure import _period_country
     for p in row.get('periods',[]):
-        bounds=('Вся история' if p['start'] is None else 'С '+p['start'])+(' до '+p['end']+' (не включая)' if p['end'] else '')
-        from .storage.structure import _period_country
-        parts.append(bounds+': '+{'unknown':'Принадлежность не определена','region_direct':'Регион напрямую, без дивизиона','division':'Через дивизион'}[p['organization_state']]+'; страна '+str(_period_country(row,p) or '-')+'; регион '+str(p['region_code'] or '-')+'; дивизион '+str(p['division_code'] or '-'))
-    if row.get('legacy_effective_from'):parts.append('Прежняя дата v9 (сохранена как метаданные, не ограничивает первую принадлежность): '+row['legacy_effective_from'])
-    legacy=row.get('legacy_basis')
-    if legacy:
-        event=legacy['operation']
-        parts.append('Историческое основание прежней карточки: импорт '+str(legacy['source_import_id'])+'; имена и связи закреплены по этой версии. Новые изменения проходят текущие проверки.')
-        parts.append('Прежнее добавление: '+event['recorded_at']+' · '+event['actor']+' · '+json.dumps(event['request'],ensure_ascii=False))
-    parts.append('Техническая история:')
-    for event in row.get('history',[]):parts.append(event['recorded_at']+' · '+event['actor']+' · '+event['request']['kind']+' · '+json.dumps(event['request'],ensure_ascii=False))
+        bounds = period_label(p['start'], p['end'])
+        assignment = {'unknown':'Принадлежность не определена',
+                      'region_direct':'Регион напрямую, без дивизиона',
+                      'division':'Через дивизион'}[p['organization_state']]
+        names = ', '.join(str(value) for value in (_period_country(row,p), p['region_code'], p['division_code']) if value)
+        parts.append(bounds+': '+assignment+(' — '+names if names else ''))
+    parts.extend(history_lines(terminal_events(row)))
     text.setPlainText('\n'.join(parts));buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);buttons.button(QDialogButtonBox.StandardButton.Close).setText('Закрыть');buttons.rejected.connect(d.reject);layout.addWidget(buttons);return d
 
 

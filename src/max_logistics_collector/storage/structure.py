@@ -284,7 +284,36 @@ def _validate_state(s):
             _assignment(context,country,p['organization_state'],p['region_code'],p['division_code'])
 
 
-def state_at(store,revision=None):
+def _history_value(state, kind, code):
+    if state is None:
+        return None
+    group = {'terminal':'terminals','region':'regions','division':'divisions','country':'countries'}[kind]
+    row = state[group].get(code)
+    if row is None:
+        return None
+
+    def label(group, key, context=state):
+        return context[group].get(key, {}).get('name', key)
+
+    value = dict(name=row['name'], archived=row.get('archived', False))
+    if kind == 'region':
+        value['country'] = label('countries', row.get('country_ref'))
+    if kind == 'division':
+        value['region'] = label('regions', row.get('region_code'))
+    if kind == 'terminal':
+        value['country'] = label('countries', row.get('country_ref'))
+        value['periods'] = []
+        for period in row['periods']:
+            context = _period_context(state, row, period)
+            value['periods'].append(dict(start=period['start'], end=period['end'],
+                country=label('countries', _period_country(row, period), context),
+                region=label('regions', period['region_code'], context),
+                division=label('divisions', period['division_code'], context),
+                organization=period['organization_state']))
+    return value
+
+
+def state_at(store,revision=None,*,display_history=False):
     sql='SELECT * FROM catalog_structure_events'+(' WHERE id<=?' if revision is not None else '')+' ORDER BY id'
     rows=store._connection.execute(sql,() if revision is None else (revision,)).fetchall()
     state=None;events=[]
@@ -300,7 +329,14 @@ def state_at(store,revision=None):
             if _json(after)!=_json(persisted) or _json(receipt)!=_json(json.loads(receipt_raw)):raise ValueError()
         except (ValueError,KeyError,TypeError,AttributeError) as error:
             raise CatalogError('Повреждена история структуры справочника.') from error
-        state=after;events.append(dict(id=oid,operation_key=key,recorded_at=stamp,actor=actor,request=req,receipt=receipt))
+        event = dict(id=oid, operation_key=key, recorded_at=stamp, actor=actor, request=req, receipt=receipt)
+        if display_history and req['kind'] in ('add_terminal','membership','directory_edit'):
+            kind, code = req.get('entity_kind','terminal'), req['code']
+            event['display_change'] = (
+                _history_value(before, kind, code), _history_value(after, kind, code)
+            )
+        state = after
+        events.append(event)
     if state is None:raise CatalogError('Справочник v10 не инициализирован.')
     if revision is not None and (type(revision) is not int or revision!=len(events)):raise CatalogError('Неизвестная версия структуры.')
     return state,events
@@ -372,7 +408,7 @@ def apply_baseline(store,plan,confirmation):
 
 
 def snapshot(store):
-    state,events=state_at(store);entries=[]
+    state,events=state_at(store,display_history=True);entries=[]
     for code,t in sorted(state['terminals'].items()):
         p=t['periods'][-1];context=_period_context(state,t,p)
         r=context['regions'].get(p['region_code']);d=context['divisions'].get(p['division_code']);country=_period_country(t,p);c=state['countries'].get(country)

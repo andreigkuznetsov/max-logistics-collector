@@ -400,3 +400,79 @@ def test_primary_diagnostic_phase_ignores_earlier_handled_exception():
     collector = Collector(channel, deadline)
     collector.poll()
     assert _attempt_phase(collector, collector.outcome) == 'period_reading'
+
+@pytest.mark.parametrize('status',['success','incomplete','error','cancelled'])
+def test_qt_both_report_entries_use_safe_zip_after_reopen(status,tmp_path,monkeypatch):
+    from threading import Event
+    from PySide6.QtWidgets import QApplication,QPushButton,QFileDialog,QMessageBox
+    from max_logistics_collector.about_dialog import make_about_dialog
+    from max_logistics_collector.refresh_dialog import request_dialog
+    from max_logistics_collector.support_dialog import export_support
+    from max_logistics_collector.private_files import private_directory
+
+    app=QApplication.instance() or QApplication([])
+    workspace=tmp_path/'saved';private_directory(workspace)
+    result=RefreshResult(status,P)
+    support.append(workspace,result)
+    notices=[];errors=[];selected=[]
+    monkeypatch.setattr(QFileDialog,'getSaveFileName',lambda *args:(selected[-1],''))
+    monkeypatch.setattr(QMessageBox,'information',lambda *args:notices.append(args[2]))
+    monkeypatch.setattr(QMessageBox,'warning',lambda *args:errors.append(args[2]))
+    def export(dialog):
+        export_support(dialog,workspace)
+
+    def check(button,name):
+        selected.append('')
+        button.click()
+        assert len(notices)==0 and len(errors)==0
+        selected.append(str(tmp_path/'missing'/'report.zip'))
+        button.click()
+        assert len(errors)==1 and not notices
+        output=tmp_path/name
+        selected.append(str(output))
+        button.click()
+        assert notices==['Отчёт сохранён. Передайте этот файл в поддержку\n\n'+str(output)]
+        with ZipFile(output) as archive:
+            assert set(archive.namelist())=={'metadata.json','operations.jsonl','README.txt'}
+            record=json.loads(archive.read('operations.jsonl').splitlines()[-1])
+            assert record['status']==status
+        notices.clear();errors.clear()
+
+    refresh=request_dialog(None,(),None,on_report=export)
+    refresh.begin(Event());refresh.finish(result,(),None)
+    report=refresh.findChild(QPushButton,'reportRefreshProblem')
+    if status=='success':
+        assert not report.isEnabled()
+    else:
+        check(report,'refresh.zip')
+    refresh.reject()
+    # Re-create the dialog without any operation object. The report comes from disk.
+    about=make_about_dialog(None,open_support=export)
+    check(about.findChild(QPushButton,'exportSupportDiagnostics'),'about.zip')
+    about.reject();app.processEvents()
+
+def test_about_export_reads_previous_operation_in_new_process(tmp_path):
+    import subprocess
+    import sys
+    from max_logistics_collector.private_files import private_directory
+
+    workspace = tmp_path/'saved'
+    private_directory(workspace)
+    support.append(workspace, RefreshResult('success', P))
+    output = tmp_path/'after-restart.zip'
+    code = """
+import sys
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPushButton
+from max_logistics_collector.about_dialog import make_about_dialog
+from max_logistics_collector.support_dialog import export_support
+app = QApplication([])
+QFileDialog.getSaveFileName = lambda *args: (sys.argv[2], '')
+notices = []
+QMessageBox.information = lambda *args: notices.append(args[2])
+dialog = make_about_dialog(None, open_support=lambda parent: export_support(parent, sys.argv[1]))
+dialog.findChild(QPushButton, 'exportSupportDiagnostics').click()
+assert len(notices) == 1 and sys.argv[2] in notices[0]
+"""
+    subprocess.run([sys.executable,'-B','-c',code,str(workspace),str(output)],check=True,timeout=25)
+    with ZipFile(output) as archive:
+        assert json.loads(archive.read('operations.jsonl').splitlines()[-1])['status']=='success'

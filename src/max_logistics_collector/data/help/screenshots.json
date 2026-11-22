@@ -1,0 +1,1719 @@
+{
+  "format": 1,
+  "fixture": "SYNTHETIC-CHAT-V1",
+  "method": "Actual PySide6 widgets; QWidget.grab; QPainter target outlines with adjacent numbered badges. Raw captures retained in task evidence.",
+  "base_commit": "74a0f958cce30916ecda602260052e6e99145c5e",
+  "capture_includes_worktree_changes": true,
+  "screens": [
+    {
+      "file": "main-window.png",
+      "sha256": "3a6fba20bad53d7022f7e066d0b8e1b7a5de2e47c6b945d935097d39235df0a0",
+      "width": 1346,
+      "height": 886,
+      "elements": [
+        "search",
+        "acceptedTable"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "search",
+          "text": "Введите часть текста сообщения.",
+          "rect": [
+            53,
+            115,
+            1240,
+            36
+          ],
+          "badge": [
+            1294,
+            115,
+            19,
+            19
+          ],
+          "line": [
+            1293,
+            124,
+            1292,
+            124
+          ]
+        },
+        {
+          "number": 2,
+          "element": "acceptedTable",
+          "text": "Дважды щёлкните по найденной строке или нажмите Enter.",
+          "rect": [
+            56,
+            235,
+            1232,
+            31
+          ],
+          "badge": [
+            172,
+            214,
+            19,
+            19
+          ],
+          "line": [
+            181,
+            233,
+            181,
+            235
+          ]
+        }
+      ]
+    },
+    {
+      "file": "exclude-action.png",
+      "sha256": "2e0726b29a67d818a259a7d9e7d357f8801680e44de69b9928643885587a8edb",
+      "width": 1346,
+      "height": 886,
+      "elements": [
+        "acceptedTable",
+        "excludeFlight"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "acceptedTable",
+          "text": "Выберите сообщение.",
+          "rect": [
+            56,
+            235,
+            1232,
+            31
+          ],
+          "badge": [
+            172,
+            214,
+            19,
+            19
+          ],
+          "line": [
+            181,
+            233,
+            181,
+            235
+          ]
+        },
+        {
+          "number": 2,
+          "element": "excludeFlight",
+          "text": "Откройте форму исключения из статистики.",
+          "rect": [
+            53,
+            779,
+            159,
+            36
+          ],
+          "badge": [
+            14,
+            779,
+            19,
+            19
+          ],
+          "line": [
+            33,
+            788,
+            53,
+            788
+          ]
+        }
+      ]
+    },
+    {
+      "file": "flight-action.png",
+      "sha256": "0493cf97bc1bb9ea12a8ce5fe2117efbb00508956ae83586adb6d8005b2c8236",
+      "width": 1346,
+      "height": 886,
+      "elements": [
+        "clarificationTable",
+        "correctFlight"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "clarificationTable",
+          "text": "Выберите сообщение на вкладке «Требуют уточнения».",
+          "rect": [
+            56,
+            235,
+            1232,
+            31
+          ],
+          "badge": [
+            172,
+            214,
+            19,
+            19
+          ],
+          "line": [
+            181,
+            233,
+            181,
+            235
+          ]
+        },
+        {
+          "number": 2,
+          "element": "correctFlight",
+          "text": "Нажмите «Исправить номер рейса» внизу слева.",
+          "rect": [
+            53,
+            779,
+            151,
+            36
+          ],
+          "badge": [
+            14,
+            779,
+            19,
+            19
+          ],
+          "line": [
+            33,
+            788,
+            53,
+            788
+          ]
+        }
+      ]
+    },
+    {
+      "file": "directory-list.png",
+      "sha256": "af3e23aef8ef2aa686fcde9d89f127ca24350314edd6568dec2bae68010c499c",
+      "width": 1216,
+      "height": 806,
+      "elements": [
+        "directoryKind",
+        "terminalSearch",
+        "showArchived"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryKind",
+          "text": "Выберите вид справочника.",
+          "rect": [
+            44,
+            44,
+            110,
+            36
+          ],
+          "badge": [
+            48,
+            87,
+            19,
+            19
+          ],
+          "line": [
+            57,
+            86,
+            57,
+            79
+          ]
+        },
+        {
+          "number": 2,
+          "element": "terminalSearch",
+          "text": "Найдите запись по коду или названию.",
+          "rect": [
+            160,
+            44,
+            876,
+            36
+          ],
+          "badge": [
+            160,
+            87,
+            19,
+            19
+          ],
+          "line": [
+            169,
+            86,
+            169,
+            79
+          ]
+        },
+        {
+          "number": 3,
+          "element": "showArchived",
+          "text": "Включите для просмотра архивных записей.",
+          "rect": [
+            1042,
+            52,
+            130,
+            20
+          ],
+          "badge": [
+            1183,
+            52,
+            19,
+            19
+          ],
+          "line": [
+            1182,
+            61,
+            1171,
+            61
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-add.png",
+      "sha256": "1abbd36b9ac792f8ea336adbd826241a1fec605d9f71fb451b4af59eb96e5a26",
+      "width": 866,
+      "height": 606,
+      "elements": [
+        "terminalCode",
+        "terminalOrganization",
+        "saveTerminal"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "terminalCode",
+          "text": "Заполните уникальный код.",
+          "rect": [
+            245,
+            44,
+            577,
+            36
+          ],
+          "badge": [
+            224,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            243,
+            53,
+            245,
+            53
+          ]
+        },
+        {
+          "number": 2,
+          "element": "terminalOrganization",
+          "text": "Выберите подтверждённую структуру.",
+          "rect": [
+            245,
+            170,
+            577,
+            36
+          ],
+          "badge": [
+            321,
+            143,
+            19,
+            19
+          ],
+          "line": [
+            330,
+            162,
+            330,
+            170
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveTerminal",
+          "text": "Сохраните терминал и связанные черновики.",
+          "rect": [
+            629,
+            526,
+            127,
+            36
+          ],
+          "badge": [
+            608,
+            526,
+            19,
+            19
+          ],
+          "line": [
+            627,
+            535,
+            629,
+            535
+          ]
+        }
+      ]
+    },
+    {
+      "file": "country-draft.png",
+      "sha256": "da68a05053d5d1b11a4b5082f70feae733a2c8238c930396ab4981c8021f5e6f",
+      "width": 576,
+      "height": 316,
+      "elements": [
+        "entityCode",
+        "saveEntity"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "entityCode",
+          "text": "Укажите две латинские буквы.",
+          "rect": [
+            110,
+            44,
+            422,
+            36
+          ],
+          "badge": [
+            89,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            53,
+            110,
+            53
+          ]
+        },
+        {
+          "number": 2,
+          "element": "saveEntity",
+          "text": "Это черновик до сохранения терминала.",
+          "rect": [
+            331,
+            236,
+            135,
+            36
+          ],
+          "badge": [
+            310,
+            236,
+            19,
+            19
+          ],
+          "line": [
+            329,
+            245,
+            331,
+            245
+          ]
+        }
+      ]
+    },
+    {
+      "file": "region-draft.png",
+      "sha256": "6ab87f5dfb60302af1f7088540772edb6717c204a59d92ade96e6a517cc0bb84",
+      "width": 576,
+      "height": 316,
+      "elements": [
+        "entityCode",
+        "entityParent",
+        "saveEntity"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "entityCode",
+          "text": "Укажите уникальный код.",
+          "rect": [
+            110,
+            44,
+            422,
+            36
+          ],
+          "badge": [
+            89,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            53,
+            110,
+            53
+          ]
+        },
+        {
+          "number": 2,
+          "element": "entityParent",
+          "text": "Выберите страну, к которой относится регион.",
+          "rect": [
+            110,
+            128,
+            422,
+            36
+          ],
+          "badge": [
+            89,
+            144,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            153,
+            110,
+            153
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveEntity",
+          "text": "Это черновик до сохранения терминала.",
+          "rect": [
+            331,
+            236,
+            135,
+            36
+          ],
+          "badge": [
+            310,
+            236,
+            19,
+            19
+          ],
+          "line": [
+            329,
+            245,
+            331,
+            245
+          ]
+        }
+      ]
+    },
+    {
+      "file": "division-draft.png",
+      "sha256": "90bc1ef2148fd8813fcaf0c4d2dcd3fbd82da7c9517f2e84a43a979cfa2df25c",
+      "width": 576,
+      "height": 316,
+      "elements": [
+        "entityCode",
+        "entityParent",
+        "saveEntity"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "entityCode",
+          "text": "Укажите уникальный код.",
+          "rect": [
+            110,
+            44,
+            422,
+            36
+          ],
+          "badge": [
+            89,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            53,
+            110,
+            53
+          ]
+        },
+        {
+          "number": 2,
+          "element": "entityParent",
+          "text": "Выберите регион, в который входит дивизион.",
+          "rect": [
+            110,
+            128,
+            422,
+            36
+          ],
+          "badge": [
+            89,
+            144,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            153,
+            110,
+            153
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveEntity",
+          "text": "Это черновик до сохранения терминала.",
+          "rect": [
+            331,
+            236,
+            135,
+            36
+          ],
+          "badge": [
+            310,
+            236,
+            19,
+            19
+          ],
+          "line": [
+            329,
+            245,
+            331,
+            245
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-edit.png",
+      "sha256": "5960c5fc621199ae267838686f88891c38e98af373b5a5a6ab298901e9dcd968",
+      "width": 686,
+      "height": 426,
+      "elements": [
+        "directoryCode",
+        "directoryName",
+        "directoryReason"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryCode",
+          "text": "Сохранённый код не меняется.",
+          "rect": [
+            110,
+            44,
+            532,
+            36
+          ],
+          "badge": [
+            89,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            53,
+            110,
+            53
+          ]
+        },
+        {
+          "number": 2,
+          "element": "directoryName",
+          "text": "Исправьте название.",
+          "rect": [
+            110,
+            86,
+            532,
+            36
+          ],
+          "badge": [
+            186,
+            129,
+            19,
+            19
+          ],
+          "line": [
+            195,
+            128,
+            195,
+            121
+          ]
+        },
+        {
+          "number": 3,
+          "element": "directoryReason",
+          "text": "Укажите причину изменения.",
+          "rect": [
+            44,
+            259,
+            598,
+            36
+          ],
+          "badge": [
+            252,
+            238,
+            19,
+            19
+          ],
+          "line": [
+            261,
+            257,
+            261,
+            259
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-transfer.png",
+      "sha256": "bbcaec7c2af3c08bbef93673aa65821227a598b864951ca481ea0afed0d83d37",
+      "width": 826,
+      "height": 616,
+      "elements": [
+        "membershipDate",
+        "membershipAfter",
+        "saveDirectory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "membershipDate",
+          "text": "Новая принадлежность действует с этой даты включительно.",
+          "rect": [
+            229,
+            254,
+            553,
+            36
+          ],
+          "badge": [
+            265,
+            291,
+            19,
+            19
+          ],
+          "line": [
+            274,
+            290,
+            274,
+            289
+          ]
+        },
+        {
+          "number": 2,
+          "element": "membershipAfter",
+          "text": "Сверьте новую структуру и дату.",
+          "rect": [
+            44,
+            336,
+            738,
+            33
+          ],
+          "badge": [
+            360,
+            315,
+            19,
+            19
+          ],
+          "line": [
+            369,
+            334,
+            369,
+            336
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveDirectory",
+          "text": "Создайте новый период, сохранив прежний.",
+          "rect": [
+            565,
+            536,
+            151,
+            36
+          ],
+          "badge": [
+            544,
+            536,
+            19,
+            19
+          ],
+          "line": [
+            563,
+            545,
+            565,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-correct.png",
+      "sha256": "72825d89df12564ca1a5080fc12974186925dc70d18d4d82d68218dc21727b2a",
+      "width": 826,
+      "height": 616,
+      "elements": [
+        "membershipPeriod",
+        "membershipAfter",
+        "directoryReason"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "membershipPeriod",
+          "text": "Выберите ошибочный ПРЕЖНИЙ период.",
+          "rect": [
+            185,
+            44,
+            597,
+            36
+          ],
+          "badge": [
+            261,
+            87,
+            19,
+            19
+          ],
+          "line": [
+            270,
+            86,
+            270,
+            79
+          ]
+        },
+        {
+          "number": 2,
+          "element": "membershipAfter",
+          "text": "Исправление сохраняет обе границы периода.",
+          "rect": [
+            44,
+            302,
+            738,
+            42
+          ],
+          "badge": [
+            56,
+            281,
+            19,
+            19
+          ],
+          "line": [
+            65,
+            300,
+            65,
+            302
+          ]
+        },
+        {
+          "number": 3,
+          "element": "directoryReason",
+          "text": "Объясните прежнюю ошибку; это не новый перевод.",
+          "rect": [
+            44,
+            446,
+            738,
+            36
+          ],
+          "badge": [
+            56,
+            425,
+            19,
+            19
+          ],
+          "line": [
+            65,
+            444,
+            65,
+            446
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-history.png",
+      "sha256": "da5da2e1c1ef050d149c81a18976a7746df00572de1c68ad1666cd52714bbf70",
+      "width": 886,
+      "height": 626,
+      "elements": [
+        "terminalDetailsText"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "terminalDetailsText",
+          "text": "Проверьте прежний период и переход с 08.11.2026.",
+          "rect": [
+            44,
+            44,
+            798,
+            496
+          ],
+          "badge": [
+            44,
+            541,
+            19,
+            19
+          ],
+          "line": [
+            53,
+            540,
+            53,
+            539
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-archive.png",
+      "sha256": "0d57b532a70f95a5ae8cf775fcb7023f69218383e6379d4452c7ff187954d372",
+      "width": 666,
+      "height": 356,
+      "elements": [
+        "directoryReason",
+        "saveDirectory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryReason",
+          "text": "Укажите основание.",
+          "rect": [
+            44,
+            187,
+            578,
+            36
+          ],
+          "badge": [
+            56,
+            166,
+            19,
+            19
+          ],
+          "line": [
+            65,
+            185,
+            65,
+            187
+          ]
+        },
+        {
+          "number": 2,
+          "element": "saveDirectory",
+          "text": "Запись будет архивирована, история останется.",
+          "rect": [
+            460,
+            276,
+            96,
+            36
+          ],
+          "badge": [
+            439,
+            276,
+            19,
+            19
+          ],
+          "line": [
+            458,
+            285,
+            460,
+            285
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-restore.png",
+      "sha256": "26fe4a36c89fa12270aeb4f46fdd21a58090cf9982da25022012a40a63f68a59",
+      "width": 666,
+      "height": 356,
+      "elements": [
+        "directoryReason",
+        "saveDirectory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryReason",
+          "text": "Укажите причину восстановления.",
+          "rect": [
+            44,
+            187,
+            578,
+            36
+          ],
+          "badge": [
+            56,
+            166,
+            19,
+            19
+          ],
+          "line": [
+            65,
+            185,
+            65,
+            187
+          ]
+        },
+        {
+          "number": 2,
+          "element": "saveDirectory",
+          "text": "Верните запись в действующие.",
+          "rect": [
+            463,
+            276,
+            93,
+            36
+          ],
+          "badge": [
+            442,
+            276,
+            19,
+            19
+          ],
+          "line": [
+            461,
+            285,
+            463,
+            285
+          ]
+        }
+      ]
+    },
+    {
+      "file": "terminal-error.png",
+      "sha256": "0487d8a8344cdfdad6b57c9bebdf920b95f1d5ac4b5ec393d24b99d4023e6c2d",
+      "width": 686,
+      "height": 426,
+      "elements": [
+        "directoryCode",
+        "directoryError"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryCode",
+          "text": "Проверьте поле «Код *».",
+          "rect": [
+            110,
+            44,
+            532,
+            36
+          ],
+          "badge": [
+            89,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            108,
+            53,
+            110,
+            53
+          ]
+        },
+        {
+          "number": 2,
+          "element": "directoryError",
+          "text": "Исправьте код страны: введите две латинские буквы.",
+          "rect": [
+            44,
+            318,
+            598,
+            22
+          ],
+          "badge": [
+            44,
+            297,
+            19,
+            19
+          ],
+          "line": [
+            53,
+            316,
+            53,
+            318
+          ]
+        }
+      ]
+    },
+    {
+      "file": "directory-dependency.png",
+      "sha256": "6a2c6a386083d1926b420d8a18536caa172b44f7d56ad9fc6da4f0d4e9236688",
+      "width": 666,
+      "height": 356,
+      "elements": [
+        "directoryError"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryError",
+          "text": "В предупреждении перечислены записи, которые используют регион.",
+          "rect": [
+            44,
+            248,
+            578,
+            22
+          ],
+          "badge": [
+            88,
+            227,
+            19,
+            19
+          ],
+          "line": [
+            97,
+            246,
+            97,
+            248
+          ]
+        }
+      ]
+    },
+    {
+      "file": "flight-correction.png",
+      "sha256": "4d24987ef210bb1956e9791412ca77e21570179571f3e64c3cc169da5ab8c2f4",
+      "width": 846,
+      "height": 746,
+      "elements": [
+        "flightNumber",
+        "decisionReason",
+        "confirmDecision"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "flightNumber",
+          "text": "Выберите подсказку или введите полный номер.",
+          "rect": [
+            44,
+            494,
+            758,
+            36
+          ],
+          "badge": [
+            420,
+            473,
+            19,
+            19
+          ],
+          "line": [
+            429,
+            492,
+            429,
+            494
+          ]
+        },
+        {
+          "number": 2,
+          "element": "decisionReason",
+          "text": "Причину подсказки можно изменить.",
+          "rect": [
+            44,
+            580,
+            758,
+            36
+          ],
+          "badge": [
+            316,
+            559,
+            19,
+            19
+          ],
+          "line": [
+            325,
+            578,
+            325,
+            580
+          ]
+        },
+        {
+          "number": 3,
+          "element": "confirmDecision",
+          "text": "Нажмите «Применить».",
+          "rect": [
+            721,
+            666,
+            81,
+            36
+          ],
+          "badge": [
+            721,
+            645,
+            19,
+            19
+          ],
+          "line": [
+            730,
+            664,
+            730,
+            666
+          ]
+        }
+      ]
+    },
+    {
+      "file": "author-suggestions.png",
+      "sha256": "a54ecb4407bbf63d8d03f59c4e6cd34e0527b29e9420443c02d1fbf181eb9d56",
+      "width": 506,
+      "height": 226,
+      "elements": [
+        "manualAuthorName",
+        "authorCompletionList"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "manualAuthorName",
+          "text": "Введите часть имени или фамилии.",
+          "rect": [
+            44,
+            104,
+            418,
+            36
+          ],
+          "badge": [
+            44,
+            83,
+            19,
+            19
+          ],
+          "line": [
+            53,
+            102,
+            53,
+            104
+          ]
+        },
+        {
+          "number": 2,
+          "element": "authorCompletionList",
+          "text": "Выберите подходящее имя в списке.",
+          "rect": [
+            44,
+            138,
+            418,
+            24
+          ],
+          "badge": [
+            44,
+            163,
+            19,
+            19
+          ],
+          "line": [
+            53,
+            162,
+            53,
+            161
+          ]
+        }
+      ]
+    },
+    {
+      "file": "author-edit.png",
+      "sha256": "e6e20b6bed6ffc38710dadae93603f711d6300428e5bf934604abe78d1130529",
+      "width": 506,
+      "height": 226,
+      "elements": [
+        "manualAuthorName",
+        "applyManualAuthor"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "manualAuthorName",
+          "text": "Сверьте подставленное имя.",
+          "rect": [
+            44,
+            104,
+            418,
+            36
+          ],
+          "badge": [
+            44,
+            83,
+            19,
+            19
+          ],
+          "line": [
+            53,
+            102,
+            53,
+            104
+          ]
+        },
+        {
+          "number": 2,
+          "element": "applyManualAuthor",
+          "text": "Нажмите «Применить».",
+          "rect": [
+            381,
+            146,
+            81,
+            36
+          ],
+          "badge": [
+            473,
+            146,
+            19,
+            19
+          ],
+          "line": [
+            472,
+            155,
+            461,
+            155
+          ]
+        }
+      ]
+    },
+    {
+      "file": "author-conflict.png",
+      "sha256": "2040ad518b8e4423249ed317580d6b27e97416db06705e1aeac3877ac8fffe85",
+      "width": 866,
+      "height": 666,
+      "elements": [
+        "messageAuthor",
+        "cancelManualAuthor",
+        "keepManualAuthor"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "messageAuthor",
+          "text": "Сравните указанное и считанное имя.",
+          "rect": [
+            44,
+            66,
+            230,
+            36
+          ],
+          "badge": [
+            228,
+            45,
+            19,
+            19
+          ],
+          "line": [
+            237,
+            64,
+            237,
+            66
+          ]
+        },
+        {
+          "number": 2,
+          "element": "cancelManualAuthor",
+          "text": "Покажите считанное имя.",
+          "rect": [
+            383,
+            66,
+            181,
+            36
+          ],
+          "badge": [
+            383,
+            45,
+            19,
+            19
+          ],
+          "line": [
+            392,
+            64,
+            392,
+            66
+          ]
+        },
+        {
+          "number": 3,
+          "element": "keepManualAuthor",
+          "text": "Сохраните указанное вручную имя.",
+          "rect": [
+            570,
+            66,
+            136,
+            36
+          ],
+          "badge": [
+            707,
+            66,
+            19,
+            19
+          ],
+          "line": [
+            706,
+            75,
+            705,
+            75
+          ]
+        }
+      ]
+    },
+    {
+      "file": "message-details.png",
+      "sha256": "0f3a2ff12f793494c959f82ccfe0438ebbbf0e38d1d957915c58f043cb115a25",
+      "width": 866,
+      "height": 666,
+      "elements": [
+        "messageAuthor",
+        "fullText",
+        "decisionHistory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "messageAuthor",
+          "text": "Сверьте автора.",
+          "rect": [
+            44,
+            66,
+            83,
+            32
+          ],
+          "badge": [
+            128,
+            66,
+            19,
+            19
+          ],
+          "line": [
+            127,
+            75,
+            126,
+            75
+          ]
+        },
+        {
+          "number": 2,
+          "element": "fullText",
+          "text": "Прочитайте текст.",
+          "rect": [
+            44,
+            158,
+            778,
+            145
+          ],
+          "badge": [
+            300,
+            137,
+            19,
+            19
+          ],
+          "line": [
+            309,
+            156,
+            309,
+            158
+          ]
+        },
+        {
+          "number": 3,
+          "element": "decisionHistory",
+          "text": "История ручных решений.",
+          "rect": [
+            44,
+            331,
+            778,
+            165
+          ],
+          "badge": [
+            192,
+            310,
+            19,
+            19
+          ],
+          "line": [
+            201,
+            329,
+            201,
+            331
+          ]
+        }
+      ]
+    },
+    {
+      "file": "excel-parameters.png",
+      "sha256": "0db0e17f8f88cfe25365084a70681d5b576701a050efb68b4e00ca5d15269333",
+      "width": 686,
+      "height": 366,
+      "elements": [
+        "reportPeriodEnabled"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "reportPeriodEnabled",
+          "text": "Включите только для ограничения по дате РЕЙСА.",
+          "rect": [
+            44,
+            44,
+            143,
+            20
+          ],
+          "badge": [
+            188,
+            44,
+            19,
+            19
+          ],
+          "line": [
+            187,
+            53,
+            186,
+            53
+          ]
+        }
+      ]
+    },
+    {
+      "file": "refresh-period.png",
+      "sha256": "af50a4574ab3a49030d65e36d8d45fe09b3a4c4050bf88624651a130f9f07f61",
+      "width": 726,
+      "height": 374,
+      "elements": [
+        "messageDateFrom+messageDateTo",
+        "startMessageRefresh"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "messageDateFrom+messageDateTo",
+          "text": "Укажите даты отправки сообщений в полях «с» и «по».",
+          "rect": [
+            68,
+            76,
+            220,
+            36
+          ],
+          "badge": [
+            289,
+            76,
+            19,
+            19
+          ],
+          "line": [
+            288,
+            85,
+            287,
+            85
+          ]
+        },
+        {
+          "number": 2,
+          "element": "startMessageRefresh",
+          "text": "Проверьте период и нажмите «Обновить».",
+          "rect": [
+            544,
+            294,
+            72,
+            36
+          ],
+          "badge": [
+            523,
+            294,
+            19,
+            19
+          ],
+          "line": [
+            542,
+            303,
+            544,
+            303
+          ]
+        }
+      ]
+    },
+    {
+      "file": "refresh-success.png",
+      "sha256": "c3d90a431ca899e3e0bbd4ab7455230580329688aebff587c7a932cae05cdde7",
+      "width": 726,
+      "height": 710,
+      "elements": [
+        "refreshResult"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            54,
+            232,
+            618,
+            340
+          ],
+          "badge": [
+            174,
+            211,
+            19,
+            19
+          ],
+          "line": [
+            183,
+            230,
+            183,
+            232
+          ]
+        }
+      ]
+    },
+    {
+      "file": "refresh-partial.png",
+      "sha256": "221905b96207f2eadbfce87f84a9323d9524d84611df61e0e30d50d098a25901",
+      "width": 726,
+      "height": 710,
+      "elements": [
+        "refreshResult",
+        "reportRefreshProblem"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            54,
+            232,
+            618,
+            340
+          ],
+          "badge": [
+            174,
+            211,
+            19,
+            19
+          ],
+          "line": [
+            183,
+            230,
+            183,
+            232
+          ]
+        },
+        {
+          "number": 2,
+          "element": "reportRefreshProblem",
+          "text": "Сохраните ZIP для передачи в поддержку.",
+          "rect": [
+            54,
+            578,
+            178,
+            36
+          ],
+          "badge": [
+            233,
+            578,
+            19,
+            19
+          ],
+          "line": [
+            232,
+            587,
+            231,
+            587
+          ]
+        }
+      ]
+    },
+    {
+      "file": "refresh-error.png",
+      "sha256": "a3a16f6f548476570b615e589d0200b59794d6376d43fa8be1e16c554cfe3955",
+      "width": 726,
+      "height": 710,
+      "elements": [
+        "refreshResult",
+        "reportRefreshProblem"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            54,
+            232,
+            618,
+            340
+          ],
+          "badge": [
+            174,
+            211,
+            19,
+            19
+          ],
+          "line": [
+            183,
+            230,
+            183,
+            232
+          ]
+        },
+        {
+          "number": 2,
+          "element": "reportRefreshProblem",
+          "text": "Сохраните ZIP для передачи в поддержку.",
+          "rect": [
+            54,
+            578,
+            178,
+            36
+          ],
+          "badge": [
+            233,
+            578,
+            19,
+            19
+          ],
+          "line": [
+            232,
+            587,
+            231,
+            587
+          ]
+        }
+      ]
+    },
+    {
+      "file": "refresh-cancelled.png",
+      "sha256": "340b962772dd347976bb6ca9fbefa93c646379c1a80564f9b24a4bba4e2eadd3",
+      "width": 726,
+      "height": 710,
+      "elements": [
+        "refreshResult",
+        "reportRefreshProblem"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            54,
+            232,
+            618,
+            340
+          ],
+          "badge": [
+            174,
+            211,
+            19,
+            19
+          ],
+          "line": [
+            183,
+            230,
+            183,
+            232
+          ]
+        },
+        {
+          "number": 2,
+          "element": "reportRefreshProblem",
+          "text": "Сохраните ZIP для передачи в поддержку.",
+          "rect": [
+            54,
+            578,
+            178,
+            36
+          ],
+          "badge": [
+            233,
+            578,
+            19,
+            19
+          ],
+          "line": [
+            232,
+            587,
+            231,
+            587
+          ]
+        }
+      ]
+    }
+  ]
+}
