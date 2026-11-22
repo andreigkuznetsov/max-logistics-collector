@@ -50,43 +50,66 @@ def main():
         box=widget(dialog,name,QComboBox);index=box.findData(value)
         if index<0:raise RuntimeError('Missing option '+name+': '+str(value))
         box.setCurrentIndex(index)
-    def capture(dialog,name,annotations):
+    def capture(dialog,name,annotations,*,popup=None):
         if args.only and name!=args.only:return
         dialog.show();dialog.raise_();app.processEvents();QTest.qWait(140);app.processEvents()
         grab=dialog.grab();grab.setDevicePixelRatio(1)
         if not grab.save(str(raw/name)):raise RuntimeError('Raw PNG save failed')
-        scale=grab.width()/dialog.width();top=18;bottom=34+len(annotations)*30
-        canvas=QPixmap(grab.width()+40,grab.height()+top+bottom);canvas.fill(QColor('#ffffff'))
-        painter=QPainter(canvas);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(QFont('Segoe UI',11));painter.setPen(QColor('#173b58'))
-        painter.drawPixmap(20,top,grab)
-        for number,(object_name,caption) in enumerate(annotations,1):
-            target=widget(dialog,object_name)
-            if not target.isVisible():
-                raise RuntimeError('Annotation target is hidden: '+object_name)
-            local = target.rect().center()
-            if object_name.endswith('Table'):
-                cell = target.visualItemRect(target.currentItem())
-                center = target.viewport().mapTo(dialog, cell.center())
-            elif object_name == 'search':
-                center = target.mapTo(dialog,QPoint(55, target.height()//2))
-            elif object_name == 'terminalDetailsText':
-                match = target.document().find('История изменений')
-                center = target.viewport().mapTo(dialog,target.cursorRect(match).center())
-            elif object_name in ('fullText','decisionHistory','refreshResult'):
-                center = target.mapTo(dialog,QPoint(85, min(38,target.height()//2)))
+        scale = grab.width()/dialog.width()
+        offset = QPoint(12, 12)
+        popup_rect = QRect()
+        if popup is not None:
+            if not popup.isVisible():
+                raise RuntimeError('Expected visible completion list')
+            popup_grab = popup.grab()
+            popup_grab.setDevicePixelRatio(1)
+            origin = dialog.mapFromGlobal(popup.mapToGlobal(QPoint()))
+            popup_rect = QRect(QPoint(round(origin.x()*scale), round(origin.y()*scale)) + offset,
+                               popup_grab.size())
+        width = max(grab.width()+24, popup_rect.right()+13)
+        height = max(grab.height()+24, popup_rect.bottom()+13)
+        canvas = QPixmap(width, height+34)
+        canvas.fill(QColor('#ffffff'))
+        painter = QPainter(canvas)
+        painter.setFont(QFont('Segoe UI', 11))
+        painter.drawPixmap(offset, grab)
+        if popup is not None:
+            painter.drawPixmap(popup_rect.topLeft(), popup_grab)
+        colors = ('#a61b1b', '#175b9d', '#28653a', '#764096')
+        marks = []
+        for number, (object_name, caption) in enumerate(annotations, 1):
+            if object_name == 'authorCompletionList':
+                rect = popup_rect
             else:
-                center = target.mapTo(dialog,local)
-            x=int(center.x()*scale)+20;y=int(center.y()*scale)+top
-            start=QPoint(max(24,x-60),max(top+12,y-25));end=QPoint(x,y)
-            painter.setPen(QPen(QColor('#cb3a20'),3));painter.drawLine(start,end)
-            painter.drawLine(end,QPoint(x-10,y-2));painter.drawLine(end,QPoint(x-4,y-10))
-            painter.setBrush(QColor('#cb3a20'));painter.drawEllipse(start,12,12)
-            painter.setPen(QColor('white'));painter.drawText(QRect(start.x()-10,start.y()-11,20,22),Qt.AlignmentFlag.AlignCenter,str(number))
-            painter.setPen(QColor('#173b58'));painter.drawText(20,top+grab.height()+26+(number-1)*30,str(number)+'. '+caption)
+                target = widget(dialog, object_name)
+                if not target.isVisible():
+                    raise RuntimeError('Annotation target is hidden: '+object_name)
+                if object_name.endswith('Table'):
+                    cell = target.visualItemRect(target.currentItem())
+                    region = target.viewport().rect().intersected(cell)
+                    origin = target.viewport().mapTo(dialog, region.topLeft())
+                else:
+                    region = target.rect()
+                    origin = target.mapTo(dialog, region.topLeft())
+                rect = QRect(round(origin.x()*scale)+offset.x(), round(origin.y()*scale)+offset.y(),
+                             round(region.width()*scale), round(region.height()*scale))
+            if not rect.isValid() or not canvas.rect().contains(rect):
+                raise RuntimeError('Annotation target outside screenshot: '+object_name)
+            color = QColor(colors[number-1])
+            painter.setPen(QPen(color, 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(rect.adjusted(0, 0, -1, -1))
+            chip = QRect(12+(number-1)*34, height, 26, 24)
+            painter.fillRect(chip, color)
+            painter.setPen(QColor('white'))
+            painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, str(number))
+            marks.append(dict(number=number, element=object_name, text=caption, rect=list(rect.getRect())))
         painter.end()
-        if not canvas.save(str(output/name)):raise RuntimeError('Annotated PNG save failed')
-        manifest.append(dict(file=name,sha256=hashlib.sha256((output/name).read_bytes()).hexdigest(),width=canvas.width(),height=canvas.height(),elements=[a[0] for a in annotations]))
+        if not canvas.save(str(output/name)):
+            raise RuntimeError('Annotated PNG save failed')
+        manifest.append(dict(file=name,sha256=hashlib.sha256((output/name).read_bytes()).hexdigest(),
+                             width=canvas.width(),height=canvas.height(),
+                             elements=[mark['element'] for mark in marks],annotations=marks))
         print('Captured '+name,flush=True)
     with CorrectionSession(workspace,ui_offset='+03:00') as controller:
         def manage(kind,mode,code,values=None):
@@ -119,7 +142,7 @@ def main():
             dialog=make_entity_dialog(window,kind,draft,lambda *a:None,parent_code=parent)
             fill(dialog,'entityCode',code);fill(dialog,'entityName',{'country':'Норвегия','region':'Карельский округ','division':'Приозёрная линия'}[kind])
             marks=[('entityCode','Укажите две латинские буквы.' if kind=='country' else 'Укажите уникальный код.')]
-            if parent:marks.append(('entityParent','Проверьте родительскую запись.'))
+            if parent:marks.append(('entityParent','Выберите страну, к которой относится регион.' if kind=='region' else 'Выберите регион, в который входит дивизион.'))
             marks.append(('saveEntity','Это черновик до сохранения терминала.'))
             capture(dialog,name,marks);dialog.close()
         edit=make_edit_dialog(window,controller,lambda v:None,'terminal',terminal())
@@ -159,21 +182,61 @@ def main():
         capture(invalid,'terminal-error.png',[('directoryCode','Ошибочный код: нужна пара латинских букв.'),('directoryError','Исправьте указанную причину отказа.')]);invalid.close()
         region=controller.directory()['regions']['ZZ-S'];dependency=make_archive_dialog(window,controller,lambda v:None,'region',region)
         fill(dependency,'directoryReason','Проверка активных зависимостей');widget(dependency,'saveDirectory',QPushButton).click()
-        capture(dependency,'directory-dependency.png',[('directoryError','Активные дочерние записи блокируют архивирование.')]);dependency.close()
+        capture(dependency,'directory-dependency.png',[('directoryError','В предупреждении перечислены записи, которые используют регион.')]);dependency.close()
         from max_logistics_collector.correction_dialog import make_dialog
         row=next(r for r in controller.projection().clarification if r.record.source_message_id=='C8')
         correction=make_dialog(window,row,controller,lambda v:None)
         widget(correction,'flightNumber',QComboBox).setEditText('0711GOJMOI7');fill(correction,'decisionReason','Номер сверен с маршрутным листом')
-        capture(correction,'flight-correction.png',[('flightNumber','Выберите подсказку или введите полный номер.'),('decisionReason','Причину подсказки можно изменить.'),('confirmDecision','Проверьте данные перед применением.')]);correction.close()
+        capture(correction,'flight-correction.png',[('flightNumber','Выберите подсказку или введите полный номер.'),('decisionReason','Причину подсказки можно изменить.'),('confirmDecision','Нажмите «Применить».')]);correction.close()
         from max_logistics_collector.manual_author_dialog import make_author_dialog
         author=make_author_dialog(window,'',lambda name:None,suggestions=('Марина Ветрова','Илья Соснов'))
-        fill(author,'manualAuthorName','Марина Ветрова')
-        capture(author,'author-edit.png',[('manualAuthorName','Подсказки после двух символов; свободный ввод сохранён.'),('applyManualAuthor','Выбор имени не сохраняет: нажмите «Применить».')]);author.close()
+        author.show()
+        editor = widget(author,'manualAuthorName',QLineEdit)
+        editor.setFocus()
+        editor.setText('Вет')
+        completer = editor.completer()
+        completer.setCompletionPrefix(editor.text())
+        completer.complete()
+        app.processEvents()
+        capture(author,'author-suggestions.png',[
+            ('manualAuthorName','Введите часть имени или фамилии.'),
+            ('authorCompletionList','Выберите подходящее имя в списке.')
+        ],popup=completer.popup())
+        QTest.keyClick(editor,Qt.Key.Key_Return)
+        assert editor.text() == 'Марина Ветрова'
+        capture(author,'author-edit.png',[
+            ('manualAuthorName','Сверьте подставленное имя.'),
+            ('applyManualAuthor','Нажмите «Применить».')
+        ])
+        author.close()
+        entry = next(entry for entry in controller.projection().accepted if entry.record.source_message_id=='A1')
+        controller.set_manual_author(entry,'Анна Кленова')
+        window.load_projection(controller.projection())
+        window.search.setText('пломба');window.tables[0].selectRow(0)
+        def take_conflict():
+            dialog = QApplication.activeModalWidget()
+            try:
+                keep = next(button for button in dialog.findChildren(QPushButton) if button.text() == 'Оставить ручное имя')
+                keep.setObjectName('keepManualAuthor')
+                capture(dialog,'author-conflict.png',[
+                    ('messageAuthor','Сравните указанное и считанное имя.'),
+                    ('cancelManualAuthor','Покажите считанное имя.'),
+                    ('keepManualAuthor','Сохраните указанное вручную имя.')
+                ])
+            finally:
+                dialog.reject()
+        QTimer.singleShot(80,take_conflict);window.open_detail(0,0)
+        if not any(item['file']=='author-conflict.png' for item in manifest) and args.only in (None, 'author-conflict.png'):
+            raise RuntimeError('Author conflict screenshot failed')
         window.search.setText('0711gojmoi5');window.tables[0].selectRow(0)
         def take_details():
-            dialog=window.findChild(QWidget,'messageDetails')
-            if dialog is None:raise RuntimeError('Message details did not open')
-            capture(dialog,'message-details.png',[('messageAuthor','Проверьте автора и время сообщения.'),('fullText','Исходный текст сообщения.'),('decisionHistory','История ручных решений.')]);dialog.reject()
+            dialog=QApplication.activeModalWidget()
+            if dialog is None or dialog.objectName()!='messageDetails':
+                raise RuntimeError('Message details did not open')
+            try:
+                capture(dialog,'message-details.png',[('messageAuthor','Сверьте автора.'),('fullText','Прочитайте текст.'),('decisionHistory','История ручных решений.')])
+            finally:
+                dialog.reject()
         QTimer.singleShot(80,take_details);window.open_detail(0,0)
         from max_logistics_collector.export_parameters import make_parameters_dialog
         excel=make_parameters_dialog(window)
@@ -209,7 +272,7 @@ def main():
             capture(refresh,filename,marks)
         refresh.close()
         window.close()
-    provenance=dict(format=1,fixture='SYNTHETIC-CHAT-V1',method='Actual PySide6 widgets; QWidget.grab; QPainter numbered arrows. Raw captures retained in task evidence.',base_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip(),capture_includes_worktree_changes=True,screens=manifest)
+    provenance=dict(format=1,fixture='SYNTHETIC-CHAT-V1',method='Actual PySide6 widgets; QWidget.grab; QPainter target outlines and external numbered key. Raw captures retained in task evidence.',base_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip(),capture_includes_worktree_changes=True,screens=manifest)
     (output.parent/'screenshots.json').write_text(json.dumps(provenance,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     print('Captured',len(manifest),'real Qt screenshots')
 

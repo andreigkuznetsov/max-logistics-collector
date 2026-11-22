@@ -1,263 +1,998 @@
 {
   "format": 1,
   "fixture": "SYNTHETIC-CHAT-V1",
-  "method": "Actual PySide6 widgets; QWidget.grab; QPainter numbered arrows. Raw captures retained in task evidence.",
-  "base_commit": "949235d1ad7113cfc9a43bb7da4de678a74ae69e",
+  "method": "Actual PySide6 widgets; QWidget.grab; QPainter target outlines and external numbered key. Raw captures retained in task evidence.",
+  "base_commit": "29abc73c63569b5e7562d9a73224ec92eb654cb4",
   "capture_includes_worktree_changes": true,
   "screens": [
     {
       "file": "main-window.png",
-      "sha256": "8ce07584788ee84950bc9be14d72fef49dbe5b42c5cd1b532152723acbd0bbe6",
-      "width": 1320,
-      "height": 932,
+      "sha256": "c6dd7f46583dcb2dbf8fabc50cfc0ddc1206cc3e5dcde1d83894029828df8ed7",
+      "width": 1304,
+      "height": 878,
       "elements": [
         "search",
         "acceptedTable"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "search",
+          "text": "Введите часть текста сообщения.",
+          "rect": [
+            32,
+            94,
+            1240,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "acceptedTable",
+          "text": "Дважды щёлкните по найденной строке или нажмите Enter.",
+          "rect": [
+            395,
+            214,
+            681,
+            31
+          ]
+        }
       ]
     },
     {
       "file": "exclude-action.png",
-      "sha256": "bb8d5c04e6ae0c36e92b8b5d7f92568c052c57e5697a90fc77e07a7289248e60",
-      "width": 1320,
-      "height": 932,
+      "sha256": "483bc5b22402136308b059a8d8d60022b0f4e8639dc51f16e8d667608a631877",
+      "width": 1304,
+      "height": 878,
       "elements": [
         "acceptedTable",
         "excludeFlight"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "acceptedTable",
+          "text": "Выберите сообщение.",
+          "rect": [
+            395,
+            214,
+            681,
+            31
+          ]
+        },
+        {
+          "number": 2,
+          "element": "excludeFlight",
+          "text": "Откройте форму исключения из статистики.",
+          "rect": [
+            32,
+            758,
+            159,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "flight-action.png",
-      "sha256": "045fea3353855fc5c18c9f36c96c9763c48e29cb37a416d5cfac5d658e023ea4",
-      "width": 1320,
-      "height": 932,
+      "sha256": "f4f2469dfacfa0767d706898eb7eb5a6b0af43a44fb72c9fcfeb5ed68c42ad49",
+      "width": 1304,
+      "height": 878,
       "elements": [
         "clarificationTable",
         "correctFlight"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "clarificationTable",
+          "text": "Выберите сообщение, которое нужно уточнить.",
+          "rect": [
+            395,
+            214,
+            391,
+            31
+          ]
+        },
+        {
+          "number": 2,
+          "element": "correctFlight",
+          "text": "Откройте форму исправления номера.",
+          "rect": [
+            32,
+            758,
+            151,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "directory-list.png",
-      "sha256": "8a541f8517730e8b8062fa5d5cfd3a4f5b1dbbfd4c870f294c7be4f3139402d6",
-      "width": 1190,
-      "height": 882,
+      "sha256": "5c314731f0574995ed88b3d894004c8ac168317ddc5c7fac94f2ea3166e17f44",
+      "width": 1174,
+      "height": 798,
       "elements": [
         "directoryKind",
         "terminalSearch",
         "showArchived"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryKind",
+          "text": "Выберите вид справочника.",
+          "rect": [
+            23,
+            23,
+            110,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "terminalSearch",
+          "text": "Найдите запись по коду или названию.",
+          "rect": [
+            139,
+            23,
+            876,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "showArchived",
+          "text": "Включите для просмотра архивных записей.",
+          "rect": [
+            1021,
+            31,
+            130,
+            20
+          ]
+        }
       ]
     },
     {
       "file": "terminal-add.png",
-      "sha256": "06f3378320141ee1e68d78d419344e67a7499140a906cfd4c9d2f70dcb3c2094",
-      "width": 840,
-      "height": 682,
+      "sha256": "ddb3da94a3cd4c21140c18a2a886a6313496ad5210f4878f6c101e7458c51920",
+      "width": 824,
+      "height": 598,
       "elements": [
         "terminalCode",
         "terminalOrganization",
         "saveTerminal"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "terminalCode",
+          "text": "Заполните уникальный код.",
+          "rect": [
+            224,
+            23,
+            577,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "terminalOrganization",
+          "text": "Выберите подтверждённую структуру.",
+          "rect": [
+            224,
+            149,
+            577,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveTerminal",
+          "text": "Сохраните терминал и связанные черновики.",
+          "rect": [
+            608,
+            505,
+            127,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "country-draft.png",
-      "sha256": "d4760975a71c5984f47eb4f011ab680862f9b17062b34cddf8566d218af7ac71",
-      "width": 550,
-      "height": 362,
+      "sha256": "a7c4357858eb552f0386c503b798fc99879690bfc0de5518cac12998963dcf0d",
+      "width": 534,
+      "height": 308,
       "elements": [
         "entityCode",
         "saveEntity"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "entityCode",
+          "text": "Укажите две латинские буквы.",
+          "rect": [
+            89,
+            23,
+            422,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "saveEntity",
+          "text": "Это черновик до сохранения терминала.",
+          "rect": [
+            310,
+            215,
+            135,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "region-draft.png",
-      "sha256": "427172925b6164e6192f1ea54fc6cc86da7dd9d2762b74b4cdaf0670c8450541",
-      "width": 550,
-      "height": 392,
+      "sha256": "3290e69fcb99ebe720d1135f9a3bf48479d65bfcc7fdb61cf9fd50ad2e75cd70",
+      "width": 534,
+      "height": 308,
       "elements": [
         "entityCode",
         "entityParent",
         "saveEntity"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "entityCode",
+          "text": "Укажите уникальный код.",
+          "rect": [
+            89,
+            23,
+            422,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "entityParent",
+          "text": "Выберите страну, к которой относится регион.",
+          "rect": [
+            89,
+            107,
+            422,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveEntity",
+          "text": "Это черновик до сохранения терминала.",
+          "rect": [
+            310,
+            215,
+            135,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "division-draft.png",
-      "sha256": "85ce096950a71d508c2eb44844e59e6272218780f2dc19da39f2c1d8e493f5f1",
-      "width": 550,
-      "height": 392,
+      "sha256": "74fcc71bcda7e6d46ef567c86df31b36f8a3a476e1070293cffa22c4a6ebf438",
+      "width": 534,
+      "height": 308,
       "elements": [
         "entityCode",
         "entityParent",
         "saveEntity"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "entityCode",
+          "text": "Укажите уникальный код.",
+          "rect": [
+            89,
+            23,
+            422,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "entityParent",
+          "text": "Выберите регион, в который входит дивизион.",
+          "rect": [
+            89,
+            107,
+            422,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveEntity",
+          "text": "Это черновик до сохранения терминала.",
+          "rect": [
+            310,
+            215,
+            135,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "terminal-edit.png",
-      "sha256": "22b3fa4586f13a71f1bc15cbefcc9baa8d193a917e3d3e7e059d264fe8d652b0",
-      "width": 660,
-      "height": 502,
+      "sha256": "62b032825015ebbb3a6adb20604f0e93536cdc225a2480e5ccc28ee8dc8611b9",
+      "width": 644,
+      "height": 418,
       "elements": [
         "directoryCode",
         "directoryName",
         "directoryReason"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryCode",
+          "text": "Сохранённый код не меняется.",
+          "rect": [
+            89,
+            23,
+            532,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "directoryName",
+          "text": "Исправьте название.",
+          "rect": [
+            89,
+            65,
+            532,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "directoryReason",
+          "text": "Укажите причину изменения.",
+          "rect": [
+            23,
+            238,
+            598,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "terminal-transfer.png",
-      "sha256": "c8eb99231e54308bda265e512a1fee8a14d4094724ba1273eb691c1d0c392464",
-      "width": 800,
-      "height": 692,
+      "sha256": "45561c4576742e6b9d5d3828e136a4cb110f309e6103e97e35019ee425ce2e33",
+      "width": 784,
+      "height": 608,
       "elements": [
         "membershipDate",
         "membershipAfter",
         "saveDirectory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "membershipDate",
+          "text": "Новая принадлежность действует с этой даты включительно.",
+          "rect": [
+            208,
+            233,
+            553,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "membershipAfter",
+          "text": "Сверьте новую структуру и дату.",
+          "rect": [
+            23,
+            315,
+            738,
+            33
+          ]
+        },
+        {
+          "number": 3,
+          "element": "saveDirectory",
+          "text": "Создайте новый период, сохранив прежний.",
+          "rect": [
+            544,
+            515,
+            151,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "terminal-correct.png",
-      "sha256": "d13ef6680fbf1eec1dad9d92471e24071e7e122155594009266a164b00deb3e4",
-      "width": 800,
-      "height": 692,
+      "sha256": "06aa8e9202d0b2c078e88eb7541bfbb71b8d4dcc4b7a3dc39e049914affc9f5a",
+      "width": 784,
+      "height": 608,
       "elements": [
         "membershipPeriod",
         "membershipAfter",
         "directoryReason"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "membershipPeriod",
+          "text": "Выберите ошибочный ПРЕЖНИЙ период.",
+          "rect": [
+            164,
+            23,
+            597,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "membershipAfter",
+          "text": "Исправление сохраняет обе границы периода.",
+          "rect": [
+            23,
+            281,
+            738,
+            42
+          ]
+        },
+        {
+          "number": 3,
+          "element": "directoryReason",
+          "text": "Объясните прежнюю ошибку; это не новый перевод.",
+          "rect": [
+            23,
+            425,
+            738,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "terminal-history.png",
-      "sha256": "0e1e1ad924f4c64c010b369288196503c1316caaeb2cca1978a9a5d4b178beeb",
-      "width": 860,
-      "height": 642,
+      "sha256": "4e6ea0116a02e5c10b1edcb9a23d3c2c0ded519ca2ccc9610e50e76b3ece1d8c",
+      "width": 844,
+      "height": 618,
       "elements": [
         "terminalDetailsText"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "terminalDetailsText",
+          "text": "Проверьте прежний период и переход с 08.11.2026.",
+          "rect": [
+            23,
+            23,
+            798,
+            496
+          ]
+        }
       ]
     },
     {
       "file": "terminal-archive.png",
-      "sha256": "402fe2578bd38338df9f3061c72d4d13eb7cd487eb7418e5c5f26c49b30b3b32",
-      "width": 640,
-      "height": 402,
+      "sha256": "fbc77e679a93fcc0571f4527292b8e4ec6384897852e6fec2c1497eeba605b5b",
+      "width": 624,
+      "height": 348,
       "elements": [
         "directoryReason",
         "saveDirectory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryReason",
+          "text": "Укажите основание.",
+          "rect": [
+            23,
+            166,
+            578,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "saveDirectory",
+          "text": "Запись будет архивирована, история останется.",
+          "rect": [
+            439,
+            255,
+            96,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "terminal-restore.png",
-      "sha256": "c14b4fe35af0ae624de415129476c1338160b5b5da62be3503ba707b647287ef",
-      "width": 640,
-      "height": 402,
+      "sha256": "05d421f544bcb9c5df461559e9021528adae4ae8025350422c7af3b44cd0d997",
+      "width": 624,
+      "height": 348,
       "elements": [
         "directoryReason",
         "saveDirectory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryReason",
+          "text": "Укажите причину восстановления.",
+          "rect": [
+            23,
+            166,
+            578,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "saveDirectory",
+          "text": "Верните запись в действующие.",
+          "rect": [
+            442,
+            255,
+            93,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "terminal-error.png",
-      "sha256": "28ecc6b618cfc967dc96df9d712494e188f94443ee792712319b3d858ad764a4",
-      "width": 660,
-      "height": 472,
+      "sha256": "e924444bba5b171a9350d46a6051f5aad28f1a38e37f9f64cac4e22f4bb4b220",
+      "width": 644,
+      "height": 418,
       "elements": [
         "directoryCode",
         "directoryError"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryCode",
+          "text": "Ошибочный код: нужна пара латинских букв.",
+          "rect": [
+            89,
+            23,
+            532,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "directoryError",
+          "text": "Исправьте указанную причину отказа.",
+          "rect": [
+            23,
+            297,
+            598,
+            22
+          ]
+        }
       ]
     },
     {
       "file": "directory-dependency.png",
-      "sha256": "7bd5be565dbb527adb0c6470d3fe0dff4d276b65673464e18cc3752ca6133bf1",
-      "width": 640,
-      "height": 372,
+      "sha256": "1d1a5e55da5bed3ce28ae063aeb186ef6838a9e150a7611e1683445e4ad0d46b",
+      "width": 624,
+      "height": 348,
       "elements": [
         "directoryError"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "directoryError",
+          "text": "В предупреждении перечислены записи, которые используют регион.",
+          "rect": [
+            23,
+            227,
+            578,
+            22
+          ]
+        }
       ]
     },
     {
       "file": "flight-correction.png",
-      "sha256": "ce598040e76e746840b71cd8704166731bf6ca3d52cef84eeb589b3d75fda03b",
-      "width": 820,
-      "height": 822,
+      "sha256": "324d5727bc5553aa165694eaf46a802345d5855f8e9b4d0b1b53c903614b6ff9",
+      "width": 804,
+      "height": 738,
       "elements": [
         "flightNumber",
         "decisionReason",
         "confirmDecision"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "flightNumber",
+          "text": "Выберите подсказку или введите полный номер.",
+          "rect": [
+            23,
+            473,
+            758,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "decisionReason",
+          "text": "Причину подсказки можно изменить.",
+          "rect": [
+            23,
+            559,
+            758,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "confirmDecision",
+          "text": "Нажмите «Применить».",
+          "rect": [
+            700,
+            645,
+            81,
+            36
+          ]
+        }
+      ]
+    },
+    {
+      "file": "author-suggestions.png",
+      "sha256": "57393040bdbfaf0e888f1018debb25f2f57496674fc48264f546e6999fd8bd66",
+      "width": 464,
+      "height": 218,
+      "elements": [
+        "manualAuthorName",
+        "authorCompletionList"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "manualAuthorName",
+          "text": "Введите часть имени или фамилии.",
+          "rect": [
+            23,
+            83,
+            418,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "authorCompletionList",
+          "text": "Выберите подходящее имя в списке.",
+          "rect": [
+            23,
+            117,
+            418,
+            24
+          ]
+        }
       ]
     },
     {
       "file": "author-edit.png",
-      "sha256": "d3bb50a17c87b898b80910001f7fced9c50386ca2a78df2261b78e0bef1d636f",
-      "width": 480,
-      "height": 272,
+      "sha256": "4ec23ba9d1db05abc6517a405ba99116decef0b87876647779bb0c80efcfd3b1",
+      "width": 464,
+      "height": 218,
       "elements": [
         "manualAuthorName",
         "applyManualAuthor"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "manualAuthorName",
+          "text": "Сверьте подставленное имя.",
+          "rect": [
+            23,
+            83,
+            418,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "applyManualAuthor",
+          "text": "Нажмите «Применить».",
+          "rect": [
+            360,
+            125,
+            81,
+            36
+          ]
+        }
+      ]
+    },
+    {
+      "file": "author-conflict.png",
+      "sha256": "394cf55b10e210c7a72a2d6d65bd1a2a53e96ead7f0191381dbc69b68f80bc54",
+      "width": 824,
+      "height": 658,
+      "elements": [
+        "messageAuthor",
+        "cancelManualAuthor",
+        "keepManualAuthor"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "messageAuthor",
+          "text": "Сравните указанное и считанное имя.",
+          "rect": [
+            23,
+            45,
+            230,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "cancelManualAuthor",
+          "text": "Покажите считанное имя.",
+          "rect": [
+            362,
+            45,
+            181,
+            36
+          ]
+        },
+        {
+          "number": 3,
+          "element": "keepManualAuthor",
+          "text": "Сохраните указанное вручную имя.",
+          "rect": [
+            549,
+            45,
+            136,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "message-details.png",
-      "sha256": "f54f502ffd7b902afc3997d2b26728c06ffc257c21c93fa7782de995e78287c3",
-      "width": 840,
-      "height": 742,
+      "sha256": "c19267e29953ff35c944edcd4d7421276bef4bde930740de58b7505cdeaa3560",
+      "width": 824,
+      "height": 658,
       "elements": [
         "messageAuthor",
         "fullText",
         "decisionHistory"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "messageAuthor",
+          "text": "Сверьте автора.",
+          "rect": [
+            23,
+            45,
+            83,
+            32
+          ]
+        },
+        {
+          "number": 2,
+          "element": "fullText",
+          "text": "Прочитайте текст.",
+          "rect": [
+            23,
+            137,
+            778,
+            145
+          ]
+        },
+        {
+          "number": 3,
+          "element": "decisionHistory",
+          "text": "История ручных решений.",
+          "rect": [
+            23,
+            310,
+            778,
+            165
+          ]
+        }
       ]
     },
     {
       "file": "excel-parameters.png",
-      "sha256": "13edf5f01b5f4aba8c62d0a520c8a7737f738fc61b35b24a9ac4789f84aa73b3",
-      "width": 660,
-      "height": 382,
+      "sha256": "3ab366447f235cf48ce60799b5de9041dbd4d4402c602a2a6c9b7bfd209f57d8",
+      "width": 644,
+      "height": 358,
       "elements": [
         "reportPeriodEnabled"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "reportPeriodEnabled",
+          "text": "Включите только для ограничения по дате РЕЙСА.",
+          "rect": [
+            23,
+            23,
+            143,
+            20
+          ]
+        }
       ]
     },
     {
       "file": "refresh-period.png",
-      "sha256": "ad6cce88c37404e1f500d8ba5478ebff088c1bb68af9dfa8a5671499bf9a6dce",
-      "width": 700,
-      "height": 420,
+      "sha256": "5e53e7753cc7fb663373528083005632055df1c4c92440d70fa789637cc6673a",
+      "width": 684,
+      "height": 366,
       "elements": [
         "messageDateFrom",
         "startMessageRefresh"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "messageDateFrom",
+          "text": "Дата отправки сообщения, по Москве.",
+          "rect": [
+            47,
+            55,
+            95,
+            36
+          ]
+        },
+        {
+          "number": 2,
+          "element": "startMessageRefresh",
+          "text": "Запускайте только после проверки периода.",
+          "rect": [
+            523,
+            273,
+            72,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "refresh-success.png",
-      "sha256": "3230684b53bce5382f88e1e79c978fad2a636a4d741d2770fcee49d5d977b732",
-      "width": 700,
-      "height": 726,
+      "sha256": "1dc6a21a9c61a481f8864d2d353ab7152951a9100d431f809bfa769a2358aeec",
+      "width": 684,
+      "height": 702,
       "elements": [
         "refreshResult"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            33,
+            211,
+            618,
+            340
+          ]
+        }
       ]
     },
     {
       "file": "refresh-partial.png",
-      "sha256": "8eda198ad19c04d9c8a40465163743884b1f0ab83fb051747fd976550a38c170",
-      "width": 700,
-      "height": 756,
+      "sha256": "d7f1fde7cd8cbbbe1d1438f0424175befeaa8a0fc3f71eea4bd799b16f08e81b",
+      "width": 684,
+      "height": 702,
       "elements": [
         "refreshResult",
         "reportRefreshProblem"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            33,
+            211,
+            618,
+            340
+          ]
+        },
+        {
+          "number": 2,
+          "element": "reportRefreshProblem",
+          "text": "Сохраните ZIP для передачи в поддержку.",
+          "rect": [
+            33,
+            557,
+            178,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "refresh-error.png",
-      "sha256": "7625ebe1d25bb8caa7fa4c901b67faf8c212504889467c5406cf439806131041",
-      "width": 700,
-      "height": 756,
+      "sha256": "c2f7cdbc126a2fd56a3529823e532a2e1cbb2f22e464c8ed82fcbed0e0708d18",
+      "width": 684,
+      "height": 702,
       "elements": [
         "refreshResult",
         "reportRefreshProblem"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            33,
+            211,
+            618,
+            340
+          ]
+        },
+        {
+          "number": 2,
+          "element": "reportRefreshProblem",
+          "text": "Сохраните ZIP для передачи в поддержку.",
+          "rect": [
+            33,
+            557,
+            178,
+            36
+          ]
+        }
       ]
     },
     {
       "file": "refresh-cancelled.png",
-      "sha256": "2e4a26fb169d4f8c3269a7e8df38fab9e9d059f9409284f04a35d1f6c2547756",
-      "width": 700,
-      "height": 756,
+      "sha256": "d1a048363a4fe6aca9423416b7c5b1b495cc92eb8aee7be160409e53aca8c6ee",
+      "width": 684,
+      "height": 702,
       "elements": [
         "refreshResult",
         "reportRefreshProblem"
+      ],
+      "annotations": [
+        {
+          "number": 1,
+          "element": "refreshResult",
+          "text": "Прочитайте итог обновления.",
+          "rect": [
+            33,
+            211,
+            618,
+            340
+          ]
+        },
+        {
+          "number": 2,
+          "element": "reportRefreshProblem",
+          "text": "Сохраните ZIP для передачи в поддержку.",
+          "rect": [
+            33,
+            557,
+            178,
+            36
+          ]
+        }
       ]
     }
   ]

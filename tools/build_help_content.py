@@ -9,6 +9,8 @@ HELP = ROOT / 'src/max_logistics_collector/data/help'
 
 
 def render(data):
+    manifest = json.loads((HELP/'screenshots.json').read_text(encoding='utf8'))
+    annotations = {item['file']: item['annotations'] for item in manifest['screens']}
     if data['format'] != 1 or not data['sections']:
         raise ValueError('Expected a non-empty guide')
     escape = html.escape
@@ -61,6 +63,10 @@ def render(data):
                 location = 'images/'+filename
                 body.append(f'<p><a href="{location}"><img src="{location}" width="300" alt="'+escape(caption,quote=True)+'"></a></p>')
                 paragraph(caption.rstrip('.')+'.')
+                marks = annotations[filename]
+                if marks:
+                    paragraph('На изображении — ' + ' '.join(
+                        f"{mark['number']} — {mark['text'].rstrip('.')}." for mark in marks))
     body.append('</body></html>')
     return '\n'.join(body)+'\n', json.dumps(toc,ensure_ascii=False,indent=2)+'\n', '\n'.join(text).rstrip()+'\n'
 

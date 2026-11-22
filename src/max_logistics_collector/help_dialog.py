@@ -298,7 +298,7 @@ def make_help_dialog(parent=None, *, root=None):
             with QSignalBlocker(self.toc):
                 self.toc.setCurrentItem(self.toc_items.get(anchor))
             total = len(self.matches)
-            self.result.setText(f'Найдено: {total}. Совпадение {self.match_index + 1} из {total}')
+            self.result.setText(f'Найдено: {total}')
 
         def activate_link(self, url):
             try:

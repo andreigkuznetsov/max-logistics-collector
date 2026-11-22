@@ -13,13 +13,13 @@ def test_all_agreed_chapters_scenarios_and_real_images():
     assert len(sections)==14
     data=json.loads((root/'content.json').read_text(encoding='utf8'))
     cases=[case for section in data['sections'] for case in section['scenarios']]
-    assert len(cases)==27
+    assert len(cases)==31
     for case in cases:
         assert all(case.get(key) for key in ('id','title','start','steps','result','trouble'))
         assert len(case['steps'])>=2
     assert {'catalog-correct','catalog-transfer','catalog-drafts','catalog-archive','catalog-restore'} <= {c['id'] for c in cases}
     media=json.loads((root/'screenshots.json').read_text(encoding='utf8'))
-    assert media['fixture']=='SYNTHETIC-CHAT-V1' and len(media['screens'])==25
+    assert media['fixture']=='SYNTHETIC-CHAT-V1' and len(media['screens'])==27
     declared={s['file']:s for s in media['screens']}
     referenced=set(re.findall(r'src="images/([^"<>]+)"',html))
     assert referenced==declared.keys()
@@ -27,9 +27,18 @@ def test_all_agreed_chapters_scenarios_and_real_images():
         path=local_resource(root,'images/'+name)
         assert hashlib.sha256(path.read_bytes()).hexdigest()==declared[name]['sha256']
         assert path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
-        assert declared[name]['elements']
+        image = declared[name]
+        assert image['elements']
+        assert [mark['number'] for mark in image['annotations']]==list(range(1,len(image['elements'])+1))
+        for mark in image['annotations']:
+            x,y,w,h=mark['rect']
+            assert w>0 and h>0 and 0<=x<=image['width']-w and 0<=y<=image['height']-h
+            assert mark['text']
     assert not re.search(r'(?:src|href)="(?:https?:|//|data:)',html,re.I)
     assert not re.search(r'<(?:script|iframe|object)\b',html,re.I)
+    assert html.count('На изображении — ')==len(referenced)
+    assert html.index('images/flight-action.png') < html.index('images/flight-correction.png')
+    assert html.index('images/author-suggestions.png') < html.index('images/author-edit.png')
 
 
 @pytest.mark.parametrize('name',['../AGENTS.md','/guide.html','images/../../a','file:guide.html','https://example.org/a','images\\x.png','images//x.png','./guide.html','images/./x.png','a\x00b'])
@@ -73,7 +82,7 @@ def test_native_contents_global_cyrillic_search_navigation_and_internal_zoom(app
     try:
         assert dialog.toc.topLevelItemCount()==14
         item=dialog.toc.topLevelItem(9)
-        assert item.childCount()==11
+        assert item.childCount()==14
         dialog.toc.setCurrentItem(item.child(4));app.processEvents()
         assert dialog.browser.verticalScrollBar().value()>0
         dialog.search.setText('ПРИЧИН');app.processEvents()
@@ -221,7 +230,7 @@ def test_each_illustration_opens_from_the_visible_document(app):
             iterator += 1
         block = block.next()
     try:
-        assert len(links) == 25
+        assert len(links) == 27
         for position, link in links:
             cursor = QTextCursor(document)
             cursor.setPosition(position)
@@ -257,18 +266,21 @@ def test_search_count_parent_scope_and_reset(app):
         while not (cursor := doc.find('пломба',cursor)).isNull():
             total += 1
         assert total > 1
-        assert dialog.result.text()==f'Найдено: {total}. Совпадение 1 из {total}'
+        assert dialog.result.text()==f'Найдено: {total}'
         assert not nodes['application-interface'].isHidden()
         assert not nodes['main-window'].isHidden()
         assert nodes['window-controls'].isHidden()
         assert nodes['chapter-1'].isHidden()
         QTest.keyClick(dialog.search,Qt.Key.Key_Return)
-        assert dialog.result.text().endswith(f'2 из {total}')
+        assert dialog.result.text()==f'Найдено: {total}'
+        assert dialog.match_index==1
         dialog.search_buttons[0].click()
         dialog.search_buttons[0].click()
-        assert dialog.result.text().endswith(f'{total} из {total}')
+        assert dialog.result.text()==f'Найдено: {total}'
+        assert dialog.match_index==total-1
         dialog.search_buttons[1].click()
-        assert dialog.result.text().endswith(f'1 из {total}')
+        assert dialog.result.text()==f'Найдено: {total}'
+        assert dialog.match_index==0
         dialog.search.setText('Интерфейс приложения')
         assert not nodes['application-interface'].isHidden()
         assert nodes['window-controls'].isHidden()
