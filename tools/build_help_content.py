@@ -9,8 +9,8 @@ HELP = ROOT / 'src/max_logistics_collector/data/help'
 
 
 def render(data):
-    if data['format'] != 1 or len(data['sections']) != 13:
-        raise ValueError('Expected the agreed thirteen chapters')
+    if data['format'] != 1 or not data['sections']:
+        raise ValueError('Expected a non-empty guide')
     escape = html.escape
     body = ['<html lang="ru"><head><meta charset="utf-8"><style>',
             'body{font-family:Segoe UI,sans-serif;font-size:11pt;color:#202124;}'
@@ -53,6 +53,7 @@ def render(data):
             paragraph('Ожидаемый результат: '+case['result'])
             if case.get('cancel'):
                 paragraph('Как отменить: '+case['cancel'])
+            paragraph('Если возникла проблема. '+case['trouble'])
             images = ([(case['image'], case.get('caption', case['title']))] if case.get('image') else []) + case.get('extra_images', [])
             for filename, caption in images:
                 if '/' in filename or not filename.endswith('.png'):
@@ -76,7 +77,7 @@ def main():
                 raise SystemExit('Out of date: '+str(path))
         else:
             path.write_text(content,encoding='utf8')
-    print('Help content is consistent: 13 chapters')
+    print(f"Help content is consistent: {len(data['sections'])} chapters")
 
 
 if __name__ == '__main__':

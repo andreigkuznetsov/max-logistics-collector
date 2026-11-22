@@ -10,12 +10,12 @@ from max_logistics_collector.help_dialog import help_root, local_resource, read_
 
 def test_all_agreed_chapters_scenarios_and_real_images():
     root=help_root();sections,html=read_help(root)
-    assert len(sections)==13
+    assert len(sections)==14
     data=json.loads((root/'content.json').read_text(encoding='utf8'))
     cases=[case for section in data['sections'] for case in section['scenarios']]
-    assert len(cases)==25
+    assert len(cases)==27
     for case in cases:
-        assert all(case.get(key) for key in ('id','title','start','steps','result'))
+        assert all(case.get(key) for key in ('id','title','start','steps','result','trouble'))
         assert len(case['steps'])>=2
     assert {'catalog-correct','catalog-transfer','catalog-drafts','catalog-archive','catalog-restore'} <= {c['id'] for c in cases}
     media=json.loads((root/'screenshots.json').read_text(encoding='utf8'))
@@ -71,8 +71,8 @@ def test_native_contents_global_cyrillic_search_navigation_and_internal_zoom(app
     from PySide6.QtWidgets import QPushButton
     dialog=make_help_dialog();dialog.show();app.processEvents()
     try:
-        assert dialog.toc.topLevelItemCount()==13
-        item=dialog.toc.topLevelItem(8)
+        assert dialog.toc.topLevelItemCount()==14
+        item=dialog.toc.topLevelItem(9)
         assert item.childCount()==11
         dialog.toc.setCurrentItem(item.child(4));app.processEvents()
         assert dialog.browser.verticalScrollBar().value()>0
@@ -141,11 +141,19 @@ def test_missing_help_warns_without_changing_main(app,tmp_path,monkeypatch):
         assert notices and 'Помощь недоступна' in notices[0][1]
     finally:window.close()
 
-def test_all_headings_and_text_blocks_reflow_at_standard_and_narrow_sizes(app):
+@pytest.mark.parametrize('pictures', [False, True])
+def test_all_headings_and_text_blocks_reflow_at_standard_and_narrow_sizes(app,tmp_path,pictures):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QTextCursor
     from PySide6.QtWidgets import QPushButton
-    dialog = make_help_dialog()
+    root = help_root()
+    if not pictures:
+        index = (root/'toc.json').read_bytes()
+        html = re.sub(r'<a href="images/[^"]+"><img [^>]+></a>', '', (root/'guide.html').read_text(encoding='utf8'))
+        root = tmp_path
+        (root/'toc.json').write_bytes(index)
+        (root/'guide.html').write_text(html,encoding='utf8')
+    dialog = make_help_dialog(root=root)
     dialog.show()
     try:
         document = dialog.browser.document()
@@ -180,6 +188,11 @@ def test_all_headings_and_text_blocks_reflow_at_standard_and_narrow_sizes(app):
                 assert bounds.top() >= previous - 1, block.text()
                 if block.text():
                     assert bounds.height() > 0, block.text()
+                if block.text().strip() != '\ufffc':
+                    lines = block.layout()
+                    for line_index in range(lines.lineCount()):
+                        line = lines.lineAt(line_index)
+                        assert line.naturalTextRect().right() <= dialog.browser.viewport().width() + 1, block.text()
                 previous = bounds.bottom()
                 block = block.next()
         assert heights[1] > heights[2]
@@ -227,3 +240,73 @@ def test_each_illustration_opens_from_the_visible_document(app):
             assert not viewer.isVisible()
     finally:
         dialog.close()
+
+def test_search_count_parent_scope_and_reset(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtGui import QTextCursor
+    dialog = make_help_dialog()
+    dialog.show()
+    try:
+        tree = dialog.toc
+        nodes = dialog.toc_items
+        dialog.search.setText('ПЛОМБА')
+        doc = dialog.browser.document()
+        cursor = QTextCursor(doc)
+        total = 0
+        while not (cursor := doc.find('пломба',cursor)).isNull():
+            total += 1
+        assert total > 1
+        assert dialog.result.text()==f'Найдено: {total}. Совпадение 1 из {total}'
+        assert not nodes['application-interface'].isHidden()
+        assert not nodes['main-window'].isHidden()
+        assert nodes['window-controls'].isHidden()
+        assert nodes['chapter-1'].isHidden()
+        QTest.keyClick(dialog.search,Qt.Key.Key_Return)
+        assert dialog.result.text().endswith(f'2 из {total}')
+        dialog.search_buttons[0].click()
+        dialog.search_buttons[0].click()
+        assert dialog.result.text().endswith(f'{total} из {total}')
+        dialog.search_buttons[1].click()
+        assert dialog.result.text().endswith(f'1 из {total}')
+        dialog.search.setText('Интерфейс приложения')
+        assert not nodes['application-interface'].isHidden()
+        assert nodes['window-controls'].isHidden()
+        dialog.search.setText('несуществующая строка abc123')
+        assert 'Совпадений не найдено' in dialog.result.text()
+        assert all(node.isHidden() for node in nodes.values())
+        assert not dialog.browser.textCursor().hasSelection()
+        dialog.search.clear()
+        assert all(not node.isHidden() for node in nodes.values())
+        assert not any(button.isEnabled() for button in dialog.search_buttons)
+    finally:
+        dialog.close()
+
+
+def test_native_maximize_restore_and_fit_when_owner_is_at_screen_edge(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget
+    owner = QWidget()
+    area = owner.screen().availableGeometry()
+    owner.setGeometry(area.right()-480, area.top()+30, 460, 350)
+    owner.show()
+    dialog = make_help_dialog(owner)
+    try:
+        dialog.show()
+        app.processEvents()
+        assert dialog.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+        original = dialog.geometry()
+        assert area.contains(dialog.frameGeometry()), (area,dialog.frameGeometry())
+        dialog.showMaximized()
+        app.processEvents()
+        assert dialog.isMaximized()
+        assert abs(dialog.width()-area.width()) <= 20
+        assert dialog.browser.horizontalScrollBar().maximum() == 0
+        dialog.showNormal()
+        app.processEvents()
+        assert not dialog.isMaximized()
+        assert dialog.geometry()==original
+        assert area.contains(dialog.frameGeometry())
+    finally:
+        dialog.close()
+        owner.close()

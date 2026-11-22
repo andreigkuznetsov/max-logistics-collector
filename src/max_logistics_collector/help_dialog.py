@@ -1,6 +1,7 @@
 """Read-only, offline Qt help. Resources and links stay inside the issued package."""
 from pathlib import Path, PurePosixPath
 import json
+from bisect import bisect_right
 
 from .desktop_style import CONTROL_STYLE
 
@@ -44,7 +45,7 @@ def read_help(root):
         toc = json.loads(index.read_text(encoding='utf8'))
         text = guide.read_text(encoding='utf8')
         if (not isinstance(toc, dict) or toc.get('format') != 1 or not isinstance(toc.get('sections'), list)
-                or len(toc['sections']) != 13 or '<html' not in text.lower()):
+                or not toc['sections'] or '<html' not in text.lower()):
             raise HelpContentError('Материалы помощи повреждены')
         seen = set()
         for section in toc['sections']:
@@ -68,9 +69,9 @@ def read_help(root):
 
 
 def make_help_dialog(parent=None, *, root=None):
-    from PySide6.QtCore import Qt, QUrl, QTimer
+    from PySide6.QtCore import Qt, QUrl, QTimer, QSignalBlocker
     from PySide6.QtGui import (QImageReader, QTextDocument, QTextCursor, QPixmap,
-                              QShortcut, QKeySequence)
+                              QShortcut, QKeySequence, QTextOption)
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLineEdit,
         QPushButton, QLabel, QSplitter, QTreeWidget, QTreeWidgetItem, QTextBrowser,
         QScrollArea)
@@ -159,10 +160,16 @@ def make_help_dialog(parent=None, *, root=None):
     class HelpDialog(QDialog):
         def __init__(self):
             super().__init__(parent)
+            self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+            self.setWindowFlag(Qt.WindowType.WindowSystemMenuHint, True)
             self.setObjectName('applicationHelp')
             self.setWindowTitle('Помощь — MAX Logistics Collector')
             self.setStyleSheet(CONTROL_STYLE)
             self.image_dialog = None
+            self.first_show = True
+            self.matches = []
+            self.match_index = 0
+            self.search_buttons = []
             layout = QVBoxLayout(self)
             search_row = QHBoxLayout(); layout.addLayout(search_row)
             search_row.addWidget(QLabel('Поиск по всему руководству:'))
@@ -173,6 +180,8 @@ def make_help_dialog(parent=None, *, root=None):
                 button = QPushButton(title); button.setObjectName(name); button.setAutoDefault(False)
                 button.clicked.connect(lambda checked=False, backwards=backward: self.find_text(backwards))
                 search_row.addWidget(button)
+                self.search_buttons.append(button)
+                button.setEnabled(False)
             self.result = QLabel('Локальное руководство. Нажмите на иллюстрацию для увеличения.')
             self.result.setWordWrap(True); self.result.setObjectName('helpSearchStatus'); layout.addWidget(self.result)
             split = QSplitter(); layout.addWidget(split, 1)
@@ -186,13 +195,22 @@ def make_help_dialog(parent=None, *, root=None):
                     node = QTreeWidgetItem([child['title']]); node.setData(0, Qt.ItemDataRole.UserRole, child['id']); node.setToolTip(0, child['title']); item.addChild(node)
             self.browser = Browser(); self.browser.setObjectName('helpText')
             self.browser.setMinimumWidth(328)
+            self.browser.setLineWrapMode(QTextBrowser.LineWrapMode.WidgetWidth)
+            self.browser.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
             self.browser.setOpenLinks(False); self.browser.setOpenExternalLinks(False)
             self.browser.document().setBaseUrl(QUrl.fromLocalFile(str(root)+'/'))
             self.browser.setHtml(html); split.addWidget(self.browser)
+            self.anchors = self.heading_positions()
+            self.starts = sorted(self.anchors)
+            self.toc_items = {}
+            for row in range(self.toc.topLevelItemCount()):
+                chapter = self.toc.topLevelItem(row)
+                for node in (chapter, *(chapter.child(i) for i in range(chapter.childCount()))):
+                    self.toc_items[node.data(0, Qt.ItemDataRole.UserRole)] = node
             split.setStretchFactor(0, 0); split.setStretchFactor(1, 1); split.setSizes([290, 850])
             self.toc.currentItemChanged.connect(self.select_section)
             self.browser.anchorClicked.connect(self.activate_link)
-            self.search.textChanged.connect(lambda: self.find_text(False, restart=True))
+            self.search.textChanged.connect(self.rebuild_matches)
             self.search.returnPressed.connect(lambda: self.find_text(False))
             shortcut = QShortcut(QKeySequence('Ctrl+F'), self); shortcut.activated.connect(self.search.setFocus)
             close = QPushButton('Закрыть'); close.setAutoDefault(False); close.setObjectName('closeHelp'); close.clicked.connect(self.reject)
@@ -200,23 +218,87 @@ def make_help_dialog(parent=None, *, root=None):
             available = self.screen().availableGeometry()
             self.resize(min(1220, available.width()-40), min(870, available.height()-60))
 
+        def showEvent(self, event):
+            super().showEvent(event)
+            if self.first_show:
+                self.first_show = False
+                screen = self.parentWidget().screen() if self.parentWidget() else self.screen()
+                area = screen.availableGeometry()
+                frame = self.frameGeometry()
+                self.move(self.pos() + area.center() - frame.center())
+
+        def heading_positions(self):
+            anchors = {}
+            block = self.browser.document().begin()
+            while block.isValid():
+                iterator = block.begin()
+                while not iterator.atEnd():
+                    names = iterator.fragment().charFormat().anchorNames()
+                    if names:
+                        anchors[block.position()] = names[0]
+                        break
+                    iterator += 1
+                block = block.next()
+            return anchors
+
         def select_section(self, item, previous):
             if item:
                 self.browser.scrollToAnchor(item.data(0, Qt.ItemDataRole.UserRole))
 
-        def find_text(self, backward=False, *, restart=False):
+        def rebuild_matches(self):
             query = self.search.text().strip()
-            if not query:
-                self.result.setText('Введите слово или часть фразы. Поиск охватывает все разделы.')
-                return
-            flags = QTextDocument.FindFlag.FindBackward if backward else QTextDocument.FindFlag(0)
-            if restart:
-                self.browser.moveCursor(QTextCursor.MoveOperation.Start)
-            found = self.browser.find(query, flags)
-            if not found:
-                self.browser.moveCursor(QTextCursor.MoveOperation.End if backward else QTextCursor.MoveOperation.Start)
-                found = self.browser.find(query, flags)
-            self.result.setText('Найдено. Enter — следующее совпадение.' if found else 'Совпадений не найдено.')
+            self.matches = []
+            document = self.browser.document()
+            if query:
+                cursor = QTextCursor(document)
+                while True:
+                    cursor = document.find(query, cursor)
+                    if cursor.isNull():
+                        break
+                    position = bisect_right(self.starts, cursor.selectionStart()) - 1
+                    anchor = self.anchors[self.starts[position]] if position >= 0 else None
+                    self.matches.append((cursor, anchor))
+            found = {anchor for _, anchor in self.matches}
+            with QSignalBlocker(self.toc):
+                for row in range(self.toc.topLevelItemCount()):
+                    chapter = self.toc.topLevelItem(row)
+                    visible_children = False
+                    for index in range(chapter.childCount()):
+                        node = chapter.child(index)
+                        visible = not query or node.data(0, Qt.ItemDataRole.UserRole) in found
+                        node.setHidden(not visible)
+                        visible_children |= visible
+                    chapter_match = chapter.data(0, Qt.ItemDataRole.UserRole) in found
+                    chapter.setHidden(bool(query) and not (chapter_match or visible_children))
+                    if query and visible_children:
+                        chapter.setExpanded(True)
+                self.toc.setCurrentItem(None)
+            for button in self.search_buttons:
+                button.setEnabled(len(self.matches) > 1)
+            self.match_index = 0
+            if self.matches:
+                self.show_match()
+            else:
+                cursor = self.browser.textCursor()
+                cursor.clearSelection()
+                self.browser.setTextCursor(cursor)
+                self.result.setText('Совпадений не найдено. Попробуйте другое слово.' if query else
+                                    'Введите слово или часть фразы. Поиск охватывает все разделы.')
+
+        def find_text(self, backward=False):
+            if self.matches:
+                step = -1 if backward else 1
+                self.match_index = (self.match_index + step) % len(self.matches)
+                self.show_match()
+
+        def show_match(self):
+            cursor, anchor = self.matches[self.match_index]
+            self.browser.setTextCursor(cursor)
+            self.browser.ensureCursorVisible()
+            with QSignalBlocker(self.toc):
+                self.toc.setCurrentItem(self.toc_items.get(anchor))
+            total = len(self.matches)
+            self.result.setText(f'Найдено: {total}. Совпадение {self.match_index + 1} из {total}')
 
         def activate_link(self, url):
             try:
