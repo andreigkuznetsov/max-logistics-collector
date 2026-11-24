@@ -97,7 +97,7 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
         def _fields(self,node,*,day=None,day_raw=None):
             # Reuse observed direct-own-slot evidence, including captions; quoted/technical branches are never own text.
             from .ui_recovery import UIFieldUnavailable
-            try:text,_=own_reading(node)
+            try:text,_=own_reading(node,allow_opaque_attachment=getattr(self,'period_evidence',False))
             except UIFieldUnavailable as error:
                 if self.diagnostics is not None:
                     try:

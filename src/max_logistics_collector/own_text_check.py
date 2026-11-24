@@ -10,9 +10,24 @@ from .storage import MessageKey
 from .ui_recovery import run_ui,restore_after_error,UIFieldUnavailable,UITargetLost
 
 
+OWN_META_CHECK_JS=r'''e=>{
+ const is=(n,tag,cls)=>n.tagName===tag&&n.classList.contains(cls);
+ const blank=n=>[...n.childNodes].every(v=>v.nodeType!==3||!v.nodeValue.trim());
+  if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
+  const div=e.children[0];
+  if(!is(div,'DIV','meta')||!(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))||!blank(div)||div.children.length!==1||!is(div.children[0],'SPAN','text'))return false;
+  const clock=div.children[0],labels=[...clock.children];
+  if(!labels.length)return true;
+  // Observed edited-clock topology. The unchanged clock parser still validates
+  // the entire raw string; this does not make metadata part of own text.
+  return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
+   !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
+ }'''
+
+
 # Observed MAX structure: quote is a separate .link/mark branch, own caption is
 # a direct .text child. No text selector match alone is never empty proof.
-OWN_STRUCTURE_JS=r'''n=>{
+OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>b.closest('.messageWrapper')===n);
  const bad=reason=>({confirmed:false,reason});
  const is=(e,tag,cls)=>e.tagName===tag&&e.classList.contains(cls);
@@ -40,17 +55,7 @@ OWN_STRUCTURE_JS=r'''n=>{
   return is(button,'BUTTON','header')&&blank(button)&&c.length>=1&&c.length<=2&&nameOK(c[0])&&
    (c.length===1||(is(c[1],'SPAN','role')&&!c[1].children.length));
  };
- const metaOK=e=>{
-  if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
-  const div=e.children[0];
-  if(!is(div,'DIV','meta')||!(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))||!blank(div)||div.children.length!==1||!is(div.children[0],'SPAN','text'))return false;
-  const clock=div.children[0],labels=kids(clock);
-  if(!labels.length)return true;
-  // Observed edited-clock topology. The unchanged clock parser still validates
-  // the entire raw string; this does not make metadata part of own text.
-  return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
-   !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
- };
+ const metaOK='''+OWN_META_CHECK_JS+r''';
  // Observed source mark beside own text or an album: a label and a separate author card.
  // Only its topology is used. The label, name and avatar are not message fields.
  const sourceMarkOK=mark=>{
@@ -139,7 +144,7 @@ OWN_STRUCTURE_JS=r'''n=>{
  if(b.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'))return bad('own_body_loading');
  const children=kids(b),texts=children.filter(e=>e.classList.contains('text'));
  if(texts.length>1)return bad('own_text_not_unique');
- const kinds=[];let media=0,quotes=0,attachments=0;
+ const kinds=[];let media=0,quotes=0,attachments=0,opaqueAttachment=false;
  for(const e of children){
   if(e.classList.contains('text')){kinds.push('own_text');continue;}
   if(e.classList.contains('header')){if(!headerOK(e))return bad('unsupported_header_structure');kinds.push('header');continue;}
@@ -147,23 +152,46 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
   if(e.classList.contains('link')){if(!quoteOK(e,texts.length===1,children.some(mediaOK)))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
   if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
-  if(e.classList.contains('attaches')){if(!attachmentOK(e))return bad('unsupported_attachment_structure');attachments++;kinds.push('attachment');continue;}
+  if(e.classList.contains('attaches')){
+   if(!attachmentOK(e)){
+    if(!(allowOpaqueAttachment && texts.length===1 &&
+         is(e,'DIV','attaches') && e.classList.length===1 &&
+         texts[0].getClientRects().length && getComputedStyle(texts[0]).visibility==='visible' &&
+         !texts[0].classList.contains('attaches')))return bad('unsupported_attachment_structure');
+    opaqueAttachment=true;
+   }
+   attachments++;kinds.push('attachment');continue;
+  }
   return bad('unrecognized_body_child');
  }
  if(!blank(b))return bad('own_text_outside_supported_slot');
  if(!texts.length&&!media&&!quotes&&!attachments)return bad('own_body_content_unconfirmed');
  if(texts.some(e=>e.querySelector('.link,.mark,.meta,.header')))return bad('technical_or_quote_inside_own_slot');
- return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,kinds};
+ return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,opaque_attachment:opaqueAttachment,kinds};
 }'''
 
 
-def own_reading(node):
-    shape=node.evaluate(OWN_STRUCTURE_JS)
+def own_reading(node, *, allow_opaque_attachment=False):
+    shape=node.evaluate(OWN_STRUCTURE_JS,allow_opaque_attachment)
     if not shape.get('confirmed'):raise UIFieldUnavailable(shape.get('reason','own_structure_unconfirmed'))
+    from .experiment import ExperimentError
     texts=node.query_selector_all('.bubble > .bubbleContent > .text')
     try:
-        if len(texts)!=shape['text_count']:raise UIFieldUnavailable('own_slot_changed')
-        text=read_message_text(texts[0]) if texts else ''
+        if len(texts)!=shape['text_count'] or (texts and not texts[0].evaluate(
+                '''(text, card)=>text.closest('.messageWrapper')===card &&
+                    !text.matches('.attaches,.link,.media,.mark,.meta,.header,.reactions') &&
+                    !text.querySelector('.attaches,.media,.messageWrapper')''',node)):
+            raise UIFieldUnavailable('own_slot_changed')
+        try:
+            text=read_message_text(texts[0]) if texts else ''
+        except ExperimentError as error:
+            if str(error) not in ('message_emoji_value_unconfirmed','message_text_unconfirmed'):
+                raise
+            raise UIFieldUnavailable(str(error)) from error
+        if shape.get('opaque_attachment') and not text.strip():
+            # An empty placeholder does not establish an own-text reading
+            # when the neighbouring attachment structure is unknown.
+            raise UIFieldUnavailable('own_body_content_unconfirmed')
     finally:
         for element in texts:element.dispose()
     # A visible supported body, exact direct slots and a stable second reading

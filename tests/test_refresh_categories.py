@@ -89,7 +89,7 @@ def test_partial_read_duplicates_and_unreadable_not_whole_database(tmp_path):
     assert_split(result, (1,1,1,1))
     assert result.message_counts == {'no_change':4} and result.read_errors == 1
     text = '\n'.join(result_lines(result))
-    assert text.index('Сообщений с ошибкой чтения: 1') > text.index('Сравнение с базой:')
+    assert text.index('Не удалось прочитать сообщений: 1') > text.index('Сравнение с базой:')
     assert sum(result.counts.values()) == 7
 
 
@@ -98,7 +98,11 @@ def test_native_qt_breakdown_zeros_and_reopen(app, tmp_path):
     from PySide6.QtWidgets import QDateEdit, QPushButton, QPlainTextEdit, QLabel
     from max_logistics_collector.offline_desktop import make_window
     from max_logistics_collector.refresh_dialog import request_dialog
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.collection_workflow import CollectionSession
     saved = prepare_workspace(tmp_path/'qt')
+    with DesktopSession(saved) as session:
+        CollectionSession(session.store).retry_backup(timeout=60)
     source = load_source(saved)
     with CorrectionSession(saved, ui_offset='+03:00') as controller:
         window = make_window(controller.projection(), controller, refresh_source=source)
@@ -112,7 +116,9 @@ def test_native_qt_breakdown_zeros_and_reopen(app, tmp_path):
         for first,last,expected in ((6,15,(7,4,1,2)), (2,2,(0,0,0,0))):
             dialog.findChild(QDateEdit,'messageDateFrom').setDate(QDate(2026,11,first))
             dialog.findChild(QDateEdit,'messageDateTo').setDate(QDate(2026,11,last))
-            dialog.findChild(QPushButton,'startMessageRefresh').click()
+            start_button = dialog.findChild(QPushButton,'startMessageRefresh')
+            assert start_button.isEnabled(), 'test history must be ready for refresh'
+            start_button.click()
             wait(app,lambda:not window.refresh_busy)
             assert_split(window.last_refresh_result,expected)
             text = dialog.findChild(QPlainTextEdit,'refreshResult').toPlainText()

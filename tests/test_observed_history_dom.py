@@ -14,7 +14,7 @@ def test_unsupported_quote_on_another_day_is_not_a_selected_message_failure(page
     from max_logistics_collector.refresh_diagnostic import DiagnosticStop
     from max_logistics_collector.ui_recovery import UIExhausted
     a,b=prepare(page,tmp_path);page.set_content(full_html())
-    if inside:target=page.locator('[data-id="GROUP-B1"]')
+    if inside:target=page.locator('[data-id="GROUP-A2"]')
     else:
         card=page.locator('[data-id="GROUP-B1"]').evaluate('n=>n.outerHTML')
         page.locator('[data-index="104"]').evaluate('(n,html)=>n.insertAdjacentHTML("beforeend",`<div class="block">${html.replace("GROUP-B1","REMOTE-BAD")}</div>`)',card)
@@ -24,9 +24,10 @@ def test_unsupported_quote_on_another_day_is_not_a_selected_message_failure(page
     def copy(node):
         key=original(node);copied.append(key.source_message_id);return key
     a._copy_key=copy;batches=[]
-    try:batches=list(read_observed(a,b))
-    except UIExhausted:assert inside
+    batches=list(read_observed(a,b))
     assert any(v.checked for v in batches)==(not inside)
+    assert sum(len(v.card_problems) for v in batches)==int(inside)
+    assert any(o.key.source_message_id=='GROUP-A3' for v in batches for o in v.observations)
     assert 'REMOTE-BAD' not in copied
     assert not hasattr(a,'window_selection') and not hasattr(a,'observation_author_needed')
 

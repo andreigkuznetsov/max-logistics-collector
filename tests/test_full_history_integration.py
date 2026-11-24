@@ -4,10 +4,10 @@ from pathlib import Path
 import json,time
 import pytest
 from tests.test_full_history import setup
-from tests.test_history_reply import scenario
+from tests.test_history_reply import SCENARIO_DAY, scenario
 from tests.test_author_association import local_page,KEY
 from max_logistics_collector import full_history as full
-from max_logistics_collector.storage import MessageKey
+from max_logistics_collector.storage import MessageKey, MessageTimeReading
 
 
 def test_frozen_period_includes_lower_and_excludes_upper_after_reopen(setup):
@@ -58,11 +58,12 @@ def test_textless_author_final_key_and_physical_card_recheck(local_page,mutation
             elif mutation=='replace':page.evaluate('originalCard.replaceWith(originalCard.cloneNode(true))')
             elif mutation=='gain_text':page.evaluate("()=>{const n=document.createElement('div');n.className='text';n.textContent='new body';originalCard.querySelector('.bubbleContent').append(n)}")
     resolver.save=save
+    expected_time=MessageTimeReading('09:01','2030-01-02T09:01','minute','+03:00')
     if mutation is None:
-        result=resolver.resolve(KEY,None)
+        result=resolver.resolve(KEY,None,expected_time=expected_time)
         assert result.author.name=='Alice' and records['author-association.json']['same_physical_card']
     else:
-        with pytest.raises(Exception,match='author_target_changed'):resolver.resolve(KEY,None)
+        with pytest.raises(Exception,match='author_target_changed'):resolver.resolve(KEY,None,expected_time=expected_time)
         assert 'author-association.json' not in records
     assert resolver.inputs==0
 
@@ -83,7 +84,10 @@ def test_textless_quote_final_copy_guard_preserves_draft_and_auth(scenario,ui_st
     with probe.browser_session(browser/'browser-profile','https://web.max.ru') as page:
         page.locator('[data-key=REPLY] .bubble > .bubbleContent > .text').evaluate('n=>n.remove()')
         adapter=SafeReplyAdapter(page,DomContract(**cfg),RunScope('max','max_link','TEST-CHAT'),None,parse_offset('+03:00'),expected_title='TEST CHAT',deadline=time.monotonic()+30,scroll_limit=0,diagnostics=ReplyDiagnostics(directory))
-        def read():return confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),None,guard=lambda:require_authenticated(page))
+        expected_time=MessageTimeReading('09:01',f'{SCENARIO_DAY}T09:01','minute','+03:00')
+        def read():
+            return confirm_relation(adapter,MessageKey('max','max_link','TEST-CHAT','REPLY'),None,
+                guard=lambda:require_authenticated(page),expected_time=expected_time)
         if ui_state=='normal':assert read()['source'].source_message_id=='SOURCE'
         else:
             with pytest.raises(AuthRequired if ui_state=='auth' else RuntimeError,match='manual_auth_required' if ui_state=='auth' else 'user_editor_content_present'):read()

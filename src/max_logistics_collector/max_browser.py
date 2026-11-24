@@ -949,6 +949,15 @@ class BrowserAdapter:
             raise ExperimentError('message_changed_during_link_copy')
         return fields
 
+    def _unreadable_anchor(self, problem):
+        # A bound identity/clock may establish scroll overlap, never coverage.
+        # read_observed withholds all checkpoints and checked intervals after
+        # any skip, so this entry cannot become a durable proof.
+        if problem.key is None or problem.value['local_time'] is None:
+            return None
+        instant=datetime.fromisoformat(problem.value['local_time']).replace(tzinfo=self.offset).astimezone(UTC)
+        return dict(key=problem.key.source_message_id,instant=instant.isoformat())
+
     def read_pass(self, number, *, prepare_newest=True):
         from playwright.sync_api import TimeoutError as BrowserTimeout
         from .author_resolution import AuthorResolver,GroupAuthorContract
@@ -958,6 +967,7 @@ class BrowserAdapter:
         if type(prepare_newest) is not bool:raise ExperimentError('invalid_newest_preparation_flag')
         if prepare_newest:self._seek_newest(timeline)
         seen = {}; seen_fields = {}; author_evidence = {}
+        card_failures=getattr(self,'card_failures',None)
         quiet=0;unconfirmed_rescans=0
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
@@ -997,10 +1007,34 @@ class BrowserAdapter:
                             outside+=1;continue  # Cached remote days are not an addressed extraction target.
                         if self.link_handler is not None and not self.link_handler.view(node):continue
                         if self.recovery_enabled:
-                            from .ui_recovery import UIExhausted
+                            from .ui_recovery import UIExhausted,UIFieldUnavailable
+                            card=card_failures.start(node,day) if card_failures is not None else None
+                            if card is not None and card['reusable'] and card['id'] in card_failures.skipped:
+                                skipped=card_failures.skipped[card['id']]
+                                if (anchor:=self._unreadable_anchor(skipped)) is not None:
+                                    try:
+                                        card_failures.recheck_anchor(skipped,node,day,card)
+                                    except Exception as error:
+                                        problem=card_failures.problem(card,node,day,error)
+                                        self._event('card_read_problem',occurrence_id=card['id'],problem=problem.value)
+                                        yield problem
+                                        raise
+                                    window_entries.append(anchor)
+                                continue
+                            if card is not None:self._event('card_read_start',**card)
                             try:fields,reading,local=self._read_card_recovering(node,day,day_raw)
-                            except UIExhausted as error:
-                                if self.link_handler is None:raise
+                            except Exception as error:
+                                if card is not None:
+                                    problem=card_failures.problem(card,node,day,error)
+                                    self._event('card_read_problem', occurrence_id=card['id'], problem=problem.value)
+                                    yield problem
+                                    if problem.error is not error and problem.error is not None:
+                                        raise problem.error from error
+                                    if problem.value['result'] in ('skipped','outside'):
+                                        if (anchor:=self._unreadable_anchor(problem)) is not None:
+                                            window_entries.append(anchor)
+                                        continue
+                                if not isinstance(error,UIExhausted) or self.link_handler is None:raise
                                 self.link_handler.failed_fields(node,error,day_raw=day_raw)
                                 if not node.evaluate('n=>n.isConnected'):self.link_handler.quarantine_new_nodes(nodes)
                                 continue
@@ -1014,7 +1048,32 @@ class BrowserAdapter:
                         if self.link_handler is not None and not self.link_handler.before_link(node,fields,reading):continue
                         try:
                             key=self._copy_key(node)
-                            fields=self._confirm_message_reading(node,key,fields,day,day_raw)
+                            # Own-slot confirmation is another local read. Capture
+                            # its exact node after the guarded native copy.
+                            confirm_card=card_failures.start(node,day) if card_failures is not None else None
+                            if confirm_card is not None:
+                                from .ui_recovery import UITargetLost
+                                if (card['instance'] != confirm_card['instance'] or
+                                        (card['id'] != confirm_card['id'] and not (card['reusable'] and confirm_card['reusable']))):
+                                    raise UITargetLost('copy_link_reading_changed',1)
+                                self._event('card_confirm_start',**confirm_card)
+                            try:
+                                fields=self._confirm_message_reading(node,key,fields,day,day_raw)
+                            except ExperimentError as error:
+                                if confirm_card is None:raise
+                                if type(error) is ExperimentError and str(error) in (
+                                        'dom_field_not_unique','unconfirmed_message_time','empty_text_not_confirmed'):
+                                    local_error=UIFieldUnavailable(str(error))
+                                elif isinstance(error,UIFieldUnavailable):
+                                    local_error=error
+                                else:raise
+                                problem=card_failures.problem(confirm_card,node,day,local_error,copied_key=key)
+                                self._event('card_read_problem',occurrence_id=confirm_card['id'],problem=problem.value)
+                                yield problem
+                                if problem.error is not None:raise problem.error
+                                if (anchor:=self._unreadable_anchor(problem)) is not None:
+                                    window_entries.append(anchor)
+                                continue
                         except Exception as error:
                             # A fresh identity was copied, but its fields/day
                             # did not survive the input boundary. Accept NONE of

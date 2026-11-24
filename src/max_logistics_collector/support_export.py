@@ -65,6 +65,12 @@ def _record(value):
         n = value.get(key)
         if type(n) is int and 0 <= n < 10**12:
             result[key] = n
+    from .card_failures import safe_card_problem
+    cards=value.get('card_problems')
+    if isinstance(cards,(list,tuple)):
+        result['card_problems']=[p for item in cards[:64] if (p:=safe_card_problem(item)) is not None]
+        result['skipped_cards']=value.get('skipped_cards') is True
+        result['read_errors']=value.get('read_errors') if type(value.get('read_errors')) is int and 0<=value['read_errors']<=10**6 else None
     return project(value, result)
 
 
@@ -146,6 +152,8 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00'):
     return _record(dict(operation=str(uuid4()), time=datetime.now(UTC).isoformat(),
                           status=result.status, counts=result.counts, message_counts=result.message_counts, categories=result.categories,
                           messages_read=result.messages_read, run_id=result.run_id,
+                          card_problems=getattr(result,'card_problems',()), skipped_cards=getattr(result,'skipped_cards',False),
+                          read_errors=getattr(result,'read_errors',None),
                           checked_intervals=len(result.checked), stop_reason=result.stop_reason,
                           diagnostic_version=3,
                           requested_period=bounds(period.requested_from, period.requested_to) if valid_period else None,

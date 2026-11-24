@@ -7,11 +7,15 @@ RED = 'color:#b42318'
 OUTCOMES = dict(success='Обновление завершено', incomplete='Обновление выполнено частично',
                 cancelled='Обновление отменено', error='Обновление завершилось с ошибкой')
 
-MAX_HISTORY_HELP='Проверяется доступная через интерфейс история MAX. Сообщения, которые MAX не предоставил интерфейсу, не гарантируются.'
+MAX_HISTORY_HELP=('Проверяется доступная через интерфейс история MAX. Сообщения, которые MAX не предоставил интерфейсу, не гарантируются. '
+                  'При ошибке чтения отдельного сообщения сбор продолжится, если переход безопасен. '
+                  'Результат будет частичным. Прочитанные сообщения сохраняются, полнота периода не подтверждается. '
+                  'Сообщение без номера рейса считается прочитанным, когда его текст прочитан достоверно. '
+                  'После частичного результата нажмите «Отправить отчёт о проблеме».')
 
 
 def stop_text(result):
-    if result.stop_reason in ('UIUnsafe', 'copy_native_input_state_unconfirmed',
+    if result.stop_reason in ('UIUnsafe', 'card_read_target_unconfirmed', 'copy_native_input_state_unconfirmed',
                               'native_input_completion_unconfirmed', 'native_input_evidence_unavailable'):
         stage = ' при уточнении автора' if result.stop_stage == 'author_enrichment' else ''
         return ('Не удалось подтвердить безопасность действия в MAX' + stage +
@@ -152,7 +156,9 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
                 ('accepted','Принятые'),('clarification','Требуют уточнения'),
                 ('excluded','Исключённые вручную'),('not_included','Не включённые автоматически')))
     if comparison:stats.extend(('', 'Сравнение с базой:', *comparison))
-    if result.read_errors:stats.extend(('', 'Сообщений с ошибкой чтения: '+str(result.read_errors)))
+    if result.read_errors:stats.extend(('', 'Не удалось прочитать сообщений: '+str(result.read_errors)))
+    elif getattr(result,'skipped_cards',False):stats.append('Есть непрочитанные сообщения. Точное число не установлено.')
+    if getattr(result,'skipped_cards',False):stats.append('Сохраните отчёт о проблеме и передайте его в поддержку.')
     run=next((r for r in runs if r.id==result.run_id),None)
     info=receipt(run) if run else None
     complete=bool(info and info['result']=='success' and confirmed(run))
@@ -170,7 +176,7 @@ def result_lines(result,*,backup_state=None,runs=(),saved=True):
         lines=[OUTCOMES['incomplete'],'Выбранный период: '+date_text((result.requested.requested_from,result.requested.requested_to)),
             'Проверены не все сообщения. Прочитанные сообщения сохранены.' if saved else
             'Проверены не все сообщения. Сохранение результата не подтверждено.',*stats,
-            'Причина остановки: '+stop_text(result)]
+            *(['Причина остановки: '+stop_text(result)] if result.stop_reason!='unreadable_cards' else [])]
         if notice:lines.append(notice)
         return lines
     lines=[OUTCOMES[result.status]]
