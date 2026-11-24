@@ -14,6 +14,7 @@ unrecognized_body_child own_text_outside_supported_slot own_body_content_unconfi
 technical_or_quote_inside_own_slot own_slot_changed dom_field_not_unique
 unconfirmed_message_time empty_text_not_confirmed message_emoji_value_unconfirmed message_text_unconfirmed
 '''.split())
+STOP_REASONS = frozenset({'operation_exception', 'authorization_required', 'target_chat_lost', 'card_read_target_unconfirmed'})
 
 
 def safe_card_problem(value):
@@ -32,7 +33,7 @@ def safe_card_problem(value):
         return None
     reason = value.get('reason')
     attempts = value.get('attempts')
-    if not isinstance(reason,str) or reason not in LOCAL_REASONS | {'operation_exception', 'authorization_required', 'target_chat_lost'}:
+    if not isinstance(reason,str) or reason not in LOCAL_REASONS | STOP_REASONS:
         return None
     if attempts is not None and (type(attempts) is not int or not 0 <= attempts <= 3):
         return None
@@ -103,13 +104,27 @@ class CardFailures:
         return dict(id=captured['id'], day=day.isoformat(), local_time=local,
                     instance=captured['instance'], reusable=captured['reusable'])
 
-    def problem(self, card, node, day, error, *, copied_key=None):
+    def require_target(self, node, day, card):
         from .history_reply_probe import require_authenticated
+        require_authenticated(self.adapter.page)
+        self.adapter._timeline()
+        if self.start(node, day) != card or self.adapter._day_for(node) != day:
+            raise UIUnsafe('card_read_target_unconfirmed')
+
+    def recheck_anchor(self, problem, node, day, card):
+        """An unreadable card may anchor another window only with a fresh key."""
+        self.require_target(node, day, card)
+        fresh = self.adapter._copy_key(node)
+        self.require_target(node, day, card)
+        if fresh != problem.key:
+            raise UIUnsafe('card_read_target_unconfirmed')
+
+    def problem(self, card, node, day, error, *, copied_key=None):
         from .refresh_process import outcome
         confirming=copied_key is not None
         original = error if confirming else (error.cause if type(error) is UIExhausted else None)
         code = str(original) if isinstance(original, UIFieldUnavailable) else outcome(error)['code']
-        reason = code if code in LOCAL_REASONS | {'authorization_required', 'target_chat_lost'} else 'operation_exception'
+        reason = code if code in LOCAL_REASONS | STOP_REASONS else 'operation_exception'
         value = dict(id=card['id'], day=card['day'], local_time=card['local_time'],
                      stage='confirm_card' if confirming else 'read_card', reason=reason,
                      attempts=1 if confirming else (error.attempts if isinstance(error, UIExhausted) else None),
@@ -118,10 +133,7 @@ class CardFailures:
         if not local_failure or (not confirming and (type(error) is not UIExhausted or error.operation != 'read_card')):
             return CardProblem(value, error)
         try:
-            require_authenticated(self.adapter.page)
-            self.adapter._timeline()
-            if self.start(node, day) != card or self.adapter._day_for(node) != day:
-                raise UIUnsafe('card_read_target_unconfirmed')
+            self.require_target(node, day, card)
             try:
                 contract=self.adapter.contract
                 can_copy=node.evaluate('''(n,v)=>{
@@ -139,10 +151,7 @@ class CardFailures:
                 if type(identity_error) is not UIExhausted or identity_error.operation != 'copy_link':
                     raise
                 key = None
-            require_authenticated(self.adapter.page)
-            self.adapter._timeline()
-            if self.start(node, day) != card or self.adapter._day_for(node) != day:
-                raise UIUnsafe('card_read_target_unconfirmed')
+            self.require_target(node, day, card)
         except Exception as stop:
             return CardProblem(value, stop)
         if key is not None:

@@ -1012,6 +1012,13 @@ class BrowserAdapter:
                             if card is not None and card['reusable'] and card['id'] in card_failures.skipped:
                                 skipped=card_failures.skipped[card['id']]
                                 if (anchor:=self._unreadable_anchor(skipped)) is not None:
+                                    try:
+                                        card_failures.recheck_anchor(skipped,node,day,card)
+                                    except Exception as error:
+                                        problem=card_failures.problem(card,node,day,error)
+                                        self._event('card_read_problem',occurrence_id=card['id'],problem=problem.value)
+                                        yield problem
+                                        raise
                                     window_entries.append(anchor)
                                 continue
                             if card is not None:self._event('card_read_start',**card)

@@ -180,7 +180,8 @@ def test_local_failure_during_confirmation_preserves_next_card(page,tmp_path,cha
     assert not any(v.checked for v in values)
 
 
-def test_unreadable_card_can_anchor_overlap_without_proving_coverage(page,tmp_path):
+@pytest.mark.parametrize('same_key',[True,False])
+def test_unreadable_card_can_anchor_overlap_without_proving_coverage(page,tmp_path,same_key):
     adapter,budget=reader(page,tmp_path,('GROUP-A2',))
     page.evaluate('''() => {
         const item=i=>document.querySelector('.item[data-index="'+i+'"]');
@@ -201,7 +202,32 @@ def test_unreadable_card_can_anchor_overlap_without_proving_coverage(page,tmp_pa
             day.after(window.syntheticOlder[1]);
         }''')
     adapter._scroll_window=scroll
+    original=adapter._copy_key
+    copied_in_second_window=[]
+    def copy(node):
+        key=original(node)
+        if key.source_message_id=='GROUP-A2' and moves:
+            copied_in_second_window.append(key)
+            if not same_key:
+                from dataclasses import replace
+                return replace(key,source_message_id='REPLACEMENT-A2')
+        return key
+    adapter._copy_key=copy
+    if not same_key:
+        from max_logistics_collector.storage import RequestedPeriod
+        adapter.period=RequestedPeriod('2026-11-13T10:00+03:00','2026-11-13T10:30+03:00')
+        page.locator('[data-id="GROUP-A2"] .meta .text').evaluate('n=>n.textContent="10:30"')
+        values=[]
+        with pytest.raises(UIUnsafe,match='card_read_target_unconfirmed'):
+            for batch in read_observed(adapter,budget):
+                values.append(batch)
+        assert copied_in_second_window
+        problem,=[p for v in values for p in v.card_problems]
+        assert problem['result']=='stopped' and problem['reason']=='card_read_target_unconfirmed'
+        assert not any(v.checked for v in values)
+        return
     values=list(read_observed(adapter,budget))
+    assert copied_in_second_window
     assert len(moves)==1
     assert sum(len(v.card_problems) for v in values)==1
     assert {'GROUP-A1','GROUP-A3','GROUP-B1'}<={o.key.source_message_id for v in values for o in v.observations}
