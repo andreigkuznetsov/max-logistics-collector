@@ -132,21 +132,21 @@ def test_cleanup_direct_and_nested_groups_propagate_instead_of_snapshot_unknown(
     from max_logistics_collector.managed import ManagedCleanupError
     assert execute(saved,Script([Batch(checked=((P.requested_from,P.requested_to),))]),P).status=='success'
     with CorrectionSession(saved) as session:
-        original=CollectionSession.backup_status
+        original=CollectionSession.snapshot_backup_status
         def fail(error):
             def status(*a,**kw):raise error
             return status
-        monkeypatch.setattr(CollectionSession,'backup_status',fail(CollectionError('safe catalog inspection error')))
+        monkeypatch.setattr(CollectionSession,'snapshot_backup_status',fail(CollectionError('safe catalog inspection error')))
         unknown=session.saved_snapshot()
         assert unknown.collection_backup['state']=='unknown'
         assert 'Состояние итоговой резервной копии' in dict(prepare_export(unknown).sheets['О выгрузке'])
         cleanup=ManagedCleanupError([OSError('synthetic uncertain close')])
         grouped=ExceptionGroup('operation and nested cleanup',[StorageError('synthetic validation'),ExceptionGroup('nested',[cleanup])])
         for error in (cleanup,grouped):
-            monkeypatch.setattr(CollectionSession,'backup_status',fail(error))
+            monkeypatch.setattr(CollectionSession,'snapshot_backup_status',fail(error))
             with pytest.raises(type(error)) as raised:session.saved_snapshot()
             assert raised.value is error
-        monkeypatch.setattr(CollectionSession,'backup_status',original)
+        monkeypatch.setattr(CollectionSession,'snapshot_backup_status',original)
         assert session.saved_snapshot().collection_backup['state']=='ready'
 
 
