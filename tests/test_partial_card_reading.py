@@ -156,7 +156,8 @@ def test_missing_identity_does_not_invent_count(page,tmp_path):
 
 
 
-def test_local_failure_during_confirmation_preserves_next_card(page,tmp_path):
+@pytest.mark.parametrize('change',['unsupported_child','duplicate_clock'])
+def test_local_failure_during_confirmation_preserves_next_card(page,tmp_path,change):
     adapter,budget=reader(page,tmp_path,())
     original=adapter._copy_key
     changes=[]
@@ -164,7 +165,10 @@ def test_local_failure_during_confirmation_preserves_next_card(page,tmp_path):
         key=original(node)
         if key.source_message_id=='GROUP-A2' and not changes:
             changes.append(True)
-            node.evaluate('n=>n.querySelector(".bubbleContent").insertAdjacentHTML("afterbegin","<div class=unknown>Unconfirmed</div>")')
+            if change=='unsupported_child':
+                node.evaluate('n=>n.querySelector(".bubbleContent").insertAdjacentHTML("afterbegin","<div class=unknown>Unconfirmed</div>")')
+            else:
+                node.evaluate('n=>{const meta=n.querySelector(".bubbleContent > .meta"); meta.after(meta.cloneNode(true));}')
         return key
     adapter._copy_key=copy
     values=list(read_observed(adapter,budget))
@@ -208,3 +212,24 @@ def test_unreadable_card_outside_hours_does_not_count_as_requested_gap(page,tmp_
     values=list(read_observed(adapter,budget))
     assert any(v.checked for v in values)
     assert not any(v.card_problems for v in values)
+
+
+
+
+def test_recycled_node_is_never_reported_as_pre_copy_identity(page,tmp_path):
+    adapter,budget=reader(page,tmp_path,())
+    original=adapter._copy_key
+    copied=[]
+    def copy(node):
+        key=original(node)
+        copied.append(key.source_message_id)
+        if key.source_message_id=='GROUP-A2':
+            node.evaluate('n=>{n.dataset.id="RECYCLED"; n.querySelector(".bubbleContent").insertAdjacentHTML("afterbegin","<div class=unknown>Replacement</div>");}')
+        return key
+    adapter._copy_key=copy
+    values=list(read_observed(adapter,budget))
+    problem,=[p for value in values for p in value.card_problems]
+    assert 'RECYCLED' in copied
+    assert problem['stage']=='read_card' and problem['identity']=='confirmed'
+    assert not any(v.checked for v in values)
+    assert 'GROUP-A3' in {o.key.source_message_id for v in values for o in v.observations}

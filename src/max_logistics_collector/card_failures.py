@@ -75,13 +75,15 @@ class CardFailures:
             const body = n.querySelector('.bubble > .bubbleContent');
             const markup = body?.innerHTML ?? null;
             const old = map.get(n);
-            if (!old || old.domId !== domId || old.day !== v.day || old.markup !== markup)
-                map.set(n, {domId, day:v.day, markup, token:v.token});
+            const sameInstance = old && old.domId === domId && old.day === v.day;
+            if (!sameInstance || old.markup !== markup)
+                map.set(n, {domId, day:v.day, markup, instance:sameInstance ? old.instance : v.token, token:v.token});
             const clocks = [...n.querySelectorAll(v.clock)];
             const clock = clocks.length===1 && clocks[0].closest('.messageWrapper')===n
                 && clocks[0].matches('.bubble > .bubbleContent > .meta > .meta > .text')
                 ? clocks[0].innerText : null;
-            return {id:map.get(n).token, clock, reusable:!!domId && markup!==null};
+            const current=map.get(n);
+            return {id:current.token, clock, instance:current.instance, reusable:!!domId && markup!==null};
         }''', dict(slot=self.slot, token=str(uuid4()), day=day.isoformat(),
                   timeline=self.adapter.contract.timeline, clock=self.adapter.contract.clock))
         if captured is None:
@@ -93,7 +95,8 @@ class CardFailures:
                 local = parsed.isoformat()
             except ExperimentError:
                 pass
-        return dict(id=captured['id'], day=day.isoformat(), local_time=local, reusable=captured['reusable'])
+        return dict(id=captured['id'], day=day.isoformat(), local_time=local,
+                    instance=captured['instance'], reusable=captured['reusable'])
 
     def problem(self, card, node, day, error, *, copied_key=None):
         from .history_reply_probe import require_authenticated
@@ -102,7 +105,8 @@ class CardFailures:
         original = error if confirming else (error.cause if type(error) is UIExhausted else None)
         code = str(original) if isinstance(original, UIFieldUnavailable) else outcome(error)['code']
         reason = code if code in LOCAL_REASONS | {'authorization_required', 'target_chat_lost'} else 'operation_exception'
-        value = dict(card, stage='confirm_card' if confirming else 'read_card', reason=reason,
+        value = dict(id=card['id'], day=card['day'], local_time=card['local_time'],
+                     stage='confirm_card' if confirming else 'read_card', reason=reason,
                      attempts=1 if confirming else (error.attempts if isinstance(error, UIExhausted) else None),
                      result='stopped', identity='unavailable')
         local_failure=isinstance(original, UIFieldUnavailable) and code in LOCAL_REASONS
@@ -115,13 +119,15 @@ class CardFailures:
                 raise UIUnsafe('card_read_target_unconfirmed')
             try:
                 contract=self.adapter.contract
-                can_copy=confirming or node.evaluate('''(n,v)=>{
+                can_copy=node.evaluate('''(n,v)=>{
                     const useControls=!!v.menu && !(v.media && n.querySelector(v.media));
                     if(useControls || !v.target)return true;
                     const regions=n.querySelectorAll(v.target);
                     return regions.length===1 && regions[0].closest('.messageWrapper')===n;
                 }''',dict(menu=contract.menu_button,media=contract.context_media,target=contract.context_target))
-                key = copied_key if confirming else self.adapter._copy_key(node) if can_copy else None
+                key = self.adapter._copy_key(node) if can_copy else None
+                if confirming and key is not None and key != copied_key:
+                    raise UIUnsafe('card_read_target_unconfirmed')
             except UIExhausted as identity_error:
                 # Ordinary exhaustion has completed the owned-menu cleanup.
                 # Target loss or an uncertain native action remains fatal.

@@ -1044,12 +1044,23 @@ class BrowserAdapter:
                             # Own-slot confirmation is another local read. Capture
                             # its exact node after the guarded native copy.
                             confirm_card=card_failures.start(node,day) if card_failures is not None else None
-                            if confirm_card is not None:self._event('card_confirm_start',**confirm_card)
+                            if confirm_card is not None:
+                                from .ui_recovery import UITargetLost
+                                if (card['instance'] != confirm_card['instance'] or
+                                        (card['id'] != confirm_card['id'] and not (card['reusable'] and confirm_card['reusable']))):
+                                    raise UITargetLost('copy_link_reading_changed',1)
+                                self._event('card_confirm_start',**confirm_card)
                             try:
                                 fields=self._confirm_message_reading(node,key,fields,day,day_raw)
-                            except UIFieldUnavailable as error:
+                            except ExperimentError as error:
                                 if confirm_card is None:raise
-                                problem=card_failures.problem(confirm_card,node,day,error,copied_key=key)
+                                if type(error) is ExperimentError and str(error) in (
+                                        'dom_field_not_unique','unconfirmed_message_time','empty_text_not_confirmed'):
+                                    local_error=UIFieldUnavailable(str(error))
+                                elif isinstance(error,UIFieldUnavailable):
+                                    local_error=error
+                                else:raise
+                                problem=card_failures.problem(confirm_card,node,day,local_error,copied_key=key)
                                 self._event('card_read_problem',occurrence_id=confirm_card['id'],problem=problem.value)
                                 yield problem
                                 if problem.error is not None:raise problem.error
