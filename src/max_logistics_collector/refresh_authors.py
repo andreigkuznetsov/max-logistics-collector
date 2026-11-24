@@ -87,7 +87,7 @@ def with_authors(adapter, batches):
         for o in batch.observations:
             if o.text.state == 'complete' and o.availability.state == 'present':
                 records[o.key] = o
-        failed = failed or bool(batch.errors)
+        failed = failed or bool(batch.errors or batch.card_problems)
         yield batch
     if not failed:
         trace = getattr(getattr(adapter, 'diagnostics', None), 'telemetry', None)

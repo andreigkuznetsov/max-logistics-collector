@@ -12,7 +12,7 @@ from .ui_recovery import run_ui,restore_after_error,UIFieldUnavailable,UITargetL
 
 # Observed MAX structure: quote is a separate .link/mark branch, own caption is
 # a direct .text child. No text selector match alone is never empty proof.
-OWN_STRUCTURE_JS=r'''n=>{
+OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>b.closest('.messageWrapper')===n);
  const bad=reason=>({confirmed:false,reason});
  const is=(e,tag,cls)=>e.tagName===tag&&e.classList.contains(cls);
@@ -147,7 +147,12 @@ OWN_STRUCTURE_JS=r'''n=>{
   if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
   if(e.classList.contains('link')){if(!quoteOK(e,texts.length===1,children.some(mediaOK)))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
   if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
-  if(e.classList.contains('attaches')){if(!attachmentOK(e))return bad('unsupported_attachment_structure');attachments++;kinds.push('attachment');continue;}
+  if(e.classList.contains('attaches')){
+   if(!attachmentOK(e) && !(allowOpaqueAttachment && texts.length===1 &&
+       is(e,'DIV','attaches') && e.classList.length===1 &&
+       !texts[0].classList.contains('attaches')))return bad('unsupported_attachment_structure');
+   attachments++;kinds.push('attachment');continue;
+  }
   return bad('unrecognized_body_child');
  }
  if(!blank(b))return bad('own_text_outside_supported_slot');
@@ -157,13 +162,23 @@ OWN_STRUCTURE_JS=r'''n=>{
 }'''
 
 
-def own_reading(node):
-    shape=node.evaluate(OWN_STRUCTURE_JS)
+def own_reading(node, *, allow_opaque_attachment=False):
+    shape=node.evaluate(OWN_STRUCTURE_JS,allow_opaque_attachment)
     if not shape.get('confirmed'):raise UIFieldUnavailable(shape.get('reason','own_structure_unconfirmed'))
+    from .experiment import ExperimentError
     texts=node.query_selector_all('.bubble > .bubbleContent > .text')
     try:
-        if len(texts)!=shape['text_count']:raise UIFieldUnavailable('own_slot_changed')
-        text=read_message_text(texts[0]) if texts else ''
+        if len(texts)!=shape['text_count'] or (texts and not texts[0].evaluate(
+                '''(text, card)=>text.closest('.messageWrapper')===card &&
+                    !text.matches('.attaches,.link,.media,.mark,.meta,.header,.reactions') &&
+                    !text.querySelector('.attaches,.media,.messageWrapper')''',node)):
+            raise UIFieldUnavailable('own_slot_changed')
+        try:
+            text=read_message_text(texts[0]) if texts else ''
+        except ExperimentError as error:
+            if str(error) not in ('message_emoji_value_unconfirmed','message_text_unconfirmed'):
+                raise
+            raise UIFieldUnavailable(str(error)) from error
     finally:
         for element in texts:element.dispose()
     # A visible supported body, exact direct slots and a stable second reading

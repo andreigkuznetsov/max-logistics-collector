@@ -193,6 +193,7 @@ class PeriodProof:
 def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None):
     """The same native reader, widened only for non-persisted boundary anchors."""
     from .refresh_diagnostic import history_window_shape, DiagnosticStop
+    from .card_failures import CardFailures, CardProblem
     from .max_browser import parse_day
     from .service_events import classify_control
     wanted=adapter.period
@@ -201,10 +202,11 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     missing=object()
     hook_names=('period_evidence','window_facts','window_selection','observation_author_needed',
         'window_observer','window_validator','window_committer','before_window','identity_observer',
-        'prepare_window_commit','emit_window_commits')
+        'prepare_window_commit','emit_window_commits','card_failures')
     previous_hooks={name:getattr(adapter,name,missing) for name in hook_names}
     adapter.period=RequestedPeriod('1970-01-01T00:00:00Z','2100-01-01T00:00:00Z')
     adapter.period_evidence=True
+    adapter.card_failures=CardFailures(adapter)
     adapter.window_facts=lambda timeline:window_facts(timeline,adapter.contract)
     pending=[];completed=[False]
     candidate=[None]
@@ -294,12 +296,13 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         proof=draft;first_window[0]=False
         value['proof_committed']=True
         position=dict(key=proof.chain[0],instant=proof.times[proof.chain[0]])
-        pending.append(Batch(checkpoint=dict(position=position,proof=proof.snapshot())))
-        record(dict(stage='observed_window',complete=complete,entries=len(data['entries']),generation=proof.generation,
+        if not adapter.card_failures.skipped:
+            pending.append(Batch(checkpoint=dict(position=position,proof=proof.snapshot())))
+        record(dict(stage='observed_window',complete=complete and not adapter.card_failures.skipped,entries=len(data['entries']),generation=proof.generation,
                     facts={k:v for k,v in facts.items() if k!='control_markup'},entries_details=data['entries'],proof=proof.snapshot(),**budget.values()))
         if complete:
             completed[0]=True
-            return 'observed_period_complete'
+            return 'observed_period_partial' if adapter.card_failures.skipped else 'observed_period_complete'
     def prepare_commit(timeline,facts):
         # Native copy/hover can move the viewport away from the prepared UI end.
         # Restore only an end actually observed at this window's start. The same
@@ -345,6 +348,9 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         for observation in adapter.read_pass(1,prepare_newest=False):
             while pending:yield pending.pop(0)
             if isinstance(observation,WindowValidated):continue
+            if isinstance(observation,CardProblem):
+                yield Batch(card_problems=(observation.value,))
+                continue
             local=datetime.fromisoformat(observation.message_time.value)
             moment=local.replace(tzinfo=adapter.offset).astimezone(UTC)
             if wanted.requested_from<=moment<wanted.requested_to:
@@ -352,7 +358,9 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
                 # Only commit() publishes a resumable proof/position pair.
                 yield Batch((observation,))
         while pending:yield pending.pop(0)
-        if completed[0]:yield Batch(checked=((wanted.requested_from,wanted.requested_to),))
+        if completed[0]:
+            if not adapter.card_failures.skipped:
+                yield Batch(checked=((wanted.requested_from,wanted.requested_to),))
         else:raise DiagnosticStop('period_boundary_not_observed')
     finally:
         adapter.period=original_period

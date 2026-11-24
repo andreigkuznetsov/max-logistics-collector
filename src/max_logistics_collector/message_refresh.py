@@ -22,6 +22,7 @@ class Batch:
     checked: tuple = ()
     errors: tuple[str, ...] = ()
     checkpoint: dict | None = None
+    card_problems: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,8 @@ class RefreshResult:
     technical_journal_saved: bool | None = None
     stop_stage: str | None = None
     exception: dict | None = None
+    card_problems: tuple = ()
+    skipped_cards: bool = False
 
 
 class MessageTotals:
@@ -100,6 +103,15 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
     totals=MessageTotals()
     categories=dict(accepted=0,clarification=0,excluded=0,not_included=0)
     read_errors_known=True
+    card_problems={}
+    skipped_cards=False
+    skipped_identified=True
+    skipped_ids=set()
+
+    def read_error_count():
+        if not read_errors_known or not skipped_identified or (skipped_cards and totals.unreadable):
+            return None
+        return len(totals.unreadable)+len(skipped_ids)
     run_id = None
     backup = None
     backup_failure=None
@@ -127,7 +139,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
     def report(stage):
         nonlocal last_stage
         last_stage=stage
-        progress(dict(stage=stage,counts=dict(counts),messages_read=totals.read(),message_counts=totals.counts(),read_errors=len(totals.unreadable) if read_errors_known else None))
+        progress(dict(stage=stage,counts=dict(counts),messages_read=totals.read(),message_counts=totals.counts(),read_errors=read_error_count()))
     def source_progress(value):
         # Browser phases must retain this owner's durable counters, including
         # during reconnect; an empty source counter map is not a reset to zero.
@@ -162,6 +174,17 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                     for batch in batches:
                         cancelled()
                         stage='verify_coverage'
+                        from .card_failures import safe_card_problem
+                        for raw in batch.card_problems:
+                            problem=safe_card_problem(raw)
+                            if problem is None:raise ValueError('invalid_card_problem')
+                            if problem['result']=='skipped':
+                                skipped_cards=True
+                                skipped_identified &= problem['identity']=='confirmed'
+                                skipped_ids.add(problem['id'])
+                                checked.clear()
+                            if len(card_problems)<64 or problem['id'] in card_problems:
+                                card_problems[problem['id']]=problem
                         candidate = union(batch.checked)
                         if any(a < period.requested_from or b > period.requested_to for a, b in candidate):
                             raise ValueError('source_coverage_outside_request')
@@ -180,14 +203,16 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                         if batch.errors:read_errors_known=False
                         readable=all(o.text.state=='complete' and o.availability.state=='present' for o in batch.observations)
                         if not readable:errors.append('Собственный текст части сообщений не подтверждён. Сохранённые прежние тексты не заменяются ошибкой чтения.')
-                        if not batch.errors and readable:
+                        if not batch.errors and readable and not skipped_cards:
                             checked.extend(candidate)
                         stage='read'
                         report('Чтение и проверка истории')
                 cancelled()
                 stage='verify_coverage'
-                status = 'success' if not errors and not gaps(period, checked) else 'incomplete'
-                if status == 'incomplete' and not errors:
+                status = 'success' if not skipped_cards and not errors and not gaps(period, checked) else 'incomplete'
+                if skipped_cards:
+                    stop_reason='unreadable_cards'
+                elif status == 'incomplete' and not errors:
                     stop_reason='coverage_not_confirmed'
                     errors.append('Источник не подтвердил исчерпывающее чтение запрошенного интервала.')
             except RefreshCancelled:
@@ -236,10 +261,11 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                     status = 'incomplete'
             stage='close_store'
             return RefreshResult(status, period, tuple(checked), counts, tuple(errors), run_id, backup,
-                                 len(totals.unreadable) if read_errors_known else None,backup_failure,totals.read(),totals.counts(),categories,
+                                 read_error_count(),backup_failure,totals.read(),totals.counts(),categories,
                                  getattr(source,'coverage_basis',None),getattr(source,'notice',None),getattr(source,'observed_end_at',None),
                                  getattr(source,'diagnostics_saved',None),stop_reason,
-                                 stop_stage=stop_stage or 'completed',exception=exception)
+                                 stop_stage=stop_stage or 'completed',exception=exception,
+                                 card_problems=tuple(card_problems.values()),skipped_cards=skipped_cards)
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup, stop_stage=stage, stop_reason='cancelled')
     except Exception as error:

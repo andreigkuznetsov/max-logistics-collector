@@ -121,7 +121,7 @@ def encode(batch):
         d=asdict(o);d['observed_at']=o.observed_at.isoformat();return d
     return dict(observations=[obs(o) for o in batch.observations],
         checked=[(a.isoformat(),b.isoformat()) for a,b in batch.checked],
-        errors=list(batch.errors),checkpoint=batch.checkpoint)
+        errors=list(batch.errors),checkpoint=batch.checkpoint,card_problems=list(batch.card_problems))
 
 
 def decode(value):
@@ -138,7 +138,7 @@ def decode(value):
             d['source_edit']=SourceEditEvidence(**s)
         observations.append(MessageObservation(**d))
     return Batch(tuple(observations),tuple((datetime.fromisoformat(a),datetime.fromisoformat(b)) for a,b in value.get('checked',[])),
-                 tuple(value.get('errors',[])),value.get('checkpoint'))
+                 tuple(value.get('errors',[])),value.get('checkpoint'),tuple(value.get('card_problems',[])))
 
 
 class RecoveryCounter:
@@ -284,6 +284,7 @@ def supervised_open(source,period,cancel,progress):
     source.stop_reason=None
     def batches():
         nonlocal checkpoint,attempt
+        saw_card_skip=False
         while True:
             if cancel.is_set():raise RefreshCancelled()
             if time.monotonic()>=deadline:
@@ -349,6 +350,7 @@ def supervised_open(source,period,cancel,progress):
                         packet=get(buffer,length,crc)
                         if packet['kind']=='batch':
                             batch=decode(packet['batch'])
+                            saw_card_skip |= any(p.get('result')=='skipped' for p in batch.card_problems)
                             # generator resumes only after execute() commits ALL
                             # observations in this batch. Failed writes close us.
                             yield batch
@@ -455,7 +457,7 @@ def supervised_open(source,period,cancel,progress):
                 source.notice=('Не удалось подтвердить безопасность действия в MAX. Автоматический повтор не выполнялся. '
                     'Прочитанные сообщения сохранены; полнота периода не подтверждена.')
                 yield Batch(errors=(source.notice,));return
-            if retryable and time.monotonic()<deadline and counter.recover():
+            if retryable and not saw_card_skip and time.monotonic()<deadline and counter.recover():
                 if attempt_record is not None:
                     attempt_record['recovery_scheduled']=True
                 progress(dict(stage='Восстанавливаем соединение с MAX. Попытка '+str(counter.failures)+' из 3',counts={}))

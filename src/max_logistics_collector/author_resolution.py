@@ -250,6 +250,9 @@ class AuthorResolver:
             owner_day=a._day_for(owner)
             if owner_day!=a._day_for(node):
                 self.group_unknown_reason='group_day_context_not_confirmed';return None
+            failures=getattr(a,'card_failures',None)
+            if failures is not None and failures.start(owner,owner_day)['id'] in failures.skipped:
+                self.group_unknown_reason='group_owner_author_not_confirmed_in_pass';return None
             owner_fields=a._fields(owner,day=owner_day)
             owner_fingerprint=(owner_fields[0],owner_fields[2],owner_day)
             owner_key=a._copy_key(owner)
