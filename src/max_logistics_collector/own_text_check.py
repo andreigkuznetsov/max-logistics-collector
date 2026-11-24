@@ -150,6 +150,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
   if(e.classList.contains('attaches')){
    if(!attachmentOK(e) && !(allowOpaqueAttachment && texts.length===1 &&
        is(e,'DIV','attaches') && e.classList.length===1 &&
+       texts[0].getClientRects().length && getComputedStyle(texts[0]).visibility==='visible' &&
        !texts[0].classList.contains('attaches')))return bad('unsupported_attachment_structure');
    attachments++;kinds.push('attachment');continue;
   }

@@ -23,6 +23,8 @@ from tests.test_refresh_diagnostic import page
 
 @pytest.mark.parametrize(('markup', 'expected'), [
     ('<div class="text">ordinary report</div>', 'ordinary report'),
+    ('<div class="attaches"><section>Other</section></div><div class="text" style="display:none">1311GOJMOI2</div>', None),
+    ('<div class="attaches"><section>Other</section></div><div class="text" style="visibility:hidden">1311GOJMOI2</div>', None),
     ('<div class="media"><div class="grid"><button class="tile"></button></div></div>', ''),
     ('<div class="attaches"><section>9999SYNTHETIC1</section></div><div class="text">1311GOJMOI2</div>', '1311GOJMOI2'),
     ('<div class="attaches"><section>9999SYNTHETIC1</section></div><div class="text">ordinary report</div>', 'ordinary report'),
@@ -118,7 +120,7 @@ def test_repeated_partial_refresh_and_restart_export(page,tmp_path):
         from max_logistics_collector.flight_corrections import CorrectionSession
         with CorrectionSession(workspace) as session:
             if number==0:
-                chosen=next(row for row in session.projection().accepted if row.key[-1]=='GROUP-A1')
+                chosen=session.projection().accepted[0]
                 session.exclude(chosen,'Synthetic manual decision',str(uuid4()))
                 decisions=session.store.flight_decision_snapshot()
             else:
@@ -138,15 +140,10 @@ sys.stdout.buffer.write(export_bytes(Path(sys.argv[1])))
 
 
 def test_missing_identity_does_not_invent_count(page,tmp_path):
-    from max_logistics_collector.ui_recovery import UIExhausted
     workspace=prepare_workspace(tmp_path/'saved')
-    adapter,budget=reader(page,tmp_path/'reader',('GROUP-A2',))
-    original=adapter._copy_key
-    def copy(node):
-        if node.get_attribute('data-id')=='GROUP-A2':
-            raise UIExhausted('copy_link',3,UIFieldUnavailable('synthetic_no_identity'))
-        return original(node)
-    adapter._copy_key=copy
+    adapter,budget=reader(page,tmp_path/'reader',())
+    page.locator('[data-id="GROUP-A2"] .media').evaluate(
+        'n=>n.outerHTML="<div class=attaches><div>Unrecognized attachment</div></div>"')
     class Source:
         scope=SCOPE
         @contextmanager
@@ -155,3 +152,59 @@ def test_missing_identity_does_not_invent_count(page,tmp_path):
     result=execute(workspace,Source(),PERIOD)
     assert result.status=='incomplete' and result.skipped_cards and result.read_errors is None
     assert not result.checked and result.card_problems[0]['identity']=='unavailable'
+
+
+
+
+def test_local_failure_during_confirmation_preserves_next_card(page,tmp_path):
+    adapter,budget=reader(page,tmp_path,())
+    original=adapter._copy_key
+    changes=[]
+    def copy(node):
+        key=original(node)
+        if key.source_message_id=='GROUP-A2' and not changes:
+            changes.append(True)
+            node.evaluate('n=>n.querySelector(".bubbleContent").insertAdjacentHTML("afterbegin","<div class=unknown>Unconfirmed</div>")')
+        return key
+    adapter._copy_key=copy
+    values=list(read_observed(adapter,budget))
+    problem,=[p for value in values for p in value.card_problems]
+    assert problem['stage']=='confirm_card' and problem['result']=='skipped'
+    assert 'GROUP-A3' in {o.key.source_message_id for v in values for o in v.observations}
+    assert not any(v.checked for v in values)
+
+
+def test_unreadable_card_can_anchor_overlap_without_proving_coverage(page,tmp_path):
+    adapter,budget=reader(page,tmp_path,('GROUP-A2',))
+    page.evaluate('''() => {
+        const item=i=>document.querySelector('.item[data-index="'+i+'"]');
+        window.syntheticOlder=[item(98),item(100)];
+        window.syntheticOlder.forEach(n=>n.remove());
+        item(99).dataset.index='100';
+    }''')
+    moves=[]
+    def scroll(*args,**kwargs):
+        assert not moves
+        moves.append(True)
+        page.evaluate('''() => {
+            const item=i=>document.querySelector('.item[data-index="'+i+'"]');
+            [102,103,104].forEach(i=>item(i).remove());
+            const day=item(100);
+            day.dataset.index='99';
+            day.before(window.syntheticOlder[0]);
+            day.after(window.syntheticOlder[1]);
+        }''')
+    adapter._scroll_window=scroll
+    values=list(read_observed(adapter,budget))
+    assert len(moves)==1
+    assert sum(len(v.card_problems) for v in values)==1
+    assert {'GROUP-A1','GROUP-A3','GROUP-B1'}<={o.key.source_message_id for v in values for o in v.observations}
+    assert not any(v.checked or v.checkpoint for v in values)
+
+
+def test_unreadable_card_outside_hours_does_not_count_as_requested_gap(page,tmp_path):
+    adapter,budget=reader(page,tmp_path,('GROUP-A1',))
+    page.locator('[data-id="GROUP-A1"] .meta--text > .text').evaluate('n=>n.textContent="09:59"')
+    values=list(read_observed(adapter,budget))
+    assert any(v.checked for v in values)
+    assert not any(v.card_problems for v in values)

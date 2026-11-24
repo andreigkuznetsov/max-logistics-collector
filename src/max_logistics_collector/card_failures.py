@@ -1,6 +1,6 @@
 """Unreadable cards carry no observation or evidence of period coverage."""
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 from .experiment import ExperimentError
@@ -39,21 +39,27 @@ def safe_card_problem(value):
     result, identity = value.get('result'), value.get('identity')
     if result not in ('skipped', 'stopped') or identity not in ('confirmed', 'unavailable'):
         return None
-    return dict(id=token, day=day, local_time=local_time.isoformat() if local_time else None,
-                stage='read_card', reason=reason, attempts=attempts, result=result, identity=identity)
+    stage=value.get('stage')
+    if stage not in ('read_card','confirm_card'):
+        return None
+    return dict(id=token, day=day, local_time=local_time.isoformat(timespec='minutes') if local_time else None,
+                stage=stage, reason=reason, attempts=attempts, result=result, identity=identity)
 
 
 @dataclass(frozen=True)
 class CardProblem:
     value: dict
     error: Exception | None = None
+    key: object = None
 
 
 class CardFailures:
-    def __init__(self, adapter):
+    def __init__(self, adapter, period):
         self.adapter = adapter
+        self.period = period
+        self.has_gap = False
         self.slot = 'refreshCard_' + uuid4().hex
-        self.skipped = set()
+        self.skipped = {}
         self.confirmed = {}
 
     def start(self, node, day):
@@ -64,14 +70,18 @@ class CardFailures:
             if (!n.isConnected || !n.closest(v.timeline)) return null;
             const map = globalThis[v.slot] ??= new WeakMap();
             const domId = n.getAttribute('data-id');
+            // Virtualized history can reuse the same mounted element. Compare
+            // the owned body in page memory only; never export this markup.
+            const body = n.querySelector('.bubble > .bubbleContent');
+            const markup = body?.innerHTML ?? null;
             const old = map.get(n);
-            if (!old || old.domId !== domId || old.day !== v.day)
-                map.set(n, {domId, day:v.day, token:v.token});
+            if (!old || old.domId !== domId || old.day !== v.day || old.markup !== markup)
+                map.set(n, {domId, day:v.day, markup, token:v.token});
             const clocks = [...n.querySelectorAll(v.clock)];
             const clock = clocks.length===1 && clocks[0].closest('.messageWrapper')===n
                 && clocks[0].matches('.bubble > .bubbleContent > .meta > .meta > .text')
                 ? clocks[0].innerText : null;
-            return {id:map.get(n).token, clock};
+            return {id:map.get(n).token, clock, reusable:!!domId && markup!==null};
         }''', dict(slot=self.slot, token=str(uuid4()), day=day.isoformat(),
                   timeline=self.adapter.contract.timeline, clock=self.adapter.contract.clock))
         if captured is None:
@@ -83,18 +93,20 @@ class CardFailures:
                 local = parsed.isoformat()
             except ExperimentError:
                 pass
-        return dict(id=captured['id'], day=day.isoformat(), local_time=local)
+        return dict(id=captured['id'], day=day.isoformat(), local_time=local, reusable=captured['reusable'])
 
-    def problem(self, card, node, day, day_raw, error):
+    def problem(self, card, node, day, error, *, copied_key=None):
         from .history_reply_probe import require_authenticated
         from .refresh_process import outcome
-        original = error.cause if type(error) is UIExhausted else None
+        confirming=copied_key is not None
+        original = error if confirming else (error.cause if type(error) is UIExhausted else None)
         code = str(original) if isinstance(original, UIFieldUnavailable) else outcome(error)['code']
         reason = code if code in LOCAL_REASONS | {'authorization_required', 'target_chat_lost'} else 'operation_exception'
-        value = dict(card, stage='read_card', reason=reason,
-                     attempts=error.attempts if isinstance(error, UIExhausted) else None,
+        value = dict(card, stage='confirm_card' if confirming else 'read_card', reason=reason,
+                     attempts=1 if confirming else (error.attempts if isinstance(error, UIExhausted) else None),
                      result='stopped', identity='unavailable')
-        if type(error) is not UIExhausted or error.operation != 'read_card' or not isinstance(original, UIFieldUnavailable) or code not in LOCAL_REASONS:
+        local_failure=isinstance(original, UIFieldUnavailable) and code in LOCAL_REASONS
+        if not local_failure or (not confirming and (type(error) is not UIExhausted or error.operation != 'read_card')):
             return CardProblem(value, error)
         try:
             require_authenticated(self.adapter.page)
@@ -102,7 +114,14 @@ class CardFailures:
             if self.start(node, day) != card or self.adapter._day_for(node) != day:
                 raise UIUnsafe('card_read_target_unconfirmed')
             try:
-                key = self.adapter._copy_key(node)
+                contract=self.adapter.contract
+                can_copy=confirming or node.evaluate('''(n,v)=>{
+                    const useControls=!!v.menu && !(v.media && n.querySelector(v.media));
+                    if(useControls || !v.target)return true;
+                    const regions=n.querySelectorAll(v.target);
+                    return regions.length===1 && regions[0].closest('.messageWrapper')===n;
+                }''',dict(menu=contract.menu_button,media=contract.context_media,target=contract.context_target))
+                key = copied_key if confirming else self.adapter._copy_key(node) if can_copy else None
             except UIExhausted as identity_error:
                 # Ordinary exhaustion has completed the owned-menu cleanup.
                 # Target loss or an uncertain native action remains fatal.
@@ -115,7 +134,16 @@ class CardFailures:
                 raise UIUnsafe('card_read_target_unconfirmed')
         except Exception as stop:
             return CardProblem(value, stop)
-        self.skipped.add(card['id'])
         if key is not None:
             value.update(id=self.confirmed.setdefault(key, card['id']), identity='confirmed')
-        return CardProblem(dict(value, result='skipped'))
+        local_time = None if code=='unsupported_meta_structure' else card['local_time']
+        value['local_time']=local_time
+        inside = True
+        if local_time is not None:
+            instant = datetime.fromisoformat(local_time).replace(tzinfo=self.adapter.offset).astimezone(UTC)
+            inside = (instant < self.period.requested_to and
+                      instant + timedelta(minutes=1) > self.period.requested_from)
+        self.has_gap |= inside
+        problem=CardProblem(dict(value, result='skipped' if inside else 'outside'),key=key)
+        self.skipped[card['id']]=problem
+        return problem
