@@ -10,6 +10,21 @@ from .storage import MessageKey
 from .ui_recovery import run_ui,restore_after_error,UIFieldUnavailable,UITargetLost
 
 
+OWN_META_CHECK_JS=r'''e=>{
+ const is=(n,tag,cls)=>n.tagName===tag&&n.classList.contains(cls);
+ const blank=n=>[...n.childNodes].every(v=>v.nodeType!==3||!v.nodeValue.trim());
+  if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
+  const div=e.children[0];
+  if(!is(div,'DIV','meta')||!(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))||!blank(div)||div.children.length!==1||!is(div.children[0],'SPAN','text'))return false;
+  const clock=div.children[0],labels=[...clock.children];
+  if(!labels.length)return true;
+  // Observed edited-clock topology. The unchanged clock parser still validates
+  // the entire raw string; this does not make metadata part of own text.
+  return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
+   !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
+ }'''
+
+
 # Observed MAX structure: quote is a separate .link/mark branch, own caption is
 # a direct .text child. No text selector match alone is never empty proof.
 OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
@@ -40,17 +55,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
   return is(button,'BUTTON','header')&&blank(button)&&c.length>=1&&c.length<=2&&nameOK(c[0])&&
    (c.length===1||(is(c[1],'SPAN','role')&&!c[1].children.length));
  };
- const metaOK=e=>{
-  if(!is(e,'SPAN','meta')||!blank(e)||e.children.length!==1)return false;
-  const div=e.children[0];
-  if(!is(div,'DIV','meta')||!(div.classList.contains('meta--text')||div.classList.contains('meta--bubbled-inside'))||!blank(div)||div.children.length!==1||!is(div.children[0],'SPAN','text'))return false;
-  const clock=div.children[0],labels=kids(clock);
-  if(!labels.length)return true;
-  // Observed edited-clock topology. The unchanged clock parser still validates
-  // the entire raw string; this does not make metadata part of own text.
-  return clock.getAttribute('role')==='button'&&labels.length===1&&is(labels[0],'SPAN','edited')&&
-   !labels[0].children.length&&labels[0].textContent.trim()==='ред.';
- };
+ const metaOK='''+OWN_META_CHECK_JS+r''';
  // Observed source mark beside own text or an album: a label and a separate author card.
  // Only its topology is used. The label, name and avatar are not message fields.
  const sourceMarkOK=mark=>{

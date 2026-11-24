@@ -64,6 +64,7 @@ class CardFailures:
 
     def start(self, node, day):
         from .max_browser import time_reading
+        from .own_text_check import OWN_META_CHECK_JS
         # One random token per mounted node and DOM identifier. No raw DOM ID,
         # text, or unvalidated time is written to diagnostics.
         captured = node.evaluate('''(n, v) => {
@@ -78,10 +79,14 @@ class CardFailures:
             const sameInstance = old && old.domId === domId && old.day === v.day;
             if (!sameInstance || old.markup !== markup)
                 map.set(n, {domId, day:v.day, markup, instance:sameInstance ? old.instance : v.token, token:v.token});
-            const clocks = [...n.querySelectorAll(v.clock)];
-            const clock = clocks.length===1 && clocks[0].closest('.messageWrapper')===n
-                && clocks[0].matches('.bubble > .bubbleContent > .meta > .meta > .text')
-                ? clocks[0].innerText : null;
+            const metaOK='''+OWN_META_CHECK_JS+r''';
+            const bodies=[...n.querySelectorAll('.bubble > .bubbleContent')].filter(b=>b.closest('.messageWrapper')===n);
+            const meta=bodies.length===1 ? [...bodies[0].children].filter(e=>e.classList.contains('meta')) : [];
+            const clocks=[...n.querySelectorAll(v.clock)];
+            const clock=clocks.length===1 && meta.length===1 && metaOK(meta[0])
+                && clocks[0]===meta[0].firstElementChild.firstElementChild
+                && clocks[0].getClientRects().length
+                && getComputedStyle(clocks[0]).visibility==='visible' ? clocks[0].innerText : null;
             const current=map.get(n);
             return {id:current.token, clock, instance:current.instance, reusable:!!domId && markup!==null};
         }''', dict(slot=self.slot, token=str(uuid4()), day=day.isoformat(),
@@ -145,7 +150,7 @@ class CardFailures:
         local_time = None if code=='unsupported_meta_structure' else card['local_time']
         value['local_time']=local_time
         inside = True
-        if local_time is not None:
+        if key is not None and local_time is not None:
             instant = datetime.fromisoformat(local_time).replace(tzinfo=self.adapter.offset).astimezone(UTC)
             inside = (instant < self.period.requested_to and
                       instant + timedelta(minutes=1) > self.period.requested_from)

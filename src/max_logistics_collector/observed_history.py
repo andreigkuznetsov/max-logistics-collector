@@ -241,7 +241,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
             for i,node,day,raw in cards:
                 if day!=hint.astimezone(adapter.offset).date():continue
                 try:
-                    own_reading(node)
+                    own_reading(node,allow_opaque_attachment=True)
                     _,local=adapter._message_time(node,day,adapter._clock_text(node,day,raw),raw)
                 except (UIFieldUnavailable,ExperimentError):continue
                 if local.replace(tzinfo=adapter.offset).astimezone(UTC)==hint:selected.add(i)
@@ -253,7 +253,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
         for candidates in (reversed(before),iter(after)):
             for i,node,day,raw in candidates:
                 try:
-                    own_reading(node)
+                    own_reading(node,allow_opaque_attachment=True)
                     adapter._message_time(node,day,adapter._clock_text(node,day,raw),raw)
                 except (UIFieldUnavailable,ExperimentError):continue
                 selected.add(i);break

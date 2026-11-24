@@ -235,3 +235,40 @@ def test_recycled_node_is_never_reported_as_pre_copy_identity(page,tmp_path):
     assert problem['stage']=='read_card' and problem['identity']=='confirmed'
     assert not any(v.checked for v in values)
     assert 'GROUP-A3' in {o.key.source_message_id for v in values for o in v.observations}
+
+
+@pytest.mark.parametrize('fault',['hidden_clock','bad_meta','unconfirmed_identity'])
+def test_outside_skip_needs_owned_visible_clock_and_identity(page,tmp_path,fault):
+    adapter,budget=reader(page,tmp_path,('GROUP-A1',))
+    clock=page.locator('[data-id="GROUP-A1"] .meta--text > .text')
+    clock.evaluate('n=>n.textContent="09:59"')
+    if fault=='hidden_clock':
+        clock.evaluate('n=>n.style.display="none"')
+    elif fault=='bad_meta':
+        clock.evaluate('n=>n.parentElement.append(document.createElement("i"))')
+    else:
+        page.locator('[data-id="GROUP-A1"] .bubbleContent > .text').evaluate('n=>n.remove()')
+    values=list(read_observed(adapter,budget))
+    problem,=[p for batch in values for p in batch.card_problems]
+    assert problem['result']=='skipped'
+    if fault=='unconfirmed_identity':
+        assert problem['identity']=='unavailable'
+    else:
+        assert problem['local_time'] is None
+    assert not any(batch.checked or batch.checkpoint for batch in values)
+
+
+@pytest.mark.parametrize('resume',[False,True])
+def test_readable_own_text_next_to_opaque_attachment_can_anchor_boundary(page,tmp_path,resume):
+    from tests.test_observed_history_dom import empty_day_setup
+    checkpoint=None
+    if resume:
+        adapter,budget=empty_day_setup(page,tmp_path/'baseline')
+        values=list(read_observed(adapter,budget))
+        checkpoint=next(v.checkpoint for v in reversed(values) if v.checkpoint)
+    adapter,budget=empty_day_setup(page,tmp_path/'opaque')
+    page.locator('[data-id="GROUP-A1"] .bubbleContent, [data-id="GROUP-B1"] .bubbleContent').evaluate_all(
+        'ns=>ns.forEach(n=>n.insertAdjacentHTML("afterbegin","<div class=attaches><section>Opaque fixture</section></div>"))')
+    values=list(read_observed(adapter,budget,checkpoint=checkpoint))
+    assert any(v.checked for v in values)
+    assert not any(v.observations or v.card_problems for v in values)
