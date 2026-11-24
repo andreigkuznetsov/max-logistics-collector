@@ -89,7 +89,7 @@ def test_partial_read_duplicates_and_unreadable_not_whole_database(tmp_path):
     assert_split(result, (1,1,1,1))
     assert result.message_counts == {'no_change':4} and result.read_errors == 1
     text = '\n'.join(result_lines(result))
-    assert text.index('Сообщений с ошибкой чтения: 1') > text.index('Сравнение с базой:')
+    assert text.index('Не удалось прочитать сообщений: 1') > text.index('Сравнение с базой:')
     assert sum(result.counts.values()) == 7
 
 
