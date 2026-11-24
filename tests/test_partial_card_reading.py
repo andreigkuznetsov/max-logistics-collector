@@ -272,3 +272,16 @@ def test_readable_own_text_next_to_opaque_attachment_can_anchor_boundary(page,tm
     values=list(read_observed(adapter,budget,checkpoint=checkpoint))
     assert any(v.checked for v in values)
     assert not any(v.observations or v.card_problems for v in values)
+
+
+def test_empty_visible_placeholder_next_to_opaque_attachment_is_not_a_read(page,tmp_path):
+    adapter,budget=reader(page,tmp_path,())
+    page.locator('[data-id="GROUP-A1"] .bubbleContent > .text').evaluate(
+        'n=>{n.style.minHeight="20px"; n.textContent=" "; '
+        'n.insertAdjacentHTML("beforebegin","<div class=attaches><section>Unknown attachment</section></div>")}')
+    values=list(read_observed(adapter,budget))
+    problem,=[p for batch in values for p in batch.card_problems]
+    assert problem['reason']=='own_body_content_unconfirmed'
+    read={o.key.source_message_id for batch in values for o in batch.observations}
+    assert 'GROUP-A1' not in read and 'GROUP-B1' in read
+    assert not any(batch.checked or batch.checkpoint for batch in values)

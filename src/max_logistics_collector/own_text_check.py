@@ -144,7 +144,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  if(b.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'))return bad('own_body_loading');
  const children=kids(b),texts=children.filter(e=>e.classList.contains('text'));
  if(texts.length>1)return bad('own_text_not_unique');
- const kinds=[];let media=0,quotes=0,attachments=0;
+ const kinds=[];let media=0,quotes=0,attachments=0,opaqueAttachment=false;
  for(const e of children){
   if(e.classList.contains('text')){kinds.push('own_text');continue;}
   if(e.classList.contains('header')){if(!headerOK(e))return bad('unsupported_header_structure');kinds.push('header');continue;}
@@ -153,10 +153,13 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
   if(e.classList.contains('link')){if(!quoteOK(e,texts.length===1,children.some(mediaOK)))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
   if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
   if(e.classList.contains('attaches')){
-   if(!attachmentOK(e) && !(allowOpaqueAttachment && texts.length===1 &&
-       is(e,'DIV','attaches') && e.classList.length===1 &&
-       texts[0].getClientRects().length && getComputedStyle(texts[0]).visibility==='visible' &&
-       !texts[0].classList.contains('attaches')))return bad('unsupported_attachment_structure');
+   if(!attachmentOK(e)){
+    if(!(allowOpaqueAttachment && texts.length===1 &&
+         is(e,'DIV','attaches') && e.classList.length===1 &&
+         texts[0].getClientRects().length && getComputedStyle(texts[0]).visibility==='visible' &&
+         !texts[0].classList.contains('attaches')))return bad('unsupported_attachment_structure');
+    opaqueAttachment=true;
+   }
    attachments++;kinds.push('attachment');continue;
   }
   return bad('unrecognized_body_child');
@@ -164,7 +167,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  if(!blank(b))return bad('own_text_outside_supported_slot');
  if(!texts.length&&!media&&!quotes&&!attachments)return bad('own_body_content_unconfirmed');
  if(texts.some(e=>e.querySelector('.link,.mark,.meta,.header')))return bad('technical_or_quote_inside_own_slot');
- return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,kinds};
+ return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,opaque_attachment:opaqueAttachment,kinds};
 }'''
 
 
@@ -185,6 +188,10 @@ def own_reading(node, *, allow_opaque_attachment=False):
             if str(error) not in ('message_emoji_value_unconfirmed','message_text_unconfirmed'):
                 raise
             raise UIFieldUnavailable(str(error)) from error
+        if shape.get('opaque_attachment') and not text.strip():
+            # An empty placeholder does not establish an own-text reading
+            # when the neighbouring attachment structure is unknown.
+            raise UIFieldUnavailable('own_body_content_unconfirmed')
     finally:
         for element in texts:element.dispose()
     # A visible supported body, exact direct slots and a stable second reading
