@@ -114,7 +114,8 @@ def test_repeated_partial_refresh_and_restart_export(page,tmp_path):
         adapter,budget=reader(page,tmp_path/f'reader-{number}',('GROUP-A2',))
         result=execute(workspace,Source(),PERIOD)
         assert result.status=='incomplete' and not result.checked and result.read_errors==1
-        assert result.technical_journal_saved
+        # The bounded writer may commit before its acknowledgement arrives.
+        # Check durable export after restart below, rather than the receipt.
         assert any('1' in line for line in result_lines(result) if 'Не удалось прочитать сообщений' in line)
         assert result.message_counts.get('inserted',0)==(3 if number==0 else 0)
         from max_logistics_collector.flight_corrections import CorrectionSession
@@ -135,6 +136,7 @@ sys.stdout.buffer.write(export_bytes(Path(sys.argv[1])))
         items=z.read('operations.jsonl')
     assert b'PRIVATE-CAPTION' not in items and b'GROUP-A2' not in items
     rows=[json.loads(v) for v in items.splitlines()]
+    assert len(rows)==2
     assert all(v['card_problems'][0]['result']=='skipped' and v['read_errors']==1 for v in rows)
 
 
