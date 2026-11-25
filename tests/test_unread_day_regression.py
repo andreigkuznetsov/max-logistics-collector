@@ -119,7 +119,8 @@ def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
 
     adapter, budget = current_day(page, tmp_path)
     adapter.contract = replace(adapter.contract, day='.capsuleSeparator .capsule', calendar_year=2026)
-    original = adapter.contract
+    from max_logistics_collector.observed_day import observed_day_contract
+    adapter.contract = observed_day_contract(adapter.contract)
     page.evaluate("""bad=>{
         const first = document.querySelector('[data-index="98"]');
         const second = document.querySelector('[data-index="99"]');
@@ -144,6 +145,15 @@ def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
     first_block.evaluate('n=>n.setAttribute("role","listitem")')
     page.locator('[data-index="99"] > .block').evaluate('n=>n.setAttribute("role","listitem")')
     batches = []
+    target = page.locator('[data-id="GROUP-A1"]').first.element_handle()
+    try:
+        if invalid in ('unknown-label', 'wrapper-text'):
+            with pytest.raises(ExperimentError):
+                adapter._day_for(target)
+        elif invalid is None:
+            assert adapter._day_for(target).isoformat() == '2026-11-13'
+    finally:
+        target.dispose()
     if invalid:
         with pytest.raises((HistoryGap, ExperimentError)) as exc:
             for batch in read_observed(adapter, budget):
@@ -155,4 +165,3 @@ def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
         assert len([o for batch in batches for o in batch.observations]) == 4
         assert any(batch.checkpoint for batch in batches)
         assert any(batch.checked for batch in batches)
-    assert adapter.contract is original

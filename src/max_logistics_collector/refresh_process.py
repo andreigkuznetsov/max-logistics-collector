@@ -160,6 +160,7 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
     from .diagnostic_trace import attach_signals,observed_diagnostics
     from .refresh_diagnostic import Limits,Budget,bounded_adapter,wait_for_history,select_chat
     from .observed_history import read_observed
+    from .observed_day import observed_day_contract
     from .chat_navigation import ChatNavigator
     root=Path(settings['root'])
     cfg,contract,scope,offset=load_probe_config(root)
@@ -168,7 +169,7 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
     limits=Limits(seconds=settings.get('seconds',1800),scrolls=200,unique=10000,copies=30000,
                   transition_ms=settings.get('transition_ms',15000))
     budget=Budget(limits,deadline,cancel);budget.telemetry=trace
-    contract=replace(contract,timeout_ms=30000,max_scrolls=200)
+    contract=observed_day_contract(replace(contract,timeout_ms=30000,max_scrolls=200))
     directory=Path(settings['directory'])
     from .private_files import private_directory
     private_directory(directory,exclusive=True)

@@ -874,17 +874,22 @@ class BrowserAdapter:
                 else:raise cleanup_errors[0][1]
 
     def _day_for(self, node):
+        from .observed_day import VALID_LEAF_DAY_JS, leaf_day_selector
         raw = node.evaluate('''(node, c) => {
+            const validLeafDay=(''' + VALID_LEAF_DAY_JS + ''');
             const root = document.querySelector(c.timeline);
             if (!node.isConnected || !root?.contains(node)) return null;
             let day = null;
             for (const item of root.querySelectorAll(c.day + ', ' + c.message)) {
                 if (item === node) return day;
-                if (item.matches(c.day)) day = item.innerText;
+                if (item.matches(c.day)) {
+                    if(c.leafDay&&item.matches(c.leafDay)&&!validLeafDay(item))return null;
+                    day = item.innerText;
+                }
             }
             return null;
         }''', {'timeline': self.contract.timeline, 'day': self.contract.day,
-              'message': self.contract.message})
+              'message': self.contract.message, 'leafDay': leaf_day_selector(self.contract)})
         if raw is None:
             raise ExperimentError('message_day_context_changed')
         return parse_day(raw, self.clock().astimezone(self.offset), self.contract.calendar_year)
