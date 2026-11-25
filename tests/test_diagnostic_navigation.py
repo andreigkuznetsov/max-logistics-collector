@@ -39,6 +39,36 @@ def test_ready_sidebar_selects_unique_chat_and_confirms_full_key(page,tmp_path):
     assert a.recovery_enabled
 
 
+
+@pytest.mark.parametrize('variant', ['sidebar', 'outside', 'two_fields'])
+def test_naiti_search_requires_one_sidebar_field(page, tmp_path, variant):
+    a, b, _ = ready(page, tmp_path, 'missing')
+    page.evaluate("""variant=>{
+        const control='<div class="header"><div class="addition"><div class="search">'+
+          '<div class="input input--m input--default"><input type="text" class="field" placeholder="Найти"></div>'+
+          '</div></div></div>';
+        const mount=variant==='outside'?control:
+          '<aside class="aside"><div class="aside">'+control+(variant==='two_fields'?control:'')+'</div></aside>';
+        document.body.insertAdjacentHTML('beforeend',mount);
+        window.searchInputs=[];
+        document.querySelectorAll('input.field').forEach(field=>field.addEventListener('input',()=>{
+            window.searchInputs.push(field.value);
+            document.querySelector('.cell h3').textContent=field.value;
+        }));
+    }""", variant)
+    if variant != 'sidebar':
+        with pytest.raises(ExperimentError, match='navigation_search_not_unique_or_unavailable'):
+            select_chat(a, b, a.diagnostics)
+        assert page.evaluate('searchInputs') == []
+        assert page.evaluate('sidebarClicks') == b.copies == 0
+        return
+    result = select_chat(a, b, a.diagnostics)
+    assert result['confirmed'] and 'search_exact_title' in result['actions']
+    assert page.evaluate('searchInputs') == [a.expected_title]
+    assert page.evaluate('sidebarClicks') == b.copies == len(b.keys) == 1
+    assert all(key.chat_id == a.scope.chat_id for key in b.keys)
+
+
 def test_already_open_chat_is_confirmed_without_sidebar_input(page,tmp_path):
     a,b=adapter(page,tmp_path,Limits(seconds=8));page.evaluate('window.sidebarClicks=0')
     state=wait_for_history(page,a.contract,b,a.diagnostics,a.expected_title,allow_chat_list=True)

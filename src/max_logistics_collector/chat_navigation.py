@@ -18,7 +18,11 @@ from .max_browser import message_key,validate_chat_url
 class NavigationContract:
     chat_buttons:str='.scrollListScrollable button.cell:has(h3.title)'
     row_title:str='h3.title'
-    search:str='input[placeholder="Поиск"], input[placeholder="Поиск..."], input[placeholder="Поиск по чатам"], input[placeholder="Поиск…"]'
+    search:str=(
+        'input[placeholder="Поиск"], input[placeholder="Поиск..."], '
+        'input[placeholder="Поиск по чатам"], input[placeholder="Поиск…"], '
+        'aside.aside .header .search input.field[placeholder="Найти"]'
+    )
 
 
 class ChatNavigator:
