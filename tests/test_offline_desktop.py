@@ -1,8 +1,8 @@
 """Native Qt events over a separate immutable synthetic copy; browser mocked."""
 import pytest
 pytest.importorskip('PySide6')
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton, QTextEdit, QLabel
 from PySide6.QtTest import QTest
 from max_logistics_collector.offline_desktop import make_window
@@ -30,6 +30,65 @@ def window(app, saved_copy):
     yield w
     w.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize('dark', [False, True], ids=['light-system', 'dark-system'])
+def test_light_saved_window_keeps_text_readable(app, saved_copy, dark):
+    original = app.palette()
+    system = QPalette(original)
+    colors = ('#202020', '#ffffff') if dark else ('#ffffff', '#202020')
+    background, foreground = map(QColor, colors)
+    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base,
+                 QPalette.ColorRole.AlternateBase, QPalette.ColorRole.Button):
+        system.setColor(role, background)
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                 QPalette.ColorRole.ButtonText):
+        system.setColor(role, foreground)
+    system.setColor(QPalette.ColorRole.HighlightedText, foreground)
+    app.setPalette(system)
+    window = None
+
+    def check(widget, description, rect=None):
+        region = widget.rect() if rect is None else rect
+        origin = widget.mapTo(window, region.topLeft())
+        image = window.grab(QRect(origin, region.size())).toImage()
+        light = dark_text = 0
+        for y in range(image.height()):
+            for x in range(image.width()):
+                color = image.pixelColor(x, y)
+                light += min(color.red(), color.green(), color.blue()) >= 190
+                dark_text += max(color.red(), color.green(), color.blue()) < 145
+        assert light > image.width() * image.height() // 2, description
+        assert dark_text > 8, description
+
+    try:
+        saved = read_saved(saved_copy[1])
+        window = make_window(classify(saved.messages, saved.terminal_codes))
+        window.show()
+        assert QTest.qWaitForWindowExposed(window, 5000)
+        window.activateWindow()
+        app.processEvents()
+        check(window.findChild(QLabel, 'title'), 'heading')
+        check(window.summary, 'summary')
+        check(window.visible_count, 'visible count')
+        bar = window.tabs.tabBar()
+        for index in range(3):
+            check(bar, f'tab {index}', bar.tabRect(index).adjusted(10, 5, -10, -5))
+        table = window.tables[0]
+        assert table.rowCount() >= 1
+        header = table.horizontalHeader()
+        check(header, 'table header', header.rect().adjusted(5, 5, -8, -5))
+        cell = table.visualItemRect(table.item(0, 0)).adjusted(1, 2, -3, -2)
+        check(table.viewport(), 'unselected row', cell)
+        table.setFocus()
+        table.selectRow(0)
+        app.processEvents()
+        check(table.viewport(), 'selected row', cell)
+    finally:
+        if window is not None:
+            window.close()
+        app.setPalette(original)
+        app.processEvents()
 
 
 def entries(table):
