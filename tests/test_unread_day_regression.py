@@ -109,3 +109,50 @@ def test_unknown_item_stop_is_specific_to_unrecognized_history_structure():
     from max_logistics_collector.refresh_presentation import stop_text
     text=stop_text(RefreshResult('incomplete',None,stop_reason='unknown_history_item'))
     assert 'элемент' in text and 'не пропустить' in text
+
+
+
+@pytest.mark.parametrize('invalid', [None, 'unknown-label', 'extra-sibling', 'wrapper-text', 'second-card'])
+def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
+    from max_logistics_collector.experiment import ExperimentError
+    from tests.test_reading_progress_regression import current_day
+
+    adapter, budget = current_day(page, tmp_path)
+    adapter.contract = replace(adapter.contract, day='.capsuleSeparator .capsule', calendar_year=2026)
+    original = adapter.contract
+    page.evaluate("""bad=>{
+        const first = document.querySelector('[data-index="98"]');
+        const second = document.querySelector('[data-index="99"]');
+        const old = document.querySelector('[data-id="GROUP-A1"]').closest('.item');
+        const block = old.querySelector('.block');
+        for(const item of [first, second]){
+            item.querySelector('.capsuleSeparator > span').classList.remove('capsule');
+        }
+        first.querySelector('.capsuleSeparator > span').textContent='12 ноября';
+        second.querySelector('.capsuleSeparator > span').textContent='Сегодня';
+        first.prepend(Object.assign(document.createElement('div'),{className:'loader'}));
+        second.append(block);
+        old.remove();
+        if(bad==='unknown-label') second.querySelector('.capsuleSeparator > span').textContent='OTHER';
+        if(bad==='extra-sibling') second.prepend(document.createElement('span'));
+        if(bad==='wrapper-text') second.querySelector('.capsuleSeparator').prepend('EXTRA TEXT');
+        if(bad==='second-card') block.append(block.firstElementChild.cloneNode(true));
+        document.querySelectorAll('.scrollListContent > .item').forEach((item,i)=>item.dataset.index=String(98+i));
+        document.querySelector('.history').scrollTop=document.querySelector('.history').scrollHeight;
+    }""", invalid)
+    first_block = page.locator('[data-index="98"] > .block')
+    first_block.evaluate('n=>n.setAttribute("role","listitem")')
+    page.locator('[data-index="99"] > .block').evaluate('n=>n.setAttribute("role","listitem")')
+    batches = []
+    if invalid:
+        with pytest.raises((HistoryGap, ExperimentError)) as exc:
+            for batch in read_observed(adapter, budget):
+                batches.append(batch)
+        assert str(exc.value) in ('unknown_history_item', 'unconfirmed_day_context')
+        assert not batches
+    else:
+        batches = list(read_observed(adapter, budget))
+        assert len([o for batch in batches for o in batch.observations]) == 4
+        assert any(batch.checkpoint for batch in batches)
+        assert any(batch.checked for batch in batches)
+    assert adapter.contract is original
