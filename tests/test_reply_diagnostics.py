@@ -1,4 +1,4 @@
-﻿"""Private diagnostic persistence with a legacy-length Windows pathname."""
+"""Private diagnostic persistence with a legacy-length Windows pathname."""
 import errno
 import json
 import os
@@ -45,4 +45,3 @@ def test_flush_buffered_copy_snapshot_beyond_max_path(tmp_path, monkeypatch):
     event = json.loads((directory / 'events.jsonl').read_text(encoding='utf-8'))
     assert event['stage'] == 'copy_complete'
     assert not diagnostics.pending and not diagnostics.events
-
