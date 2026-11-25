@@ -228,7 +228,7 @@ def restore_history(archive,user_root,scratch):
                 for parent in reversed(target.parents):
                     if parent==staging or parent.is_relative_to(staging):private_directory(parent)
                 with target.open('xb') as f:f.write(z.read(name))
-    except (zipfile.BadZipFile, EOFError, zlib.error) as error:
+    except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as error:
         raise HistoryImportError('archive_invalid') from error
     private_directory(user_root);stores=user_root/'stores';private_directory(stores)
     target=stores/('history-'+str(uuid4()));private_directory(target,exclusive=True)

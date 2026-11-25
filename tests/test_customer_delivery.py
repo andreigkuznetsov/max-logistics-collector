@@ -93,4 +93,24 @@ def test_import_report_keeps_nested_error_codes_without_private_details():
     assert 'private wrapping error' not in json.dumps(report)
 
 
+def test_import_rejects_unsupported_zip_version_as_invalid_archive(tmp_path):
+    import os
+    import pytest
+    if os.name != 'nt':
+        pytest.skip('Windows private storage')
+    archive = tmp_path / 'unsupported.zip'
+    with zipfile.ZipFile(archive, 'w') as handle:
+        handle.writestr('MANIFEST.json', '{}')
+    raw = bytearray(archive.read_bytes())
+    central = raw.index(zipfile.stringCentralDir)
+    raw[central + 6] = zipfile.MAX_EXTRACT_VERSION + 1
+    archive.write_bytes(raw)
+    archive.with_suffix('.zip.sha256').write_text(delivery.digest(archive), encoding='utf8')
+    client = tmp_path / 'client'
+    with pytest.raises(delivery.HistoryImportError) as error:
+        delivery.restore_history(archive, client, client / 'temporary')
+    assert error.value.code == 'archive_invalid'
+    assert not (client / 'current.json').exists()
+
+
 if __name__=='__main__':unittest.main()
