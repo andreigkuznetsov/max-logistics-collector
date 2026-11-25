@@ -147,10 +147,10 @@ def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
     batches = []
     target = page.locator('[data-id="GROUP-A1"]').first.element_handle()
     try:
-        if invalid in ('unknown-label', 'wrapper-text'):
+        if invalid:
             with pytest.raises(ExperimentError):
                 adapter._day_for(target)
-        elif invalid is None:
+        else:
             assert adapter._day_for(target).isoformat() == '2026-11-13'
     finally:
         target.dispose()

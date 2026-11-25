@@ -880,11 +880,15 @@ class BrowserAdapter:
             const root = document.querySelector(c.timeline);
             if (!node.isConnected || !root?.contains(node)) return null;
             let day = null;
-            for (const item of root.querySelectorAll(c.day + ', ' + c.message)) {
+            const wrapper=c.leafDay?'.scrollListContent > div.item > div.capsuleSeparator':null;
+            const selector=[c.day,c.message,wrapper].filter(Boolean).join(', ');
+            for (const item of root.querySelectorAll(selector)) {
                 if (item === node) return day;
+                // An unconfirmed heading must not let the previous date
+                // carry over to the cards below it during an addressed read.
+                if (wrapper&&item.matches(wrapper)&&!item.querySelector(c.day)) day = null;
                 if (item.matches(c.day)) {
-                    if(c.leafDay&&item.matches(c.leafDay)&&!validLeafDay(item))return null;
-                    day = item.innerText;
+                    day = c.leafDay&&item.matches(c.leafDay)&&!validLeafDay(item)?null:item.innerText;
                 }
             }
             return null;
