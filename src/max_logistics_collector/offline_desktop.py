@@ -189,8 +189,10 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 'QTableWidget{gridline-color:#d6e0e5} '
                 'QHeaderView::section{background:#e6eef1;color:#183541;border:0;padding:8px} '
                 'QTabWidget#flightTabs::pane{border:1px solid #d6e0e5} '
-                'QTabWidget#flightTabs QTabBar::tab{background:#e6eef1;color:#183541;padding:10px 20px} '
-                'QTabWidget#flightTabs QTabBar::tab:selected{background:#d2e9e5;color:#183a37} '
+                'QTabWidget#flightTabs QTabBar::tab{background:#e6eef1;color:#183541;'
+                'border-top:3px solid transparent;padding:10px 20px} '
+                'QTabWidget#flightTabs QTabBar::tab:selected{background:#d2e9e5;color:#183a37;'
+                'border-top-color:#307d73} '
                 'QLabel#footer{color:#526a76} ' + CONTROL_STYLE
             )
             for index in range(3):

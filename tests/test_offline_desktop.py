@@ -48,10 +48,13 @@ def test_light_saved_window_keeps_text_readable(app, saved_copy, dark):
     app.setPalette(system)
     window = None
 
-    def check(widget, description, rect=None):
+    def rendered(widget, rect=None):
         region = widget.rect() if rect is None else rect
         origin = widget.mapTo(window, region.topLeft())
-        image = window.grab(QRect(origin, region.size())).toImage()
+        return window.grab(QRect(origin, region.size())).toImage()
+
+    def check(widget, description, rect=None):
+        image = rendered(widget, rect)
         light = dark_text = 0
         for y in range(image.height()):
             for x in range(image.width()):
@@ -74,6 +77,20 @@ def test_light_saved_window_keeps_text_readable(app, saved_copy, dark):
         bar = window.tabs.tabBar()
         for index in range(3):
             check(bar, f'tab {index}', bar.tabRect(index).adjusted(10, 5, -10, -5))
+        for active in (0, 1, 0):
+            window.tabs.setCurrentIndex(active)
+            app.processEvents()
+            for index in range(3):
+                rect = bar.tabRect(index)
+                top_edge = QRect(rect.left() + 10, rect.top(), rect.width() - 20, 4)
+                image = rendered(bar, top_edge)
+                marker = QColor('#307d73')
+                has_marker = any(
+                    sum(image.pixelColor(x, y) == marker for x in range(image.width()))
+                    > image.width() // 2
+                    for y in range(image.height())
+                )
+                assert has_marker == (index == active), (index, active)
         table = window.tables[0]
         assert table.rowCount() >= 1
         header = table.horizontalHeader()
