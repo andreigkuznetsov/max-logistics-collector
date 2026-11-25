@@ -56,4 +56,41 @@ class CustomerArchiveTest(unittest.TestCase):
             z.getinfo('store/messages.sqlite3').file_size=delivery.MAX_BYTES+1
             with self.assertRaises(ValueError):delivery.validate_archive(z)
 
+def test_checksum_reports_missing_malformed_and_mismatched_inputs(tmp_path):
+    import pytest
+
+    archive = tmp_path / 'test history.zip'
+    sidecar = archive.with_suffix('.zip.sha256')
+    for payload, expected in (
+        (None, 'checksum_missing'), (b'', 'checksum_format'),
+        (b'\\xff', 'checksum_format'),
+        (b'0' * 64, 'archive_missing'),
+    ):
+        if payload is not None:
+            sidecar.write_bytes(payload)
+        with pytest.raises(delivery.HistoryImportError) as error:
+            delivery.checked_archive_digest(archive)
+        assert error.value.code == expected
+    archive.write_bytes(b'fixture')
+    with pytest.raises(delivery.HistoryImportError) as error:
+        delivery.checked_archive_digest(archive)
+    assert error.value.code == 'checksum_mismatch'
+    sidecar.write_text(delivery.digest(archive) + ' *' + archive.name + '\n', encoding='utf8')
+    assert delivery.checked_archive_digest(archive) == delivery.digest(archive)
+
+
+def test_import_report_keeps_nested_error_codes_without_private_details():
+    try:
+        try:
+            raise PermissionError(13, 'private file name or contents')
+        except PermissionError:
+            raise RuntimeError('private wrapping error') from None
+    except RuntimeError as error:
+        report = delivery.import_error_report(error)
+    assert report['code'] == 'access_denied'
+    assert report['errors'][1]['errno'] == 13
+    assert 'private file name' not in json.dumps(report)
+    assert 'private wrapping error' not in json.dumps(report)
+
+
 if __name__=='__main__':unittest.main()
