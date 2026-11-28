@@ -23,6 +23,7 @@ class Identity:
     version:str|None
     build:str|None
     source_commit:str|None=None
+    source_stand:bool=False
 
 
 def resource_bytes(name):
