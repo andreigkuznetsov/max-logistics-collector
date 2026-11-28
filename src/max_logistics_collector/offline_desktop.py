@@ -95,7 +95,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             loader=controller.saved_snapshot if controller else snapshot_loader
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
-            self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
+            self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy and (controller is None or not controller.closed) else None)
             self.about_button=about_button(self,open_login=self.open_login if controller and not synthetic_refresh_only else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
                 open_support=self.export_support if controller else None)
             self.help_button=QPushButton('Помощь');self.help_button.setObjectName('openHelp')
@@ -264,7 +264,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             return item.data(Qt.ItemDataRole.UserRole) if item else None
 
         def update_actions(self):
-            if self.refresh_busy:
+            if self.refresh_busy or (controller is not None and controller.closed):
                 for button in (self.correct_button,self.undo_button,self.exclude_button,self.undo_exclusion_button,self.add_terminal_button):
                     if button is not None:button.setEnabled(False)
                 return
@@ -285,11 +285,12 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.add_terminal_button.setVisible(can_add);self.add_terminal_button.setEnabled(can_add)
 
         def open_catalog(self):
-            if self.refresh_busy:return
+            if self.refresh_busy or (controller is not None and controller.closed):return
             from .terminal_desktop import make_directory_dialog
             make_directory_dialog(self,controller,self.load_projection,directory=self.directory_snapshot).exec()
 
         def add_unknown_terminal(self):
+            if self.refresh_busy or controller is None or controller.closed:return
             from .terminal_desktop import unknown_codes,make_add_dialog
             entry=self.selected_entry()
             if entry is None or self.tabs.currentIndex()!=1 or not controller.can_add_terminal:return
@@ -309,7 +310,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.update_visible()
 
         def open_decision(self, undo):
-            if self.refresh_busy:return
+            if self.refresh_busy or controller is None or controller.closed:return
             entry = self.selected_entry()
             if entry is None or (undo and not entry.correction) or (not undo and self.tabs.currentIndex()!=1):
                 return
@@ -318,7 +319,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog.exec()
 
         def open_exclusion(self, undo):
-            if self.refresh_busy:return
+            if self.refresh_busy or controller is None or controller.closed:return
             entry = self.selected_entry()
             if entry is None or (undo and not entry.exclusion) or (not undo and
                     (self.tabs.currentIndex() not in (0,1) or not controller.can_exclude)):
@@ -356,7 +357,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             author_row = QHBoxLayout()
             author_row.addWidget(author)
             layout.addLayout(author_row)
-            if controller and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
+            if controller and not controller.closed and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
                 from .manual_author_dialog import add_author_controls
                 add_author_controls(dialog, author_row, layout, entry, controller, self.load_projection, conflict)
             author_row.addStretch()
@@ -541,7 +542,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 export_support(parent, controller.workspace, busy=self.refresh_busy)
 
         def open_refresh(self):
-            if self.refresh_busy or self.login_busy:return
+            if self.refresh_busy or self.login_busy or (controller is not None and controller.closed):return
             from .refresh_dialog import request_dialog
             from .message_refresh import execute
             snapshot=self.refresh_snapshot()
@@ -557,7 +558,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
 
         def launch_refresh(self,operation,*,dialog=None):
             nonlocal controller
-            if self.refresh_busy or self.login_busy or controller is None:return
+            if self.refresh_busy or self.login_busy or controller is None or controller.closed:return
             if dialog is None:
                 from .refresh_dialog import request_dialog
                 snapshot=self.refresh_snapshot()
@@ -581,23 +582,31 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 prepared=isinstance(value,tuple)
                 result,snapshot,projection=value if prepared else (value,None,None)
                 self.last_refresh_result=result
+                previous = controller
+                candidate = None
                 try:
                     if not prepared:raise ValueError('saved_view_not_prepared')
                     from .flight_corrections import CorrectionSession
-                    controller=CorrectionSession(workspace,ui_offset=offset)
-                    self._reopened_controller=controller
+                    candidate=CorrectionSession(workspace,ui_offset=offset)
                     from .desktop_workspace import digest
                     # A different writer between job release and re-acquiring the
                     # managed gate invalidates the detached view. Fail closed.
-                    if digest(controller.active_database)!=snapshot.sha256:raise ValueError('saved_view_changed_before_reopen')
-                    self.refresh_busy=False
+                    if digest(candidate.active_database)!=snapshot.sha256:raise ValueError('saved_view_changed_before_reopen')
+                    controller=candidate
                     self.load_projection(projection)
+                    self._reopened_controller=candidate
+                    self.refresh_busy=False
                     for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(True)
                     self.update_actions();self.render_freshness(snapshot)
                     dialog.finish(result,snapshot.collection_runs,snapshot.collection_backup)
                     self.refresh_maintenance(dialog,snapshot)
                 except Exception:
+                    controller=previous
+                    self._reopened_controller=None
+                    if candidate is not None:candidate.close()
                     self.refresh_busy=False
+                    for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
+                    self.update_actions()
                     self.freshness_label.setStyleSheet('color:#b42318')
                     self.freshness_label.setText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Автоматического повтора нет.')
                     dialog.finish(result,(),dict(state='unknown'),safe=False)
