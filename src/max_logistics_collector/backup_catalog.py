@@ -1,7 +1,7 @@
 ﻿"""B2 publication of verified B1 copies. No restore, activation or scheduler."""
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from importlib.metadata import version
+from .app_identity import load_identity
 import hashlib
 import json
 import math
@@ -267,6 +267,9 @@ def publish_backup(view,backup_id,*,trigger='initial',run_id=None,timeout=30.0):
         if not folder.exists() and not staging.exists():
             # Reject invalid run trigger before creating any attempt/source backup.
             _trigger(trigger,run_id,_runs(view._connection))
+            application_version=load_identity().version
+            if not application_version:
+                raise CatalogError('Application version is unavailable')
             created=_time(); private_directory(staging,exclusive=True)
             remaining=deadline.until-backup.time.monotonic(); deadline.check()
             verified=view.backup_to(staging/'database.sqlite3',timeout=remaining)
@@ -278,7 +281,7 @@ def publish_backup(view,backup_id,*,trigger='initial',run_id=None,timeout=30.0):
             _write(staging/'validation.json',report)
             manifest={'format':1,'backup_id':backup_id,'storage_id':owner._descriptor.storage_id,
                 'source_generation':owner._descriptor.generation,'created_at':created,'verified_at':_time(),
-                'schema_version':verified.schema_version,'application_version':version('max-logistics-collector'),
+                'schema_version':verified.schema_version,'application_version':application_version,
                 'sqlite_version':sqlite3.sqlite_version,'trigger':trigger,'trigger_run_id':run_id,
                 'status':status,'coverage':coverage,'coverage_reason':reason,'coverage_evidence':evidence,
                 'file_size':verified.size_bytes,'sha256':verified.sha256,'validation_report_sha256':_hash(_json(report)),

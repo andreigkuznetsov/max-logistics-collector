@@ -840,7 +840,12 @@ class BrowserAdapter:
                             error.copy_input_completed=interaction.evaluate('s=>s.inputCompleted')
                         except BaseException as auxiliary:error.add_note('input_state_unavailable: '+type(auxiliary).__name__)
                 if self.diagnostics is not None:
-                    self.diagnostics.failure(stage, error, self.page, timeline, node)
+                    try:
+                        self.diagnostics.failure(stage, error, self.page, timeline, node)
+                    except Exception as diagnostic_error:
+                        from .diagnostic_file import observe_failed_open, remember_diagnostic_failure
+                        observe_failed_open(diagnostic_error, self.diagnostics.directory)
+                        remember_diagnostic_failure(error, diagnostic_error)
             raise
         finally:
             original=sys.exception();cleanup_errors=[]
@@ -979,6 +984,7 @@ class BrowserAdapter:
         seen = {}; seen_fields = {}; author_evidence = {}
         card_failures=getattr(self,'card_failures',None)
         quiet=0;unconfirmed_rescans=0
+        preview_rescanned = set()
         identity_changed=getattr(self,'window_identity_changed',None)
 
         def note_card_identity_change():
@@ -1063,15 +1069,20 @@ class BrowserAdapter:
                             outside+=1;continue
                         if self._day_for(node)!=day:raise ExperimentError('message_day_context_changed')
                         if self.link_handler is not None and not self.link_handler.before_link(node,fields,reading):continue
+                        preview_rescan_key = None
                         try:
                             key=self._copy_key(node)
                             # Own-slot confirmation is another local read. Capture
                             # its exact node after the guarded native copy.
-                            confirm_card=card_failures.start(node,day) if card_failures is not None else None
+                            confirm_card=(card_failures.start(node,day,confirming=card['id'])
+                                          if card_failures is not None else None)
                             if confirm_card is not None:
                                 from .ui_recovery import UITargetLost
+                                preview_materialized = confirm_card.pop('preview_materialized')
                                 if (card['instance'] != confirm_card['instance'] or
                                         (card['id'] != confirm_card['id'] and not (card['reusable'] and confirm_card['reusable']))):
+                                    if preview_materialized:
+                                        preview_rescan_key = key
                                     raise UITargetLost('copy_link_reading_changed',1)
                                 self._event('card_confirm_start',**confirm_card)
                             try:
@@ -1100,9 +1111,15 @@ class BrowserAdapter:
                             if (getattr(self,'period_evidence',False) and self.link_handler is None and self.window_observer is not None and getattr(self,'window_committer',None) is not None and
                                     type(error).__name__=='UITargetLost' and
                                     getattr(error,'operation',None)=='copy_link_reading_changed'):
-                                unconfirmed_rescans+=1
-                                if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading') from error
-                                self._event('read_window_rescan',reason='copy_link_reading_changed',number=unconfirmed_rescans)
+                                if (preview_rescan_key is not None and preview_rescan_key not in preview_rescanned
+                                        and len(preview_rescanned)<8):
+                                    preview_rescanned.add(preview_rescan_key)
+                                    self._event('read_window_rescan',reason='media_preview_materialized',
+                                                number=len(preview_rescanned))
+                                else:
+                                    unconfirmed_rescans+=1
+                                    if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading') from error
+                                    self._event('read_window_rescan',reason='copy_link_reading_changed',number=unconfirmed_rescans)
                                 rescan=True;break
                             if self.link_handler is None or not self.link_handler.failed(node,fields,reading,error):raise
                             if self.recovery_enabled and not node.evaluate('n=>n.isConnected'):

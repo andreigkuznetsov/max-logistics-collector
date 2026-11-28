@@ -23,6 +23,13 @@ LOCK = RLock()
 STATUSES = {'success', 'incomplete', 'error', 'cancelled'}
 COUNTERS = {'inserted', 'updated', 'no_change'}
 CATEGORIES = {'accepted', 'clarification', 'excluded', 'not_included'}
+NETWORK_COUNTERS = {'pages', 'scrolls', 'keys', 'stored', 'quarantined', 'unverified_0934',
+                    'author_named', 'author_browser_cache', 'author_eligible', 'author_cache_error',
+                    'upper_live_witness', 'upper_login_seen', 'upper_login_decoded', 'upper_other_login_responses',
+                    'upper_viewer_confirmed', 'upper_target_rows', 'upper_last_usable_shape',
+                    'upper_last_id_parsed', 'upper_last_time_parsed', 'upper_last_time_after_server',
+                    'upper_witness_registered', 'upper_update_code', 'upper_socket_closed', 'upper_relogged',
+                    'upper_id_matches', 'upper_time_matches', 'upper_chat_reply_confirmed', 'upper_chat_reply_conflict', 'upper_chat_reply_limit'}
 RECORD_BYTES = 32 * 1024
 
 
@@ -71,6 +78,15 @@ def _record(value):
         result['card_problems']=[p for item in cards[:64] if (p:=safe_card_problem(item)) is not None]
         result['skipped_cards']=value.get('skipped_cards') is True
         result['read_errors']=value.get('read_errors') if type(value.get('read_errors')) is int and 0<=value['read_errors']<=10**6 else None
+    source_details=value.get('source_details')
+    if isinstance(source_details,dict):
+        details=_counts(source_details, NETWORK_COUNTERS)
+        for key in ('upper_login_end_delta_ms','upper_first_end_delta_ms'):
+            offset=source_details.get(key)
+            if type(offset) is int and abs(offset)<10**12:
+                details[key]=offset
+        if details:
+            result['source_details']=details
     return project(value, result)
 
 
@@ -155,7 +171,7 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00'):
                           card_problems=getattr(result,'card_problems',()), skipped_cards=getattr(result,'skipped_cards',False),
                           read_errors=getattr(result,'read_errors',None),
                           checked_intervals=len(result.checked), stop_reason=result.stop_reason,
-                          diagnostic_version=3,
+                          diagnostic_version=3, source_details=result.source_details,
                           requested_period=bounds(period.requested_from, period.requested_to) if valid_period else None,
                           requested_timezone={'+03:00': 'Europe/Moscow', '+00:00': 'UTC'}.get(ui_offset) if valid_period else None,
                           confirmed_bounds=[bounds(a,b) for a,b in result.checked[:64]],
@@ -253,21 +269,23 @@ def read(workspace):
     return [row for _, row in sorted(records, key=lambda pair: (pair[0], pair[1]['time']))], missing
 
 
-def export_bytes(workspace):
+def export_bytes(workspace, *, identity=None):
     from .app_identity import load_identity
-    identity = load_identity()
+    identity = identity if identity is not None else load_identity()
     records, missing = read(workspace)
     # Only validated build identifiers, never arbitrary manifest strings.
     import re
     def public(value, pattern):
         return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
     metadata = dict(format=2, version=public(identity.version, r'[0-9.]{1,30}'),
-                    build=public(identity.build, r'[0-9.]{1,40}'),
+                    build=public(identity.build, r'(?:passive-stand\.[1-9][0-9]{0,5}(?:-rc[1-9][0-9]{0,2})?|local-candidate\.[1-9][0-9]{0,2})' if identity.source_stand else r'[0-9.]{1,40}'),
                     source_sha=public(identity.source_commit, r'[0-9a-f]{40}'),
                     data_directory='<DATA>', journal_directory='<DATA>/' + DIRECTORY,
                     operations=len(records), unavailable_slots=missing,
                     collection_materials='not_included',
                     warning='No journal records available' if not records else None)
+    if identity.source_stand:
+        metadata['artifact_kind'] = 'source_stand'
     stream = BytesIO()
     with ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
         archive.writestr('metadata.json', json.dumps(metadata, indent=2))
@@ -276,8 +294,8 @@ def export_bytes(workspace):
     return stream.getvalue()
 
 
-def save(workspace, destination):
-    payload = export_bytes(workspace)
+def save(workspace, destination, *, identity=None):
+    payload = export_bytes(workspace, identity=identity)
     # No overwrite of a report, DB or unrelated existing file, even if selected.
     with Path(destination).open('xb') as stream:
         stream.write(payload)

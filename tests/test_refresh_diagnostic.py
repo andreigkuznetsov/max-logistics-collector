@@ -51,9 +51,8 @@ document.querySelector('.history').addEventListener('contextmenu',e=>{
 
 
 @pytest.fixture
-def page(monkeypatch):
+def page():
     from playwright.sync_api import sync_playwright
-    monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH',BROWSERS)
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True,args=['--disable-background-networking'])
         context=browser.new_context()

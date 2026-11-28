@@ -52,10 +52,12 @@ class ReplyDiagnostics(PrivateDiagnostics):
             if self._defer_depth==0:
                 try:self.flush()
                 except BaseException as error:
-                    from .ui_recovery import recoverable,UIUnsafe
+                    from .ui_recovery import recoverable
+                    from .diagnostic_file import diagnostic_stop, remember_diagnostic_failure
                     if failure is not None and not recoverable(failure):
-                        failure.add_note('diagnostic_flush_failed: '+type(error).__name__+': '+str(error))
-                    else:raise UIUnsafe('diagnostic_persistence_unconfirmed') from error
+                        remember_diagnostic_failure(failure, error)
+                    else:
+                        raise diagnostic_stop('diagnostic_persistence_unconfirmed', failure, error) from error
 
     def event(self, stage, **details):
         if self.copy_active:
@@ -83,15 +85,16 @@ class ReplyDiagnostics(PrivateDiagnostics):
 
     def flush(self):
         import json
+        from .diagnostic_file import diagnostic_output
         if self._defer_depth:return
         # Fail visibly on persistence errors. Never repeat a browser input.
         while self.pending:
             name,value=self.pending[0]
-            with (self.directory/name).open('x',encoding='utf-8') as stream:
+            with diagnostic_output(self.directory/name, 'x') as stream:
                 stream.write(value)
             self.pending.pop(0)
         if self.events:
-            with (self.directory/'events.jsonl').open('a',encoding='utf-8') as stream:
+            with diagnostic_output(self.directory/'events.jsonl', 'a') as stream:
                 for value in self.events: stream.write(json.dumps(value)+'\n')
             self.events.clear()
 
@@ -105,9 +108,19 @@ class ReplyDiagnostics(PrivateDiagnostics):
 class BufferedCopyMixin:
     def _copy_key(self,node):
         diag=self.diagnostics
+        from .diagnostic_file import remember_diagnostic_failure
         diag.copy_active=True
+        primary=None
         try:
             return super()._copy_key(node)
+        except BaseException as error:
+            primary=error
+            raise
         finally:
             diag.copy_active=False
-            diag.flush()
+            try:
+                diag.flush()
+            except Exception as diagnostic_error:
+                if primary is None:
+                    raise
+                remember_diagnostic_failure(primary, diagnostic_error)

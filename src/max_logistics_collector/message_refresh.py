@@ -49,6 +49,7 @@ class RefreshResult:
     exception: dict | None = None
     card_problems: tuple = ()
     skipped_cards: bool = False
+    source_details: dict | None = None
 
 
 class MessageTotals:
@@ -90,7 +91,7 @@ def run_records(store):
 
 def _execute(workspace, source, period, *, mode='selected', cancel=None, progress=lambda event: None, ui_offset='+03:00'):
     """One owning thread/gate. No export, Qt, source/profile inference or recovery."""
-    from .support_details import exception_record
+    from .support_details import NETWORK_STOP_REASONS, exception_record
 
     cancel = cancel or Event()
     if not isinstance(period, RequestedPeriod) or mode not in ('normal', 'selected'):
@@ -99,7 +100,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
     if period.requested_to>datetime.now(UTC):
         return RefreshResult('error',period,errors=('Период сообщений не может заканчиваться в будущем.',),
                              stop_stage='validation', stop_reason='period_in_future')
-    checked, errors, counts = [], [], {}
+    checked, terminal_checked, errors, counts = [], [], [], {}
     totals=MessageTotals()
     categories=dict(accepted=0,clarification=0,excluded=0,not_included=0)
     read_errors_known=True
@@ -128,6 +129,8 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
         }
         if stage == 'read' and len(error.args) == 1 and type(error.args[0]) is str:
             code = error.args[0]
+            if type(error) is RuntimeError and code in NETWORK_STOP_REASONS:
+                return 'period_reading', code
             label = supervisor_codes.get((type(error), code))
             if label:
                 return label, code
@@ -170,7 +173,10 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 run_id = collection.start_run(source.scope, 'browser', period,context_reason=initial)
                 stage='read'
                 report('Чтение сообщений')
-                with source.open(period, cancel, source_progress) as batches:
+                open_with_history = getattr(source, 'open_with_history', None)
+                reading = (open_with_history(period, cancel, source_progress, collection.get_message)
+                           if open_with_history else source.open(period, cancel, source_progress))
+                with reading as batches:
                     for batch in batches:
                         cancelled()
                         stage='verify_coverage'
@@ -183,6 +189,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                                 skipped_identified &= problem['identity']=='confirmed'
                                 skipped_ids.add(problem['id'])
                                 checked.clear()
+                                terminal_checked.clear()
                             if len(card_problems)<64 or problem['id'] in card_problems:
                                 card_problems[problem['id']]=problem
                         candidate = union(batch.checked)
@@ -203,13 +210,18 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                         if batch.errors:read_errors_known=False
                         readable=all(o.text.state=='complete' and o.availability.state=='present' for o in batch.observations)
                         if not readable:errors.append('Собственный текст части сообщений не подтверждён. Сохранённые прежние тексты не заменяются ошибкой чтения.')
-                        if not batch.errors and readable and not skipped_cards:
-                            checked.extend(candidate)
+                        if candidate and not batch.errors and readable and not skipped_cards:
+                            # Keep independently completed subintervals on interruption.
+                            # Coverage of the whole request also requires a clean source exit.
+                            if not gaps(period, (*checked, *candidate)):
+                                terminal_checked.extend(candidate)
+                            else:
+                                checked.extend(candidate)
                         stage='read'
                         report('Чтение и проверка истории')
                 cancelled()
                 stage='verify_coverage'
-                status = 'success' if not skipped_cards and not errors and not gaps(period, checked) else 'incomplete'
+                status = 'success' if not skipped_cards and not errors and not gaps(period, (*checked, *terminal_checked)) else 'incomplete'
                 if skipped_cards:
                     stop_reason='unreadable_cards'
                 elif status == 'incomplete' and not errors:
@@ -242,21 +254,30 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 # The gate is still owned. Apply current decisions/catalog rules to
                 # this run's successful IDs, never to the whole saved DB's totals.
                 categories=read_categories(store,totals.outcomes.keys()-totals.unreadable,ui_offset=ui_offset)
+                coverage_basis = getattr(source, 'coverage_basis', None)
+                observed_end_at = getattr(source, 'observed_end_at', None)
+                stage='finish_run'
+                report('Завершение и проверка сохранённого результата')
+                # This last poll is the cancellation boundary before committing the result.
+                if status in ('success', 'incomplete') and cancel.is_set():
+                    status = 'cancelled'
+                    stop_stage, stop_reason = stage, 'cancelled'
+                    errors.append('Обновление отменено. Сохранённая часть остаётся в базе.')
+                if status == 'success':
+                    checked.extend(terminal_checked)
                 if status!='success' and sum(counts.values()):
                     errors.append('Сохранённая часть: '+str(sum(counts.values()))+' наблюдений. Обновление не объявлено успешно завершённым.')
                 checked = union(checked)
                 coverage = 'complete' if status == 'success' else 'partial' if checked else 'unknown'
                 reason = json.dumps(dict(format=MARKER, mode=mode, zone=ZONE_NAME, result=status,
                     checked=[(a.isoformat(), b.isoformat()) for a, b in checked], counts=counts, errors=errors,
-                    coverage_basis=getattr(source,'coverage_basis',None),observed_end_at=getattr(source,'observed_end_at',None),
+                    coverage_basis=coverage_basis,observed_end_at=observed_end_at,
                     stop_reason=stop_reason), ensure_ascii=False)
-                stage='finish_run'
-                report('Завершение и проверка сохранённого результата')
                 finished = collection.finish_run(run_id, 'succeeded' if status in ('success', 'incomplete') else 'failed',
                     coverage, reason, None if status in ('success', 'incomplete') else 'refresh_' + status)
                 if finished.backup_state == 'failed':
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
-                    if status == 'success':
+                    if status == 'success' or stop_reason == 'coverage_not_confirmed':
                         stop_stage, stop_reason = 'backup', 'final_backup_failed'
                     status = 'incomplete'
             stage='close_store'
@@ -265,7 +286,8 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                                  getattr(source,'coverage_basis',None),getattr(source,'notice',None),getattr(source,'observed_end_at',None),
                                  getattr(source,'diagnostics_saved',None),stop_reason,
                                  stop_stage=stop_stage or 'completed',exception=exception,
-                                 card_problems=tuple(card_problems.values()),skipped_cards=skipped_cards)
+                                 card_problems=tuple(card_problems.values()),skipped_cards=skipped_cards,
+                                 source_details=getattr(source,'details',None))
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup, stop_stage=stage, stop_reason='cancelled')
     except Exception as error:

@@ -1,6 +1,6 @@
 """Explicit safe support export; no expanded sensitive export in this version."""
 
-def export_support(parent, workspace, *, busy=False):
+def export_support(parent, workspace, *, busy=False, identity=None):
     from pathlib import Path
     from PySide6.QtWidgets import QFileDialog, QMessageBox
     from .support_export import save
@@ -12,7 +12,10 @@ def export_support(parent, workspace, *, busy=False):
     if not filename:
         return
     try:
-        save(workspace, filename)
+        if identity is None:
+            save(workspace, filename)
+        else:
+            save(workspace, filename, identity=identity)
     except Exception:
         QMessageBox.warning(parent, 'Диагностика не сохранена',
                             'Не удалось сохранить новый ZIP. Проверьте доступ и выберите новое имя файла. Существующие файлы не заменяются.')

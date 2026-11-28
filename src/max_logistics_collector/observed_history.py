@@ -381,7 +381,10 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
                     selector=','.join(adapter.contract.timeline+' .scrollListContent > .item[data-index="'+raw+'"]' for raw in indices[:8])
                     if selector:
                         try:adapter.diagnostics.history_state('unknown_history_branch',adapter.page,selector,count_at_failure=facts['unknown_branches'])
-                        except Exception as diagnostic_error:error.add_note('history_branch_capture_failed: '+type(diagnostic_error).__name__)
+                        except Exception as diagnostic_error:
+                            from .diagnostic_file import observe_failed_open, remember_diagnostic_failure
+                            observe_failed_open(diagnostic_error, adapter.diagnostics.directory)
+                            remember_diagnostic_failure(error, diagnostic_error)
                 raise error
             if not facts['busy']:break
             budget.check(counters=False)

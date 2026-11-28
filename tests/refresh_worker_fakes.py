@@ -138,3 +138,28 @@ def actual_browser_fault(settings,period,cancel,deadline,trace,checkpoint):
         return a
     with patch.object(refresh_diagnostic,'bounded_adapter',adapter):
         yield from _browser_batches(settings,period,cancel,deadline,trace,checkpoint)
+
+
+def combined_diagnostic_failure(settings, period, stop, deadline, trace, checkpoint):
+    from pathlib import Path
+    from max_logistics_collector.private_files import private_directory
+    from max_logistics_collector.diagnostic_trace import observed_diagnostics
+    from max_logistics_collector.reply_diagnostics import BufferedCopyMixin
+
+    with trace.span('phase', 'chat_selection'):
+        directory = Path(settings['directory'])
+        private_directory(directory, exclusive=True)
+        diagnostics = observed_diagnostics(directory, trace)
+        diagnostics.pending.append(('copy-state-test.json','PRIVATE_MESSAGE_fixture'))
+        diagnostics.directory /= 'missing-parent-CANARY'
+
+        class Source:
+            def _copy_key(self, node):
+                raise TimeoutError('PRIVATE_MESSAGE_fixture')
+        class Adapter(BufferedCopyMixin, Source):
+            pass
+
+        adapter = Adapter()
+        adapter.diagnostics = diagnostics
+        adapter._copy_key(None)
+        yield

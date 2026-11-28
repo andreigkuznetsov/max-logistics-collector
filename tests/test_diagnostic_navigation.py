@@ -40,7 +40,7 @@ def test_ready_sidebar_selects_unique_chat_and_confirms_full_key(page,tmp_path):
 
 
 
-@pytest.mark.parametrize('variant', ['sidebar', 'outside', 'two_fields'])
+@pytest.mark.parametrize('variant', ['sidebar', 'outside', 'two_fields', 'legacy'])
 def test_naiti_search_requires_one_sidebar_field(page, tmp_path, variant):
     a, b, _ = ready(page, tmp_path, 'missing')
     page.evaluate("""variant=>{
@@ -56,7 +56,7 @@ def test_naiti_search_requires_one_sidebar_field(page, tmp_path, variant):
             document.querySelector('.cell h3').textContent=field.value;
         }));
     }""", variant)
-    if variant != 'sidebar':
+    if variant in ('outside','two_fields'):
         with pytest.raises(ExperimentError, match='navigation_search_not_unique_or_unavailable'):
             select_chat(a, b, a.diagnostics)
         assert page.evaluate('searchInputs') == []

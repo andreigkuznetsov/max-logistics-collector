@@ -127,7 +127,10 @@ class ChatNavigator:
                 self.save(self.report)
             except BaseException as diagnostic_error:
                 if original is None:raise
-                original.add_note('history_readiness_save_failed: '+type(diagnostic_error).__name__)
+                from .diagnostic_file import observe_failed_open, remember_diagnostic_failure
+                directory = getattr(getattr(self.adapter, 'diagnostics', None), 'directory', None)
+                observe_failed_open(diagnostic_error, directory)
+                remember_diagnostic_failure(original, diagnostic_error)
 
     def _position_confirmation_card(self, node):
         """One bounded positioning action; callers may charge their shared budget."""
@@ -287,7 +290,7 @@ class ChatNavigator:
     def open_message(self,link,text,*,expected_time=None,match_saved_text=True):
         """Resolve under the unchanged UI budget; persist captured proof afterward."""
         from contextlib import nullcontext
-        from .ui_recovery import recoverable,UIUnsafe
+        from .ui_recovery import recoverable
         diag=getattr(self.adapter,'diagnostics',None)
         scope=diag.deferred_writes() if hasattr(diag,'deferred_writes') else nullcontext()
         previous=self._defer_saves;self._defer_saves=True;failure=None
@@ -307,9 +310,13 @@ class ChatNavigator:
                 try:self._save_report(self.report);self._save_pending=False
                 except BaseException as error:
                     self.report.update(confirmed=False,message_confirmed=False,diagnostic_persistence_failed=True)
+                    from .diagnostic_file import diagnostic_stop, observe_failed_open, remember_diagnostic_failure
+                    directory = getattr(diag, 'directory', None)
+                    observe_failed_open(error, directory)
                     if failure is not None and not recoverable(failure):
-                        failure.add_note('navigation_diagnostic_failed: '+type(error).__name__+': '+str(error))
-                    else:raise UIUnsafe('navigation_diagnostics_unpersisted') from error
+                        remember_diagnostic_failure(failure, error)
+                    else:
+                        raise diagnostic_stop('navigation_diagnostics_unpersisted', failure, error) from error
 
     def _open_message(self,link,text,*,expected_time=None,match_saved_text=True):
         """Address one canonical key, never fall back to a latest-chat traversal.
@@ -385,7 +392,10 @@ class ChatNavigator:
             self.report.update(stage='message_unconfirmed',error_type=type(error).__name__,error=str(error))
             try:self.save(self.report)
             except BaseException as diagnostic_error:
-                error.add_note('navigation_failure_save_failed: '+type(diagnostic_error).__name__)
+                from .diagnostic_file import observe_failed_open, remember_diagnostic_failure
+                directory = getattr(getattr(self.adapter, 'diagnostics', None), 'directory', None)
+                observe_failed_open(diagnostic_error, directory)
+                remember_diagnostic_failure(error, diagnostic_error)
             raise
         finally:
             if found is not None:found.dispose()

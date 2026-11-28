@@ -33,6 +33,8 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  const is=(e,tag,cls)=>e.tagName===tag&&e.classList.contains(cls);
  const kids=e=>[...e.children];
  const blank=e=>[...e.childNodes].every(v=>v.nodeType!==3||!v.nodeValue.trim());
+ const loadedImagePlaceholder=e=>is(e,'DIV','image-placeholder')&&blank(e)&&e.children.length===1&&
+    e.children[0].matches('img[src]')&&!e.children[0].childNodes.length;
  // Complete observed photo topology, not "some image anywhere". Images are
  // structure only: no src/alt/pixel/OCR inspection. Unknown nested captions fail.
  const mediaOK=e=>{
@@ -79,24 +81,37 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
     !is(attach,'DIV','attach')||!blank(attach)||attach.children.length!==1)return false;
   const nested=forward.children[0],box=attach.children[0];
   if(!is(nested,'DIV','mark')||!blank(nested)||nested.children.length!==1||
-    !is(box,'DIV','image-placeholder')||!blank(box)||box.children.length!==1||
-    !is(box.children[0],'IMG','img')||box.children[0].children.length)return false;
+    !is(box,'DIV','image-placeholder')||!blank(box)||box.children.length>1||
+    (box.children.length===1&&(!is(box.children[0],'IMG','img')||box.children[0].childNodes.length)))return false;
   const author=nested.children[0];
   if(!is(author,'BUTTON','author')||!blank(author)||author.children.length!==1)return false;
   const label=author.children[0];
   return is(label,'SPAN','text')&&blank(label)&&label.children.length===1&&nameOK(label.children[0]);
  };
- const quoteOK=(e,hasOwnText,hasMedia)=>{
+ const quoteOK=(e,ownText,hasMedia)=>{
+  const hasOwnText=!!ownText;
+  const hasVisibleOwnText=()=>ownText&&ownText.getClientRects().length&&getComputedStyle(ownText).visibility==='visible';
   if(!is(e,'DIV','link')||!blank(e)||e.children.length!==1)return false;
   const mark=e.children[0],c=kids(mark);
   if(is(mark,'DIV','mark'))return (hasOwnText||hasMedia)&&sourceMarkOK(mark);
   if(!is(mark,'BUTTON','mark')||!blank(mark)||c.length!==2)return false;
-  if(is(c[0],'DIV','forward'))return hasOwnText&&forwardMarkOK(c[0],c[1]);
+  if(is(c[0],'DIV','forward')){
+   // A pending image in this known quote has no bearing on the own slot.
+   return hasVisibleOwnText()&&forwardMarkOK(c[0],c[1])&&'requires_own_text';
+  }
   if(!is(c[0],'SPAN','author')||!blank(c[0])||c[0].children.length!==1||!nameOK(c[0].children[0]))return false;
   // Observed image-only quote preview; never evidence of own empty body/media.
   if(is(c[1],'DIV','attach')){
    const boxes=kids(c[1]);
-   return hasOwnText&&blank(c[1])&&boxes.length===1&&is(boxes[0],'DIV','image-placeholder')&&
+   if(!hasOwnText||!blank(c[1]))return false;
+   // A file citation has a decorative SVG and a leaf label inside the quote.
+   if(boxes.length===2){
+    const [icon,label]=boxes;
+    return hasVisibleOwnText()&&icon.localName==='svg'&&icon.namespaceURI==='http://www.w3.org/2000/svg'&&blank(icon)&&
+      icon.children.length===1&&icon.children[0].localName==='use'&&
+      !icon.children[0].childNodes.length&&label.tagName==='SPAN'&&!label.children.length&&'requires_own_text';
+   }
+   return boxes.length===1&&is(boxes[0],'DIV','image-placeholder')&&
     blank(boxes[0])&&(boxes[0].children.length===0||(boxes[0].children.length===1&&
     is(boxes[0].children[0],'IMG','img')&&!boxes[0].children[0].children.length));
   }
@@ -105,8 +120,15 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
   // be silently treated as quote. Interior plain text/emoji are never parsed.
   // Observed quoted mention: button.mention > span.content (plain leaf).
   // It remains entirely in the quote preview, never own text or own author.
-  return kids(c[1]).every(e=>is(e,'BUTTON','mention')&&blank(e)&&e.children.length===1&&
-   is(e.children[0],'SPAN','content')&&!e.children[0].children.length);
+  let hasQuotedEmoji=false;
+  for(const child of c[1].children){
+   if(is(child,'BUTTON','mention')&&blank(child)&&child.children.length===1&&
+      is(child.children[0],'SPAN','content')&&!child.children[0].children.length)continue;
+   if(!is(child,'SPAN','emoji')||!hasVisibleOwnText()||
+      child.children.length!==1||!loadedImagePlaceholder(child.children[0]))return false;
+   hasQuotedEmoji=true;
+  }
+  return hasQuotedEmoji?'requires_own_text':true;
  };
  // Observed decorative reactions: no reaction is clicked or read as message
  // text. Their presence alone cannot prove an empty own body.
@@ -132,6 +154,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
      !c[2].classList.contains('info--interactive')||c[2].children.length)return false;
   if(!blank(c[0])||c[0].children.length!==1)return false;
   const wrapper=c[0].children[0];
+  if(c[0].classList.contains('preview')&&loadedImagePlaceholder(wrapper))return true;
   if(!is(wrapper,'DIV','wrapper')||!blank(wrapper)||wrapper.children.length!==1)return false;
   const svg=wrapper.children[0],parts=kids(svg);
   return svg.localName==='svg'&&svg.namespaceURI==='http://www.w3.org/2000/svg'&&blank(svg)&&parts.length===6&&
@@ -144,13 +167,18 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  if(b.querySelector('[aria-busy="true"],.loader,.spinner,.skeleton'))return bad('own_body_loading');
  const children=kids(b),texts=children.filter(e=>e.classList.contains('text'));
  if(texts.length>1)return bad('own_text_not_unique');
- const kinds=[];let media=0,quotes=0,attachments=0,opaqueAttachment=false;
+ const kinds=[];let media=0,quotes=0,attachments=0,requiresOwnText=false;
  for(const e of children){
   if(e.classList.contains('text')){kinds.push('own_text');continue;}
   if(e.classList.contains('header')){if(!headerOK(e))return bad('unsupported_header_structure');kinds.push('header');continue;}
   if(e.classList.contains('meta')){if(!metaOK(e))return bad('unsupported_meta_structure');kinds.push('meta');continue;}
   if(e.classList.contains('media')){if(!mediaOK(e))return bad('unsupported_media_structure');media++;kinds.push('media');continue;}
-  if(e.classList.contains('link')){if(!quoteOK(e,texts.length===1,children.some(mediaOK)))return bad('unsupported_quote_structure');quotes++;kinds.push('quote');continue;}
+  if(e.classList.contains('link')){
+   const quote=quoteOK(e,texts[0],children.some(mediaOK));
+   if(!quote)return bad('unsupported_quote_structure');
+   if(quote==='requires_own_text')requiresOwnText=true;
+   quotes++;kinds.push('quote');continue;
+  }
   if(e.classList.contains('reactions')){if(!reactionsOK(e))return bad('unsupported_reactions_structure');kinds.push('reactions');continue;}
   if(e.classList.contains('attaches')){
    if(!attachmentOK(e)){
@@ -158,7 +186,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
          is(e,'DIV','attaches') && e.classList.length===1 &&
          texts[0].getClientRects().length && getComputedStyle(texts[0]).visibility==='visible' &&
          !texts[0].classList.contains('attaches')))return bad('unsupported_attachment_structure');
-    opaqueAttachment=true;
+    requiresOwnText=true;
    }
    attachments++;kinds.push('attachment');continue;
   }
@@ -167,7 +195,7 @@ OWN_STRUCTURE_JS=r'''(n, allowOpaqueAttachment)=>{
  if(!blank(b))return bad('own_text_outside_supported_slot');
  if(!texts.length&&!media&&!quotes&&!attachments)return bad('own_body_content_unconfirmed');
  if(texts.some(e=>e.querySelector('.link,.mark,.meta,.header')))return bad('technical_or_quote_inside_own_slot');
- return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,opaque_attachment:opaqueAttachment,kinds};
+ return {confirmed:true,body_count:1,text_count:texts.length,media_branches:media,quote_branches:quotes,requires_own_text:requiresOwnText,kinds};
 }'''
 
 
@@ -188,9 +216,9 @@ def own_reading(node, *, allow_opaque_attachment=False):
             if str(error) not in ('message_emoji_value_unconfirmed','message_text_unconfirmed'):
                 raise
             raise UIFieldUnavailable(str(error)) from error
-        if shape.get('opaque_attachment') and not text.strip():
-            # An empty placeholder does not establish an own-text reading
-            # when the neighbouring attachment structure is unknown.
+        if shape.get('requires_own_text') and not text.strip():
+            # These neighbouring structures are supported only alongside
+            # established own text. An empty placeholder cannot supply it.
             raise UIFieldUnavailable('own_body_content_unconfirmed')
     finally:
         for element in texts:element.dispose()

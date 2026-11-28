@@ -10,7 +10,7 @@ from functools import wraps
 import json,math,re,time,zlib
 
 SLOTS=256
-FRAME=2048
+FRAME=4096
 STATE_KEYS={'history_count','history_visible','title_count','title_visible','title_matches',
             'message_count','ready_state','visibility','auth_detected','iteration',
             'copies','scrolls','unique','saved_count_lower_bound',
@@ -254,6 +254,12 @@ def observed_diagnostics(directory,trace):
         def bounded(self,*args,_name=name,_method=original,**kwargs):
             observer=getattr(trace,'exception_scope',None)
             with observer(_name,kwargs) if observer else nullcontext():
-                with trace.span('diagnostic',_name,max_s=1):return _method(self,*args,**kwargs)
+                with trace.span('diagnostic',_name,max_s=1):
+                    try:
+                        return _method(self,*args,**kwargs)
+                    except OSError as error:
+                        from .diagnostic_file import observe_failed_open
+                        observe_failed_open(error,self.directory)
+                        raise
         setattr(Observed,name,bounded)
     with trace.span('diagnostic','diagnostics_init',max_s=1):return Observed(directory)

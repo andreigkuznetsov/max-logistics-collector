@@ -13,7 +13,7 @@ from .storage.models import _utc
 from .refresh_state import ZONE
 
 
-def load_source(workspace):
+def load_source(workspace, *, program_runtime=None):
     path = Path(workspace) / 'refresh-source.json'
     if not path.is_file() or path.is_symlink() or path.is_junction():
         raise ValueError('Источник обновления не настроен. Выгрузка сохранённых данных доступна без MAX.')
@@ -22,6 +22,11 @@ def load_source(workspace):
         raise ValueError('Некорректная настройка источника обновления.')
     if value.get('kind') == 'synthetic':
         return SyntheticSource(value)
+    if value.get('kind') == 'max_network' and value['format']==1:
+        from .network_read.source import NetworkSource
+        if program_runtime is not None:
+            value=dict(value,runtime=str(program_runtime))
+        return NetworkSource(Path(workspace),value)
     if value.get('kind') == 'max' and value['format']==1:
         return MaxSource(value)
     raise ValueError('Неизвестный источник. Автоматическое переключение на MAX запрещено.')
