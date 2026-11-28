@@ -6,6 +6,7 @@ claim about messages the server did not expose to the interface.
 from datetime import UTC, datetime, timedelta
 
 from .message_refresh import Batch
+from .observed_day import VALID_LEAF_DAY_JS, leaf_day_selector
 from .storage import RequestedPeriod
 
 
@@ -15,7 +16,6 @@ class HistoryGap(ValueError):
 
 STRUCTURE_KEYS=('indices','kinds','days','busy','sequence_count','unplaced','unknown_children','unknown_branches','misplaced_days')
 
-
 def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
     return timeline.evaluate('''(root,c)=>{
       const visible=n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);
@@ -23,7 +23,9 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const content=[...root.querySelectorAll('.scrollListContent')];
       const sequence=content.length===1?content[0]:null;
       const items=sequence?[...sequence.children].filter(n=>n.matches('.item')):[];
-      const isData=n=>n.matches('.messageWrapper')||n.matches(c.day);
+      const validLeafDay=(''' + VALID_LEAF_DAY_JS + ''');
+      const isDay=n=>n.matches(c.day)&&(!c.leafDay||!n.matches(c.leafDay)||validLeafDay(n,c.message));
+      const isData=n=>n.matches('.messageWrapper')||isDay(n);
       const spacer=n=>n.matches('div.spacer')&&n.children.length===0&&!n.textContent.trim()&&
         n.parentElement===items.at(-1)&&n===n.parentElement.lastElementChild&&
         n.previousElementSibling?.matches('.block')&&n.previousElementSibling.querySelectorAll('.messageWrapper').length===1;
@@ -89,7 +91,9 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
           JSON.stringify(facts.control_markup)===JSON.stringify(c.markup);
       }
       return facts;
-    }''',dict(message=contract.message,day=contract.day,check=nodes is not None,nodes=nodes,text=text,
+    }''',dict(message=contract.message,day=contract.day,
+              leafDay=leaf_day_selector(contract),
+              check=nodes is not None,nodes=nodes,text=text,
               keys=STRUCTURE_KEYS,expected=None if expected is None else {k:expected[k] for k in STRUCTURE_KEYS},
               markup=None if expected is None else expected['control_markup']))
 
