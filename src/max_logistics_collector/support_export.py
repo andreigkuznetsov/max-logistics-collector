@@ -23,7 +23,7 @@ LOCK = RLock()
 STATUSES = {'success', 'incomplete', 'error', 'cancelled'}
 COUNTERS = {'inserted', 'updated', 'no_change'}
 CATEGORIES = {'accepted', 'clarification', 'excluded', 'not_included'}
-NETWORK_COUNTERS = {'pages', 'scrolls', 'keys', 'stored', 'quarantined', 'unverified_0934',
+NETWORK_COUNTERS = {'pages', 'scrolls', 'keys', 'stored', 'quarantined', 'unverified_0934', 'sender_unverified',
                     'author_named', 'author_browser_cache', 'author_eligible', 'author_cache_error',
                     'upper_live_witness', 'upper_login_seen', 'upper_login_decoded', 'upper_other_login_responses',
                     'upper_viewer_confirmed', 'upper_target_rows', 'upper_last_usable_shape',

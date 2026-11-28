@@ -244,6 +244,8 @@ class PassiveFrames:
         self.active=False
         self.pending={}
         self.pages=[]
+        self.records_by_id={}
+        self.quarantined_ids=set()
         self.fault=None
         self.socket_count=0
         self.target_socket=None
@@ -333,6 +335,12 @@ class PassiveFrames:
                 pairs=[(x.mid,x.stamp) for x in messages]
                 if pairs!=sorted(pairs,key=lambda x:x[1]):
                     raise ValueError('network_page_order')
+                disputes = {m.mid for m in messages if m.mid in self.records_by_id
+                            and record_identity(m) != record_identity(self.records_by_id[m.mid])}
+                if disputes:
+                    self.quarantined_ids.update(disputes)
+                    self.fault='network_overlap_conflict'
+                    return
                 if self.pages:
                     previous=[(x.mid,x.stamp) for x in self.pages[-1]]
                     state=stitch_states(previous,pairs,request[1],True)['state']
@@ -340,12 +348,8 @@ class PassiveFrames:
                         self.fault={'equal_time_ambiguous':'network_equal_time_boundary',
                                     'no_progress':'network_no_progress'}.get(state,'network_boundary_unconfirmed')
                         return
-                    earlier=self.pages[-1][0]
-                    repeated=messages[-1]
-                    if record_identity(earlier)!=record_identity(repeated):
-                        self.fault='network_overlap_conflict'
-                        return
                 self.pages.append(messages)
+                self.records_by_id.update((m.mid,m) for m in messages)
             except (ValueError,TypeError,OverflowError,OSError):
                 self.fault='network_page_unconfirmed'
 
@@ -478,7 +482,8 @@ def upper_diagnostic(net):
 
 
 def network_details(net):
-    selected={m.mid:m for page in net.pages for m in page if net.start_ms<=m.stamp<net.end_ms}
+    selected={m.mid:m for page in net.pages for m in page
+              if net.start_ms<=m.stamp<net.end_ms and m.mid not in net.quarantined_ids}
     return dict(pages=len(net.pages),scrolls=net.steps,author_named=sum(bool(m.name) for m in selected.values()),
                 author_browser_cache=sum(m.name_source=='max_contact_browser_cache' for m in selected.values()),
                 author_eligible=sum(bool(m.sender) for m in selected.values()),author_cache_error=int(net.cache_error),
@@ -486,10 +491,11 @@ def network_details(net):
 
 
 class BrowserFailures(tuple):
-    def __new__(cls, primary=None, cleanup=()):
+    def __new__(cls, primary=None, cleanup=(), *, quarantined_ids=()):
         value=super().__new__(cls, ((primary,) if primary else ()) + cleanup)
         value.primary=primary
         value.cleanup=cleanup
+        value.quarantined_ids=frozenset(quarantined_ids)
         return value
 
 
@@ -514,7 +520,8 @@ def close_context(net, context, run):
         else:
             fault = 'network_context_close_failed'
             primary = error
-    return net.pages, fault, net.steps, BrowserFailures(primary,cleanup), details
+    issues=BrowserFailures(primary,cleanup,quarantined_ids=net.quarantined_ids)
+    return net.pages, fault, net.steps, issues, details
 
 
 def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step_limit=MAX_STEPS):
@@ -619,11 +626,12 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
             outcome=close_context(net,context,browse)
     except Exception as error:
         if outcome is None:
-            return net.pages, net.fault or 'network_browser_interrupted', net.steps, BrowserFailures(error), network_details(net)
+            issues=BrowserFailures(error,quarantined_ids=net.quarantined_ids)
+            return net.pages, net.fault or 'network_browser_interrupted', net.steps, issues, network_details(net)
         pages,fault,steps,issues,details=outcome
         if fault:
-            issues=BrowserFailures(issues.primary,(*issues.cleanup,error))
+            issues=BrowserFailures(issues.primary,(*issues.cleanup,error),quarantined_ids=issues.quarantined_ids)
         else:
-            issues=BrowserFailures(error)
+            issues=BrowserFailures(error,quarantined_ids=issues.quarantined_ids)
         return pages, fault or 'network_context_close_failed', steps, issues, details
     return outcome

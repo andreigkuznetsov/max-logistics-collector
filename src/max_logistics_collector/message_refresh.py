@@ -174,7 +174,8 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 stage='read'
                 report('Чтение сообщений')
                 open_with_history = getattr(source, 'open_with_history', None)
-                reading = (open_with_history(period, cancel, source_progress, collection.get_message)
+                reading = (open_with_history(period, cancel, source_progress, collection.get_message,
+                                             storage_identity=store.storage_identity())
                            if open_with_history else source.open(period, cancel, source_progress))
                 with reading as batches:
                     for batch in batches:

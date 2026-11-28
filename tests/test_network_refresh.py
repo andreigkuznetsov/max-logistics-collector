@@ -188,14 +188,19 @@ def test_network_metadata_for_message_absent_after_restore_cannot_block_it(tmp_p
     timestamp = int(PERIOD.requested_from.timestamp() * 1000)
     key = token(1)
     meta = tmp_path/'passive-network-private.json'
-    meta.write_text(json.dumps({key: {'text_sha256': hashlib.sha256(b'old').hexdigest(),
-                                     'time_ms': timestamp, 'sender': 11}}), encoding='utf8')
+    active = {'volume_serial': 'synthetic-volume', 'file_id': 'synthetic-file'}
+    identity = {'storage_id': 'synthetic-store', 'active': active}
+    previous = {'text_sha256': hashlib.sha256(b'old').hexdigest(), 'time_ms': timestamp, 'sender': 11}
+    meta.write_text(json.dumps({'database': {'storage_id': identity['storage_id'], **active},
+                                'messages': {key: previous}}), encoding='utf8')
     message = Message(1, timestamp, 'new', 11, 'none', None, (), 'not_reviewed')
     source = PassiveSource(tmp_path, '1', lambda *_: ([[message]], None, 1), selectable=True)
-    with source.open_with_history(PERIOD, Event(), lambda _: None, lambda _: None) as batches:
+    with source.open_with_history(PERIOD, Event(), lambda _: None, lambda _: None,
+                                  storage_identity=identity) as batches:
         batch, = batches
     assert batch.observations[0].text.value == 'new'
     assert source.details['quarantined'] == 0
+    assert json.loads(meta.read_bytes())['messages'][key]['text_sha256'] == hashlib.sha256(b'new').hexdigest()
 
 
 @pytest.mark.parametrize('status', ['REMOVED', 'DELAYED'])
@@ -221,3 +226,127 @@ def test_network_record_conflicting_with_saved_second_is_quarantined(tmp_path):
                                   lambda _: SimpleNamespace(current_version=current)) as batches:
         with pytest.raises(RuntimeError, match='network_version_conflict'):
             next(batches)
+
+
+@pytest.mark.parametrize('existing', [False, True], ids=['new-id', 'existing-id'])
+def test_paired_overlap_conflict_excludes_disputed_message_before_sqlite(tmp_path, existing):
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    left = int(PERIOD.requested_from.timestamp() * 1000)
+    right = int(PERIOD.requested_to.timestamp() * 1000)
+    net = observer.PassiveFrames(42, start_ms=left, end_ms=right)
+    net.active = True
+    disputed = dict(id=73, time=left+1000, sender=11, text='first version', attaches=[])
+    independent = dict(disputed, id=74, time=left+2000, text='independent')
+    old = dict(disputed, id=72, time=left-1000)
+    net.receive(1, 'out', packet(49, 1, {'chatId': 42, 'from': right}))
+    net.receive(1, 'in', packet(49, 1, {'messages': [disputed, independent]}))
+    net.receive(1, 'out', packet(49, 2, {'chatId': 42, 'from': disputed['time']}))
+    net.receive(1, 'in', packet(49, 2, {'messages': [old, dict(disputed, text='second version')]}))
+    assert net.fault == 'network_overlap_conflict'
+
+    class Context:
+        def close(self):
+            pass
+
+    outcome = observer.close_context(net, Context(), lambda _: None)
+    workspace = prepare_workspace(tmp_path/'workspace')
+    disputed_key = MessageKey('max', 'max_link', '42', observer.token(73))
+    before = None
+    if existing:
+        saved = observer.parse(dict(disputed, text='existing version', sender=21))
+        seed = PassiveSource(workspace, '42', lambda *_: ([[saved]], None, 0), selectable=True)
+        assert execute(workspace, seed, PERIOD).message_counts == {'inserted': 1}
+        with DesktopSession(workspace) as session:
+            before = session.store.get_message(disputed_key)
+
+    source = PassiveSource(workspace, '42', lambda *_: outcome, selectable=True)
+    result = execute(workspace, source, PERIOD)
+    assert result.stop_reason == 'network_overlap_conflict' and not result.checked
+    assert result.message_counts == {'inserted': 1} and result.source_details['quarantined'] == 1
+    with DesktopSession(workspace) as session:
+        kept_key = MessageKey('max', 'max_link', '42', observer.token(74))
+        assert session.store.get_message(disputed_key) == before
+        assert session.store.get_message(kept_key).current_version.text == 'independent'
+
+
+def test_network_missing_witness_after_sqlite_commit_does_not_assign_a_new_sender(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import os
+
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    workspace = prepare_workspace(tmp_path/'workspace')
+    stamp = int(PERIOD.requested_from.timestamp() * 1000) + 1000
+    first = observer.parse(dict(id=73, time=stamp, sender=11, text='same text', attaches=[]))
+    alternative = replace(first, sender=99, name='Different synthetic author',
+                          name_source='max_contact_browser_cache')
+    key = MessageKey('max', 'max_link', '42', observer.token(73))
+    sidecar = workspace/'passive-network-private.json'
+
+    def collect(row):
+        return execute(workspace, PassiveSource(workspace, '42', lambda *_: ([[row]], None, 0),
+                                                selectable=True), PERIOD)
+
+    atomic_replace = os.replace
+    def fail_only_witness(path_from, path_to):
+        if path_to == sidecar:
+            raise PermissionError('synthetic witness publication failure')
+        return atomic_replace(path_from, path_to)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, 'replace', fail_only_witness)
+        first_result = collect(first)
+    assert first_result.stop_reason == 'network_metadata_save_failed'
+    assert first_result.message_counts == {'inserted': 1}
+    assert not sidecar.exists()
+    for _ in range(2):
+        result = collect(alternative)
+        assert result.stop_reason == 'coverage_not_confirmed' and result.message_counts == {'no_change': 1}
+        assert result.source_details['sender_unverified'] == 1
+        assert _result_record(result)['source_details']['sender_unverified'] == 1
+        assert not sidecar.exists()
+    with DesktopSession(workspace) as session:
+        record = session.store.get_message(key)
+        assert record.current_version.text == 'same text' and record.effective_author_name is None
+
+
+def test_network_existing_verified_sender_allows_name_but_quarantines_changed_sender(tmp_path):
+    from dataclasses import replace
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    workspace = prepare_workspace(tmp_path/'workspace')
+    stamp = int(PERIOD.requested_from.timestamp() * 1000) + 1000
+    first = observer.parse(dict(id=74, time=stamp, sender=11, text='same text', attaches=[]))
+    verified = replace(first, name='Same synthetic author', name_source='max_contact_browser_cache')
+    alternative = replace(verified, sender=99, name='Different synthetic author')
+    key = MessageKey('max', 'max_link', '42', observer.token(74))
+
+    def collect(row):
+        return execute(workspace, PassiveSource(workspace, '42', lambda *_: ([[row]], None, 0),
+                                                selectable=True), PERIOD)
+
+    assert collect(first).message_counts == {'inserted': 1}
+    with DesktopSession(workspace) as reopened:
+        identity = reopened.store.storage_identity()
+    matching = collect(verified)
+    assert matching.message_counts == {'updated': 1}
+    assert matching.source_details['sender_unverified'] == 0
+    with DesktopSession(workspace) as reopened:
+        assert reopened.store.storage_identity() == identity
+    result = collect(alternative)
+    assert result.stop_reason == 'network_version_conflict' and result.source_details['quarantined'] == 1
+    with DesktopSession(workspace) as session:
+        assert session.store.get_message(key).effective_author_name == 'Same synthetic author'

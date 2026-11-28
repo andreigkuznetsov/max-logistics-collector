@@ -65,15 +65,28 @@ class PassiveSource:
         yield self.batches(period,cancel,progress)
 
     @contextmanager
-    def open_with_history(self, period, cancel, progress, get_message):
+    def open_with_history(self, period, cancel, progress, get_message, *, storage_identity=None):
         if not self.selectable and period != PERIOD:
             raise ValueError('fixed_experiment_period_required')
-        yield self.batches(period, cancel, progress, get_message=get_message)
+        yield self.batches(period, cancel, progress, get_message=get_message,
+                           storage_identity=storage_identity)
 
-    def batches(self,period,cancel,progress,*,get_message=None):
+    def batches(self,period,cancel,progress,*,get_message=None,storage_identity=None):
         self.details=None
         path=self.workspace/'passive-network-private.json'
-        saved=json.loads(path.read_bytes()) if path.exists() else {}
+        database = None
+        saved = {}
+        if storage_identity is not None:
+            active = storage_identity['active']
+            database = {
+                'storage_id': storage_identity['storage_id'],
+                'volume_serial': active['volume_serial'],
+                'file_id': active['file_id'],
+            }
+            if path.exists():
+                metadata = json.loads(path.read_bytes())
+                if isinstance(metadata, dict) and metadata.get('database') == database:
+                    saved = metadata['messages']
         reader=self.collect(period,cancel,progress) if self.selectable else self.collect(cancel,progress)
         pages,fault,steps,*failures=reader
         lower=period.requested_from.timestamp()*1000
@@ -85,7 +98,7 @@ class PassiveSource:
         if cancel.is_set():
             raise RefreshCancelled()
         seen={}
-        disagreements=set()
+        disagreements=set(getattr(issues,'quarantined_ids',()))
         for page in pages:
             for m in page:
                 old=seen.setdefault(m.mid,m)
@@ -104,11 +117,13 @@ class PassiveSource:
             stamp=datetime.fromtimestamp(m.stamp//1000,ZONE).strftime('%Y-%m-%dT%H:%M:%S')
             previous=saved.get(key)
             durable_conflict=False
+            sender_unverified=False
             if get_message is not None and not self.fixture:
                 record=get_message(message_key)
                 current=record.current_version if record else None
                 previous=_current_metadata(previous,current)
                 if current is not None:
+                    sender_unverified=previous is None
                     durable_conflict=(
                         current.availability=='deleted_confirmed'
                         or current.text is not None and current.text!=m.text
@@ -117,13 +132,22 @@ class PassiveSource:
                     (previous['text_sha256'],previous['sender'],previous['time_ms'])!=(digest,m.sender,m.stamp)):
                 count['quarantined']+=1
                 continue
-            author=AuthorReading(m.name,'profile') if m.name and m.name_source else None
+            author=AuthorReading(m.name,'profile') if m.name and m.name_source and not sender_unverified else None
             obs=MessageObservation(message_key,datetime.now(UTC),
                      TextReading('complete',m.text),author,MessageTimeReading(stamp[:16],stamp[:16],'minute','+03:00'))
             # Resume after observe returns so an unsuccessful Store write
             # cannot establish a baseline for conflict detection.
             yield Batch((obs,))
             count['stored']+=1
+            if m.independent=='0934_independent_identity_unconfirmed':
+                count['unverified_0934']+=1
+            if sender_unverified:
+                # Matching text and time do not prove which sender wrote an
+                # existing row if its separate network witness is missing.
+                count['sender_unverified']+=1
+                continue
+            if database is None:
+                continue
             meta={'sender':m.sender,'time_ms':m.stamp,'relation':m.link,'preview_id':m.preview_id,
                   'attachment_types':m.attachment_types,'text_sha256':digest,'independent':m.independent}
             # Record contact evidence, separate from the name selected by the Store.
@@ -137,7 +161,7 @@ class PassiveSource:
             tmp=path.with_name('passive-network-'+uuid4().hex+'.tmp')
             try:
                 with tmp.open('x',encoding='utf-8') as stream:
-                    json.dump(saved,stream,ensure_ascii=False)
+                    json.dump({'database': database, 'messages': saved}, stream, ensure_ascii=False)
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(tmp,path)
@@ -145,10 +169,8 @@ class PassiveSource:
                 if fault:
                     raise network_failure(fault,primary,(*secondary[:1],failure)) from failure
                 raise network_failure('network_metadata_save_failed',failure,secondary) from failure
-            if m.independent=='0934_independent_identity_unconfirmed':
-                count['unverified_0934']+=1
         self.details.update(keys=len(seen),stored=count['stored'],quarantined=count['quarantined'],
-                            unverified_0934=count['unverified_0934'])
+                            unverified_0934=count['unverified_0934'],sender_unverified=count['sender_unverified'])
         progress({'stage':f'Обработка сетевых порций · порций {len(pages)} · прокруток {steps}'})
         if fault or count['quarantined']:
             raise network_failure(fault or 'network_version_conflict',primary,secondary)
