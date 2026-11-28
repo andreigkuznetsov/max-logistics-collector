@@ -12,6 +12,7 @@ def digest(path):
 
 
 IMPORT_MESSAGES = {
+    'archive_busy': 'Выбранный ZIP занят записью. Закройте программу, которая его изменяет, и повторите импорт.',
     'archive_missing': 'Выбранный ZIP-файл истории не найден.',
     'checksum_missing': 'Рядом с выбранным ZIP отсутствует файл с таким же именем и суффиксом .sha256.',
     'checksum_format': 'Файл .sha256 не содержит корректную контрольную сумму SHA-256.',
@@ -44,7 +45,7 @@ class HistoryImportError(ValueError):
         super().__init__(IMPORT_MESSAGES[code])
 
 
-def checked_archive_digest(archive):
+def checked_archive_digest(archive, *, stream=None):
     try:
         text = Path(str(archive) + '.sha256').read_text(encoding='utf8')
     except FileNotFoundError as error:
@@ -56,7 +57,7 @@ def checked_archive_digest(archive):
         raise HistoryImportError('checksum_format')
     expected = tokens[0].lower()
     try:
-        actual = digest(archive)
+        actual = digest(archive) if stream is None else hashlib.file_digest(stream, 'sha256').hexdigest()
     except FileNotFoundError as error:
         raise HistoryImportError('archive_missing') from error
     if actual != expected:
@@ -212,24 +213,40 @@ def restore_history(archive,user_root,scratch):
     from max_logistics_collector.desktop_workspace import create_copy,DesktopSession,outside
     from max_logistics_collector.history_probe import prepare,workspace_path,load_probe_config
     from max_logistics_collector.collection_workflow import CollectionSession
+    from max_logistics_collector.access import open_frozen_reader
     archive=Path(archive);user_root=outside(user_root);scratch=outside(scratch)
-    expected=checked_archive_digest(archive)
-    private_directory(user_root)
-    private_directory(scratch)
-    staging=scratch/('history-import-'+str(uuid4()));private_directory(staging,exclusive=True)
     try:
-        with zipfile.ZipFile(archive) as z:
-            try:
-                manifest=validate_archive(z)
-            except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as error:
-                raise HistoryImportError('archive_invalid') from error
-            for name in manifest['files']:
-                target=staging/PurePosixPath(name)
-                for parent in reversed(target.parents):
-                    if parent==staging or parent.is_relative_to(staging):private_directory(parent)
-                with target.open('xb') as f:f.write(z.read(name))
-    except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as error:
-        raise HistoryImportError('archive_invalid') from error
+        stream = open_frozen_reader(archive)
+    except FileNotFoundError as error:
+        raise HistoryImportError('archive_missing') from error
+    except OSError as error:
+        if getattr(error, 'winerror', None) == 32:
+            raise HistoryImportError('archive_busy') from error
+        raise
+    with stream:
+        expected = checked_archive_digest(archive, stream=stream)
+        private_directory(user_root)
+        private_directory(scratch)
+        staging=scratch/('history-import-'+str(uuid4()));private_directory(staging,exclusive=True)
+        try:
+            with zipfile.ZipFile(stream) as z:
+                try:
+                    manifest=validate_archive(z)
+                except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as error:
+                    raise HistoryImportError('archive_invalid') from error
+                for name, entry in manifest['files'].items():
+                    data = z.read(name)
+                    if len(data) != entry['bytes'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
+                        raise HistoryImportError('archive_invalid')
+                    target=staging/PurePosixPath(name)
+                    for parent in reversed(target.parents):
+                        if parent==staging or parent.is_relative_to(staging):private_directory(parent)
+                    with target.open('xb') as f:f.write(data)
+        except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as error:
+            raise HistoryImportError('archive_invalid') from error
+        stream.seek(0)
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+            raise HistoryImportError('checksum_mismatch')
     private_directory(user_root);stores=user_root/'stores';private_directory(stores)
     target=stores/('history-'+str(uuid4()));private_directory(target,exclusive=True)
     saved=target/'saved';browser=target/'browser'
