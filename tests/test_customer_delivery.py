@@ -7,6 +7,8 @@ from pathlib import Path
 import unittest
 import zipfile
 
+import pytest
+
 spec=importlib.util.spec_from_file_location('customer_delivery',Path(__file__).parents[1]/'tools/customer_delivery.py')
 delivery=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(delivery)
@@ -113,6 +115,20 @@ def test_import_rejects_unsupported_zip_version_as_invalid_archive(tmp_path):
     assert not (client / 'current.json').exists()
 
 
+def test_second_import_preserves_connected_pointer_and_does_not_open_archive(tmp_path):
+    import pytest
+
+    client = tmp_path/'client'
+    client.mkdir()
+    pointer = client/'current.json'
+    pointer.write_bytes(b'existing pointer')
+    with pytest.raises(delivery.HistoryImportError) as error:
+        delivery.restore_history(tmp_path/'missing.zip', client, client/'temporary')
+    assert error.value.code == 'history_already_connected'
+    assert pointer.read_bytes() == b'existing pointer'
+    assert not (client/'temporary').exists()
+
+
 def test_import_holds_verified_archive_against_external_write(tmp_path, monkeypatch):
     import os
     import pytest
@@ -163,3 +179,74 @@ def test_import_holds_verified_archive_against_external_write(tmp_path, monkeypa
 
 
 if __name__=='__main__':unittest.main()
+
+
+def test_new_history_opens_with_empty_profile_and_two_copies(tmp_path):
+    import json
+    from max_logistics_collector.collection_workflow import CollectionSession
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    parent=tmp_path/'new'
+    saved=delivery.initialize_history(parent,parent/'temporary')
+    assert delivery.load_current(parent)==saved
+    pointer=parent/'current.json'
+    before=pointer.read_bytes()
+    data=json.loads(before)
+    assert not list((Path(data['browser'])/'browser-profile').iterdir())
+    assert not (saved/'refresh-source.json').exists()
+    with DesktopSession(saved) as session:
+        assert session.schema_version==11
+        assert not session.store.list_message_keys()
+        state=CollectionSession(session.store).backup_status(read_only=True)
+        assert (state.state,state.verified_copies)==('ready',2)
+    with pytest.raises(delivery.HistoryImportError,match='История уже подключена'):
+        delivery.initialize_history(parent,parent/'temporary')
+    assert pointer.read_bytes()==before
+
+
+def test_configure_rejects_missing_title_and_allows_retry(tmp_path):
+    parent = tmp_path/'new'
+    saved = delivery.initialize_history(parent, parent/'temporary')
+    settings = tmp_path/'settings'
+    settings.mkdir()
+    config = settings/'config.json'
+    config.write_text(json.dumps(dict(chat_url='https://web.max.ru/test', chat_id='42',
+        chat_title='Fixture', dom_contract='dom-contract.json', ui_offset='+03:00')), encoding='utf8')
+    contract = json.loads((Path(__file__).parent/'fixtures/e1-dom-contract.synthetic.json').read_bytes())
+    target = settings/'dom-contract.json'
+    target.write_text(json.dumps(dict(contract, chat_title=None)), encoding='utf8')
+    with pytest.raises(ValueError, match='селектор'):
+        delivery.configure_chat(saved, config, tmp_path)
+    assert not (saved/'refresh-source.json').exists()
+    target.write_text(json.dumps(contract), encoding='utf8')
+    delivery.configure_chat(saved, config, tmp_path)
+    from max_logistics_collector.desktop_login import login_settings
+    assert login_settings(saved)[2].chat_title == '#chat-title'
+
+
+def test_legacy_import_without_title_keeps_registration_unpublished(tmp_path):
+    parent = tmp_path/'exporter'
+    saved = delivery.initialize_history(parent, parent/'temporary')
+    private = tmp_path/'private'
+    private.mkdir()
+    contract = json.loads((Path(__file__).parent/'fixtures/e1-dom-contract.synthetic.json').read_bytes())
+    contract['chat_title'] = None
+    config = dict(chat_url='https://web.max.ru/test', chat_id='42', chat_title='Fixture',
+                  dom_contract='dom-contract.json', ui_offset='+03:00')
+    files = {'store/messages.sqlite3': (saved/'messages.sqlite3').read_bytes(),
+             'settings/chat.json': json.dumps(config).encode(),
+             'settings/dom-contract.json': json.dumps(contract).encode()}
+    manifest = dict(format=1, kind='max-portable-history', messages=0,
+                    tables=delivery.fingerprints(saved/'messages.sqlite3'),
+                    files={name: dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+                           for name,data in files.items()})
+    archive = private/'legacy.zip'
+    with zipfile.ZipFile(archive, 'x') as out:
+        out.writestr('MANIFEST.json',json.dumps(manifest))
+        for name,data in files.items():
+            out.writestr(name,data)
+    archive.with_suffix('.zip.sha256').write_text(delivery.digest(archive),encoding='ascii')
+    recipient = tmp_path/'recipient'
+    with pytest.raises(delivery.HistoryImportError) as rejected:
+        delivery.restore_history(archive,recipient,recipient/'temporary')
+    assert rejected.value.code == 'archive_invalid'
+    assert not (recipient/'current.json').exists()

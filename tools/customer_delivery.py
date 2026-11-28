@@ -5,6 +5,8 @@ import hashlib,json,os,re,sqlite3,traceback,zipfile,zlib,shutil
 
 MAX_BYTES=512*1024*1024
 REQUIRED={'store/messages.sqlite3','settings/chat.json','settings/dom-contract.json'}
+NETWORK_SOURCE='settings/network-source.json'
+NETWORK_METADATA='settings/network-metadata.json'
 
 
 def digest(path):
@@ -12,6 +14,7 @@ def digest(path):
 
 
 IMPORT_MESSAGES = {
+    'history_already_connected': 'История уже подключена. Откройте приложение обычным запускателем.',
     'archive_busy': 'Выбранный ZIP занят записью. Закройте программу, которая его изменяет, и повторите импорт.',
     'archive_missing': 'Выбранный ZIP-файл истории не найден.',
     'checksum_missing': 'Рядом с выбранным ZIP отсутствует файл с таким же именем и суффиксом .sha256.',
@@ -148,7 +151,7 @@ def safe_member(name):
     return bool(name and not p.is_absolute() and not any(x in ('','..','.') for x in name.split('/'))
         and not any(ch in name for ch in (':','\\','\x00'))
         and all(not part.endswith((' ','.')) and part.split('.')[0].upper() not in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for part in p.parts)
-        and (name in REQUIRED or name=='journal/lock.bin' or (name.startswith(('reserves/','journal/')) and p.suffix in ('.json','.jsonl','.sqlite3','.lock'))))
+        and (name in REQUIRED or name in (NETWORK_SOURCE, NETWORK_METADATA) or name=='journal/lock.bin' or (name.startswith(('reserves/','journal/')) and p.suffix in ('.json','.jsonl','.sqlite3','.lock'))))
 
 
 def validate_archive(z):
@@ -158,6 +161,7 @@ def validate_archive(z):
     manifest=json.loads(z.read('MANIFEST.json'))
     files=manifest.get('files',{})
     if manifest.get('format')!=1 or manifest.get('kind')!='max-portable-history' or not REQUIRED<=files.keys():raise ValueError('Это не подготовленная история программы.')
+    if NETWORK_METADATA in files and NETWORK_SOURCE not in files:raise ValueError('Не указан сетевой источник истории.')
     if set(names)!={'MANIFEST.json'}|files.keys() or not all(safe_member(n) for n in files):raise ValueError('Недопустимые пути в архиве.')
     if sum(i.file_size for i in z.infolist())>MAX_BYTES:raise ValueError('Архив превышает допустимый размер.')
     for name,entry in files.items():
@@ -170,51 +174,82 @@ def validate_archive(z):
 
 
 def export_history(workspace,browser,archive,scratch,*,core_sha):
-    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.desktop_workspace import DesktopSession,outside
     from max_logistics_collector.history_probe import load_probe_config,workspace_path
-    from max_logistics_collector.private_files import private_directory
-    workspace=Path(workspace);archive=Path(archive);scratch=Path(scratch)
+    from max_logistics_collector.private_files import check_private,private_directory
+    from max_logistics_collector.backup_dialog import inspect_backups
+    from max_logistics_collector.support_export import _guard, read as read_journal
+    workspace=outside(workspace);archive=outside(archive);scratch=outside(scratch)
+    check_private(archive.parent)
+    receipt=Path(str(archive)+'.sha256')
+    if archive.exists() or receipt.exists():raise FileExistsError('Выберите новый путь для архива.')
     private_directory(scratch,exclusive=True)
-    before=digest(workspace/'messages.sqlite3')
-    cfg,contract,scope,offset=load_probe_config(workspace_path(browser))
+    browser=workspace_path(browser)
+    cfg,contract,scope,offset=load_probe_config(browser)
+    files={}
     with DesktopSession(workspace) as session:
-        from max_logistics_collector.backup_dialog import inspect_backups
-        _,choices=inspect_backups(session.store)
+        before=digest(session.active_database)
+        reserve_root,choices=inspect_backups(session.store)
         if len(choices)!=2 or not all(c.verified for c in choices):raise ValueError('Исходные резервы не подтверждены.')
         session.store.backup_to(scratch/'messages.sqlite3',timeout=60)
+        config={k:v for k,v in cfg.items() if k!='dom_contract'};config['dom_contract']='dom-contract.json'
+        files.update({'store/messages.sqlite3':(scratch/'messages.sqlite3').read_bytes(),
+            'settings/chat.json':json.dumps(config,ensure_ascii=False,indent=2).encode(),
+            'settings/dom-contract.json':(browser/'dom-contract.json').read_bytes()})
+        source_config=workspace/'refresh-source.json'
+        if source_config.is_file():
+            check_private(source_config)
+            source=json.loads(source_config.read_bytes())
+            if source.get('kind') not in ('max','max_network') or (
+                source.get('chat_id')!=scope.chat_id or Path(source['browser_workspace'])!=browser):
+                raise ValueError('Источник не соответствует выбранному хранилищу и чату.')
+            if source['kind']=='max_network':
+                files[NETWORK_SOURCE]=b'{"kind":"max_network"}'
+                metadata=workspace/'passive-network-private.json'
+                if metadata.is_file():
+                    check_private(metadata)
+                    files[NETWORK_METADATA]=metadata.read_bytes()
+        for p in [reserve_root/'index.json', *(reserve_root/c.backup_id/name for c in choices
+                  for name in ('database.sqlite3','manifest.json','validation.json'))]:
+            check_private(p);files['reserves/'+p.relative_to(reserve_root.parent).as_posix()]=p.read_bytes()
+        journal=workspace/'technical-journal-v1'
+        if journal.is_dir():
+            check_private(journal)
+            _,missing=read_journal(workspace)
+            if missing:raise ValueError('Журнал истории не прошёл проверку.')
+            with _guard(journal):
+                for p in journal.iterdir():
+                    if p.name not in ('owner.json','lock.bin') and not re.fullmatch(r'slot-[0-9]+\.jsonl',p.name):
+                        raise ValueError('Неизвестный файл технического журнала.')
+                    check_private(p)
+                    # _guard validates and locks the one-byte sentinel on Windows.
+                    files['journal/'+p.name]=b'L' if p.name=='lock.bin' else p.read_bytes()
+        if digest(session.active_database)!=before:raise ValueError('Исходная история изменилась.')
     tables=fingerprints(scratch/'messages.sqlite3')
-    if tables['messages']['count']!=919:raise ValueError('Ожидалась принятая история919.')
-    config={k:v for k,v in cfg.items() if k!='dom_contract'};config['dom_contract']='dom-contract.json'
-    files={'store/messages.sqlite3':(scratch/'messages.sqlite3').read_bytes(),
-        'settings/chat.json':json.dumps(config,ensure_ascii=False,indent=2).encode(),
-        'settings/dom-contract.json':(Path(browser)/'dom-contract.json').read_bytes()}
-    for prefix,root in [('reserves',workspace/'control/backups'),('journal',workspace/'technical-journal-v1')]:
-        if root.exists():
-            for p in root.rglob('*'):
-                if p.is_symlink() or p.is_junction():raise ValueError('Ссылки в исходной истории запрещены.')
-                if p.is_file():
-                    name=prefix+'/'+p.relative_to(root).as_posix()
-                    if safe_member(name):files[name]=p.read_bytes()
-                    elif p.name not in ('access.lock',):raise ValueError('Неизвестный файл резерва/журнала.')
-    manifest={'format':1,'kind':'max-portable-history','core_sha':core_sha,'messages':919,'tables':tables,
-        'files':{n:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()} for n,data in files.items()},
+    manifest={'format':1,'kind':'max-portable-history','core_sha':core_sha,'messages':tables['messages']['count'],
+        'tables':tables,'files':{n:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()} for n,data in files.items()},
         'authorization_included':False,'registration':'recreated_for_recipient'}
     with zipfile.ZipFile(archive,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         z.writestr('MANIFEST.json',json.dumps(manifest,ensure_ascii=False,indent=2))
         for n,data in files.items():z.writestr(n,data)
+    check_private(archive)
     with zipfile.ZipFile(archive) as z:validate_archive(z)
-    Path(str(archive)+'.sha256').write_text(digest(archive)+' *'+archive.name+'\n',encoding='utf8')
-    if digest(workspace/'messages.sqlite3')!=before:raise ValueError('Исходная история изменилась.')
+    with receipt.open('x',encoding='ascii') as output:
+        output.write(digest(archive)+' *'+archive.name+'\n')
+    check_private(receipt)
     return manifest
 
 
-def restore_history(archive,user_root,scratch):
+def restore_history(archive,user_root,scratch,*,runtime=None):
     from max_logistics_collector.private_files import private_directory,check_private
     from max_logistics_collector.desktop_workspace import create_copy,DesktopSession,outside
     from max_logistics_collector.history_probe import prepare,workspace_path,load_probe_config
     from max_logistics_collector.collection_workflow import CollectionSession
     from max_logistics_collector.access import open_frozen_reader
     archive=Path(archive);user_root=outside(user_root);scratch=outside(scratch)
+    pointer=user_root/'current.json'
+    if os.path.lexists(pointer):
+        raise HistoryImportError('history_already_connected')
     try:
         stream = open_frozen_reader(archive)
     except FileNotFoundError as error:
@@ -255,8 +290,19 @@ def restore_history(archive,user_root,scratch):
     prepare(browser)
     config=json.loads((staging/'settings/chat.json').read_text(encoding='utf8'));config['dom_contract']=str(browser/'dom-contract.json')
     (browser/'config.json').write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf8')
-    shutil.copyfile(staging/'settings/dom-contract.json',browser/'dom-contract.json');load_probe_config(workspace_path(browser))
-    (saved/'refresh-source.json').write_text(json.dumps(dict(format=1,kind='max',chat_id=config['chat_id'],browser_workspace=str(browser)),ensure_ascii=False,indent=2),encoding='utf8')
+    shutil.copyfile(staging/'settings/dom-contract.json',browser/'dom-contract.json')
+    _,contract,_,_=load_probe_config(workspace_path(browser))
+    if not contract.chat_title:
+        raise HistoryImportError('archive_invalid')
+    source=dict(format=1,kind='max',chat_id=config['chat_id'],browser_workspace=str(browser))
+    if NETWORK_SOURCE in manifest['files']:
+        network=json.loads((staging/NETWORK_SOURCE).read_bytes())
+        if network!={'kind':'max_network'} or runtime is None:
+            raise HistoryImportError('archive_invalid')
+        source.update(kind='max_network',runtime=str(Path(runtime).resolve(strict=True)))
+    (saved/'refresh-source.json').write_text(json.dumps(source,ensure_ascii=False,indent=2),encoding='utf8')
+    if NETWORK_METADATA in manifest['files']:
+        shutil.copyfile(staging/NETWORK_METADATA,saved/'passive-network-private.json')
     if (staging/'journal').exists():shutil.copytree(staging/'journal',saved/'technical-journal-v1')
     if (staging/'reserves').exists():shutil.copytree(staging/'reserves',target/'source-reserves')
     with DesktopSession(saved) as session:
@@ -264,12 +310,104 @@ def restore_history(archive,user_root,scratch):
         state=workflow.backup_status(read_only=True)
         if state.state!='ready' or state.verified_copies!=2:raise ValueError('Две новые резервные копии не подтверждены.')
     if fingerprints(saved/'messages.sqlite3')!=manifest['tables']:raise ValueError('Данные изменились при подготовке резервов.')
-    pointer=user_root/'current.json'
-    if pointer.exists():
-        check_private(pointer);shutil.copyfile(pointer,user_root/('previous-'+str(uuid4())+'.json'))
     value=dict(format=1,workspace=str(saved),browser=str(browser),messages=manifest['messages'],archive_sha256=expected.lower())
-    temporary=user_root/('pointer-'+str(uuid4())+'.json');temporary.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf8');os.replace(temporary,pointer)
+    temporary=user_root/('pointer-'+str(uuid4())+'.json')
+    temporary.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf8')
+    # This Windows delivery uses a no-replace rename, including concurrent imports.
+    try:
+        temporary.rename(pointer)
+    except FileExistsError as error:
+        raise HistoryImportError('history_already_connected') from error
     return value
+
+
+def initialize_history(user_root, scratch):
+    """Create an empty, independent workspace with two verified reserves."""
+    from max_logistics_collector.collection_workflow import CollectionSession
+    from max_logistics_collector.desktop_workspace import DesktopSession,create_copy,outside
+    from max_logistics_collector.history_probe import prepare
+    from max_logistics_collector.managed import bootstrap_store,managed_open
+    from max_logistics_collector.private_files import private_directory
+    from max_logistics_collector.storage import open_store
+    user_root=outside(user_root);scratch=outside(scratch)
+    pointer=user_root/'current.json'
+    if os.path.lexists(pointer):
+        raise HistoryImportError('history_already_connected')
+    private_directory(user_root)
+    private_directory(scratch)
+    seed=scratch/f'empty-{uuid4()}'
+    private_directory(seed,exclusive=True)
+    database=seed/'source.sqlite3'
+    with open_store(database,create=True):
+        pass
+    control=seed/'control'
+    sid=bootstrap_store(database,profile_dir=control).storage_id
+    with managed_open(sid,profile_dir=control) as store:
+        for name,version in (('reply_authors',1),('terminal_catalog',2),('reply_relations',3),
+                             ('cases',4),('flight_decisions',5),('flight_exclusions',7),
+                             ('terminal_directory',8),('catalog_structure',9),('manual_authors',10)):
+            getattr(store,'enable_'+name)(seed/f'before-v{version}.sqlite3')
+    stores=user_root/'stores';private_directory(stores)
+    target=stores/f'history-{uuid4()}';private_directory(target,exclusive=True)
+    saved=create_copy(database,target/'saved')
+    browser=target/'browser';prepare(browser)
+    with DesktopSession(saved) as session:
+        workflow=CollectionSession(session.store)
+        workflow.retry_backup(timeout=60)
+        state=workflow.backup_status(read_only=True)
+        if state.state!='ready' or state.verified_copies!=2:
+            raise ValueError('Две новые резервные копии не подтверждены.')
+    value=dict(format=1,workspace=str(saved),browser=str(browser),messages=0)
+    temporary=user_root/f'pointer-{uuid4()}.json'
+    with temporary.open('x',encoding='utf8') as out:
+        json.dump(value,out,ensure_ascii=False,indent=2)
+    try:
+        temporary.rename(pointer)
+    except FileExistsError as error:
+        raise HistoryImportError('history_already_connected') from error
+    return saved
+
+
+def configure_chat(workspace, config_path, runtime):
+    """Attach an explicitly selected chat contract to an unconfigured workspace."""
+    from max_logistics_collector.access import session_gate
+    from max_logistics_collector.desktop_workspace import DesktopSession,outside
+    from max_logistics_collector.history_probe import load_probe_config,workspace_path
+    from max_logistics_collector.max_browser import load_contract,parse_offset,validate_chat_url
+    from max_logistics_collector.private_files import check_private
+    workspace=outside(workspace)
+    browser=workspace_path(workspace.parent/'browser')
+    config_path=Path(config_path)
+    contract_path=config_path.parent/'dom-contract.json'
+    cfg=json.loads(config_path.read_bytes())
+    required={'chat_url','chat_id','chat_title','dom_contract','ui_offset'}
+    if not isinstance(cfg,dict) or not required<=cfg.keys() or cfg.keys()-required-{'loading','end'}:
+        raise ValueError('Некорректная конфигурация чата.')
+    if any(not isinstance(cfg[k],str) or not cfg[k].strip() for k in required):
+        raise ValueError('Некорректные поля чата.')
+    if cfg['ui_offset']!='+03:00':
+        raise ValueError('Сетевой источник использует часовой пояс Москвы.')
+    validate_chat_url(cfg['chat_url']);parse_offset(cfg['ui_offset'])
+    if not load_contract(contract_path).chat_title:
+        raise ValueError('Для входа требуется селектор заголовка чата.')
+    contract=contract_path.read_bytes()
+    cfg['dom_contract']=str(browser/'dom-contract.json')
+    source=workspace/'refresh-source.json'
+    with DesktopSession(workspace) as session, session_gate(mode='maintenance',profile_dir=browser,timeout=0):
+        if os.path.lexists(source) or session.store.list_message_keys():
+            raise ValueError('Чат можно подключить к новому ненастроенному хранилищу.')
+        # The source marker is published last. Interrupted setup can be retried.
+        for path,data in ((browser/'dom-contract.json',contract),(browser/'config.json',json.dumps(cfg,ensure_ascii=False).encode())):
+            if path.exists():check_private(path)
+            temporary=path.with_name(f'chat-{uuid4()}.tmp')
+            with temporary.open('xb') as out:out.write(data)
+            os.replace(temporary,path)
+        _,_,scope,_=load_probe_config(browser)
+        marker=dict(format=1,kind='max_network',chat_id=scope.chat_id,browser_workspace=str(browser),
+                    runtime=str(Path(runtime).resolve(strict=True)))
+        temporary=workspace/f'chat-{uuid4()}.tmp'
+        with temporary.open('x',encoding='utf8') as out:json.dump(marker,out,ensure_ascii=False)
+        temporary.rename(source)
 
 
 def load_current(user_root):
@@ -294,26 +432,51 @@ def pin(root):
 def main():
     import sys
     root=Path(__file__).resolve().parent
-    manifest,modules=pin(root)
-    from PySide6.QtWidgets import QApplication,QFileDialog,QMessageBox
-    from max_logistics_collector.application_ui import configure_application
-    app=QApplication.instance() or QApplication([]);configure_application()
+    try:
+        manifest,modules=pin(root)
+        from PySide6.QtWidgets import QApplication,QFileDialog,QMessageBox
+        from max_logistics_collector.application_ui import configure_application
+        app=QApplication.instance() or QApplication([]);configure_application()
+    except Exception:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None,'Не удалось запустить программу. Проверьте комплект и контрольные суммы.',
+                                      'MAX Logistics Collector',0x10)
+        return 1
     user_root=Path(os.environ['LOCALAPPDATA'])/'MAX-Logistics-Collector-Client'
     mode=sys.argv[1] if len(sys.argv)>1 else 'open'
     try:
         if mode=='import':
             filename,_=QFileDialog.getOpenFileName(None,'Подключить подготовленную историю','','Приватная история (*.zip)')
             if not filename:return 0
-            result=restore_history(filename,user_root,user_root/'temporary')
+            result=restore_history(filename,user_root,user_root/'temporary',runtime=root/'app')
             QMessageBox.information(None,'История подключена','Сообщений: '+str(result['messages'])+'\nДве резервные копии проверены.\nОткройте «Открыть приложение.vbs».\nЕсли WSH недоступен — «Открыть приложение без VBS.cmd».\nЛичный вход: «О программе» → «Войти в MAX».')
             return 0
+        if mode not in ('open','configure'):
+            raise ValueError('Неизвестный режим запуска.')
+        if mode=='open' and not os.path.lexists(user_root/'current.json'):
+            choice=QMessageBox.question(None,'Первый запуск',
+                'Создать своё пустое хранилище? Чтобы перенести готовую историю, нажмите «Нет» и запустите «Подключить историю».',
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if choice!=QMessageBox.StandardButton.Yes:return 0
+            initialize_history(user_root,user_root/'temporary')
         workspace=load_current(user_root)
-        return modules['offline_desktop'].main(['--workspace',str(workspace),'--ui-offset','+03:00','--edit-flights'])
+        if mode=='configure':
+            filename,_=QFileDialog.getOpenFileName(None,'Выберите конфигурацию чата','', 'Настройка JSON (*.json)')
+            if not filename:return 0
+            configure_chat(workspace,filename,root/'app')
+            QMessageBox.information(None,'Чат настроен','Откройте приложение и выберите «О программе» → «Войти в MAX».')
+            return 0
+        code=modules['offline_desktop'].main(
+            ['--workspace',str(workspace),'--ui-offset','+03:00','--edit-flights'],
+            program_runtime=root/'app')
+        if code:
+            QMessageBox.warning(None,'Не удалось открыть историю','Проверьте подключение и целостность рабочей папки.')
+        return code
     except Exception as error:
         if mode != 'import':
-            QMessageBox.warning(None, 'Не удалось открыть историю',
-                                'Если история ещё не подключена, запустите «Подключить историю.vbs» '
-                                'или «Подключить историю без VBS.cmd».')
+            QMessageBox.warning(None,'Не удалось подготовить или открыть историю',
+                                'Проверьте состояние хранилища, конфигурацию чата и доступ к папкам.')
             return 1
         report = import_error_report(error)
         report['build'] = manifest.get('build')
