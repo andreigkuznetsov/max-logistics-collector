@@ -85,7 +85,7 @@ class PassiveSource:
         if cancel.is_set():
             raise RefreshCancelled()
         seen={}
-        disagreements=set()
+        disagreements=set(getattr(issues,'quarantined_ids',()))
         for page in pages:
             for m in page:
                 old=seen.setdefault(m.mid,m)

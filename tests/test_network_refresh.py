@@ -221,3 +221,40 @@ def test_network_record_conflicting_with_saved_second_is_quarantined(tmp_path):
                                   lambda _: SimpleNamespace(current_version=current)) as batches:
         with pytest.raises(RuntimeError, match='network_version_conflict'):
             next(batches)
+
+
+def test_paired_overlap_conflict_excludes_disputed_message_before_sqlite(tmp_path):
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    left = int(PERIOD.requested_from.timestamp() * 1000)
+    right = int(PERIOD.requested_to.timestamp() * 1000)
+    net = observer.PassiveFrames(42, start_ms=left, end_ms=right)
+    net.active = True
+    disputed = dict(id=73, time=left+1000, sender=11, text='first version', attaches=[])
+    independent = dict(disputed, id=74, time=left+2000, text='independent')
+    old = dict(disputed, id=72, time=left-1000)
+    net.receive(1, 'out', packet(49, 1, {'chatId': 42, 'from': right}))
+    net.receive(1, 'in', packet(49, 1, {'messages': [disputed, independent]}))
+    net.receive(1, 'out', packet(49, 2, {'chatId': 42, 'from': disputed['time']}))
+    net.receive(1, 'in', packet(49, 2, {'messages': [old, dict(disputed, text='second version')]}))
+    assert net.fault == 'network_overlap_conflict'
+
+    class Context:
+        def close(self):
+            pass
+
+    outcome = observer.close_context(net, Context(), lambda _: None)
+    workspace = prepare_workspace(tmp_path/'workspace')
+    source = PassiveSource(workspace, '42', lambda *_: outcome, selectable=True)
+    result = execute(workspace, source, PERIOD)
+    assert result.stop_reason == 'network_overlap_conflict' and not result.checked
+    assert result.message_counts == {'inserted': 1} and result.source_details['quarantined'] == 1
+    with DesktopSession(workspace) as session:
+        disputed_key = MessageKey('max', 'max_link', '42', observer.token(73))
+        kept_key = MessageKey('max', 'max_link', '42', observer.token(74))
+        assert session.store.get_message(disputed_key) is None
+        assert session.store.get_message(kept_key).current_version.text == 'independent'
