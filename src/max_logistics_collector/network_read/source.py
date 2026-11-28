@@ -65,15 +65,28 @@ class PassiveSource:
         yield self.batches(period,cancel,progress)
 
     @contextmanager
-    def open_with_history(self, period, cancel, progress, get_message):
+    def open_with_history(self, period, cancel, progress, get_message, *, storage_identity=None):
         if not self.selectable and period != PERIOD:
             raise ValueError('fixed_experiment_period_required')
-        yield self.batches(period, cancel, progress, get_message=get_message)
+        yield self.batches(period, cancel, progress, get_message=get_message,
+                           storage_identity=storage_identity)
 
-    def batches(self,period,cancel,progress,*,get_message=None):
+    def batches(self,period,cancel,progress,*,get_message=None,storage_identity=None):
         self.details=None
         path=self.workspace/'passive-network-private.json'
-        saved=json.loads(path.read_bytes()) if path.exists() else {}
+        database = None
+        saved = {}
+        if storage_identity is not None:
+            active = storage_identity['active']
+            database = {
+                'storage_id': storage_identity['storage_id'],
+                'volume_serial': active['volume_serial'],
+                'file_id': active['file_id'],
+            }
+            if path.exists():
+                metadata = json.loads(path.read_bytes())
+                if isinstance(metadata, dict) and metadata.get('database') == database:
+                    saved = metadata['messages']
         reader=self.collect(period,cancel,progress) if self.selectable else self.collect(cancel,progress)
         pages,fault,steps,*failures=reader
         lower=period.requested_from.timestamp()*1000
@@ -133,6 +146,8 @@ class PassiveSource:
                 # existing row if its separate network witness is missing.
                 count['sender_unverified']+=1
                 continue
+            if database is None:
+                continue
             meta={'sender':m.sender,'time_ms':m.stamp,'relation':m.link,'preview_id':m.preview_id,
                   'attachment_types':m.attachment_types,'text_sha256':digest,'independent':m.independent}
             # Record contact evidence, separate from the name selected by the Store.
@@ -146,7 +161,7 @@ class PassiveSource:
             tmp=path.with_name('passive-network-'+uuid4().hex+'.tmp')
             try:
                 with tmp.open('x',encoding='utf-8') as stream:
-                    json.dump(saved,stream,ensure_ascii=False)
+                    json.dump({'database': database, 'messages': saved}, stream, ensure_ascii=False)
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(tmp,path)
