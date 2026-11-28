@@ -277,7 +277,7 @@ def test_native_copy_history_reflow_still_requires_same_card_fields(page,tmp_pat
     assert any(e['stage']=='copy_history_position_change' for e in events)
 
 
-def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
+def test_inline_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypatch):
     from max_logistics_collector import max_browser
     from tests.test_refresh_diagnostic import contract
     browser=tmp_path/'browser';private_directory(browser,exclusive=True)
@@ -296,10 +296,13 @@ def test_normal_max_source_uses_the_same_restored_reader(page,tmp_path,monkeypat
         a.transition_wait_ms=100;a.contract=replace(a.contract,max_scrolls=2)
         yield from original(a,b,**kwargs)
     monkeypatch.setattr(diag,'read_existing',bounded)
+    # The fixture patches the browser in this process. A spawned worker would
+    # get the real browser implementation and navigate outside this fixture.
+    monkeypatch.setattr(MaxSource, 'open', lambda *a, **kw: pytest.fail('Inline browser fixture cannot start a worker'))
     source=MaxSource(dict(chat_id=SCOPE.chat_id,browser_workspace=str(browser)))
     observations=[]
     try:
-        with source.open(PERIOD,Event(),lambda x:None) as batches:
+        with source.open_in_process(PERIOD,Event(),lambda x:None) as batches:
             for batch in batches:observations.extend(batch.observations)
     except UIUnsafe as error:assert str(error)=='history_traversal_progress_unconfirmed'
     assert captured==dict(timeout=30000,recovery=True) and len(observations)==2
