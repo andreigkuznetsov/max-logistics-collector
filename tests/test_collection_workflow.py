@@ -338,6 +338,36 @@ def test_initial_marker_publish_failure_preserves_no_false_marker(registered,mon
         assert flow.start_run(S,'browser',P)==1
 
 
+def test_long_control_receipts_keep_two_verified_backups(tmp_path, monkeypatch):
+    profile = tmp_path / ('p' * (136 - len(str(tmp_path)) - 1))
+    assert len(str(profile)) == 136
+    source = tmp_path / 'source.sqlite3'
+    with open_store(source, create=True):
+        pass
+    registration = managed.bootstrap_store(source, profile_dir=profile)
+    written = []
+    write = catalog._write
+
+    def require_extended_path(path, value):
+        if path.name.startswith(('.initial-', '.baseline-')):
+            ordinary = str(path).removeprefix('\\\\?\\')
+            assert len(ordinary) > 259
+            assert str(path).startswith('\\\\?\\')
+            written.append(path.name)
+        return write(path, value)
+
+    monkeypatch.setattr(catalog, '_write', require_extended_path)
+    with workflow.managed_collection(registration.storage_id, profile_dir=profile) as flow:
+        flow.retry_backup()
+        assert flow.backup_status(read_only=True).verified_copies == 2
+    assert len(written) == 2
+    receipt = Path('\\\\?\\' + str(profile)) / 'collection-workflow' / registration.storage_id
+    assert len(list(receipt.rglob('initial-request.json'))) == 1
+    assert len(list(receipt.rglob('baseline.json'))) == 1
+    with workflow.managed_collection(registration.storage_id, profile_dir=profile) as flow:
+        assert flow.backup_status(read_only=True).state == 'ready'
+
+
 def test_existing_run_backup_is_not_a_fictitious_initial(registered):
     with managed.managed_open(registered[2],profile_dir=registered[1],clock=lambda:T) as store:
         run=store.start_run(S,'browser',P);store.finish_run(run,'succeeded');store.publish_backup(str(uuid4()),trigger='run',run_id=run)

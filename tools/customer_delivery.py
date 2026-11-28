@@ -1,7 +1,7 @@
 """Customer delivery adapter over native APIs; never copies authorization."""
 from pathlib import Path,PurePosixPath
 from uuid import uuid4
-import hashlib,json,os,sqlite3,zipfile,shutil
+import hashlib,json,os,re,sqlite3,traceback,zipfile,zlib,shutil
 
 MAX_BYTES=512*1024*1024
 REQUIRED={'store/messages.sqlite3','settings/chat.json','settings/dom-contract.json'}
@@ -9,6 +9,124 @@ REQUIRED={'store/messages.sqlite3','settings/chat.json','settings/dom-contract.j
 
 def digest(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+
+
+IMPORT_MESSAGES = {
+    'archive_missing': 'Выбранный ZIP-файл истории не найден.',
+    'checksum_missing': 'Рядом с выбранным ZIP отсутствует файл с таким же именем и суффиксом .sha256.',
+    'checksum_format': 'Файл .sha256 не содержит корректную контрольную сумму SHA-256.',
+    'checksum_mismatch': 'SHA-256 выбранного ZIP не совпадает с файлом .sha256.',
+    'archive_invalid': 'ZIP истории повреждён или имеет неподдерживаемый формат.',
+    'access_denied': 'Windows отказала в доступе к файлу или папке при импорте.',
+    'private_storage': 'Не удалось подтвердить закрытый доступ к папке истории или резервной копии.',
+    'backup_request': 'Не удалось создать служебный файл для двух резервных копий.',
+    'backup_failed': 'Не удалось создать или проверить две резервные копии истории.',
+    'file_not_found': 'При импорте не найден служебный файл или каталог.',
+    'restore_failed': 'Не удалось восстановить историю. Подробности доступны в отчёте об импорте.',
+}
+IMPORT_DETAILS = {
+    'Collection operation refused; inspect saved state safely': 'collection_operation_refused',
+    'Backup catalog operation failed; inspect safely and retry by attempt ID': 'catalog_failed',
+    'Backup failed; staging and source files preserved': 'backup_failed',
+    'Backup deadline expired': 'backup_timeout',
+    'Backup is busy': 'backup_busy',
+    'Unsupported staging filesystem': 'unsupported_staging_filesystem',
+    'Private backup ACL is required': 'missing_private_acl',
+    'Unexpected backup ACL': 'unexpected_acl',
+    'Incomplete backup ACL': 'incomplete_acl',
+    'Backup links are not supported': 'reparse_point',
+}
+
+
+class HistoryImportError(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(IMPORT_MESSAGES[code])
+
+
+def checked_archive_digest(archive):
+    try:
+        text = Path(str(archive) + '.sha256').read_text(encoding='utf8')
+    except FileNotFoundError as error:
+        raise HistoryImportError('checksum_missing') from error
+    except UnicodeDecodeError as error:
+        raise HistoryImportError('checksum_format') from error
+    tokens = text.split()
+    if not tokens or not re.fullmatch('[0-9a-fA-F]{64}', tokens[0]):
+        raise HistoryImportError('checksum_format')
+    expected = tokens[0].lower()
+    try:
+        actual = digest(archive)
+    except FileNotFoundError as error:
+        raise HistoryImportError('archive_missing') from error
+    if actual != expected:
+        raise HistoryImportError('checksum_mismatch')
+    return expected
+
+
+def import_error_report(error):
+    from max_logistics_collector.private_files import PrivateDirectoryError
+    stack = [error]
+    seen = set()
+    details = []
+    code = error.code if isinstance(error, HistoryImportError) else None
+    backup = request = missing = denied = private = False
+    while stack and len(details) < 12:
+        entry = stack.pop()
+        if id(entry) in seen:
+            continue
+        seen.add(id(entry))
+        frames = traceback.extract_tb(entry.__traceback__)
+        names = {frame.name for frame in frames if Path(frame.filename).name == 'collection_workflow.py'}
+        backup |= 'retry_backup' in names
+        request |= '_initial_request' in names
+        missing |= isinstance(entry, FileNotFoundError)
+        denied |= isinstance(entry, PermissionError) or getattr(entry, 'winerror', None) == 5
+        private |= isinstance(entry, PrivateDirectoryError)
+        item = {
+            'type': type(entry).__name__, 'errno': getattr(entry, 'errno', None),
+            'winerror': getattr(entry, 'winerror', None),
+            'sqlite_errorcode': getattr(entry, 'sqlite_errorcode', None),
+            'frames': [{'module': Path(f.filename).name, 'function': f.name, 'line': f.lineno}
+                       for f in frames[-20:]],
+        }
+        filename = getattr(entry, 'filename', None)
+        if isinstance(filename, str):
+            item['filename_utf16_length'] = len(filename.encode('utf-16-le', errors='surrogatepass')) // 2
+        if type(entry).__module__.startswith('max_logistics_collector.'):
+            reason = IMPORT_DETAILS.get(str(entry))
+            if reason:
+                item['reason'] = reason
+        details.append(item)
+        for related in (entry.__context__, entry.__cause__):
+            if related is not None:
+                stack.append(related)
+        if isinstance(entry, BaseExceptionGroup):
+            stack.extend(reversed(entry.exceptions[:12]))
+    if not code:
+        if denied:
+            code = 'access_denied'
+        elif private:
+            code = 'private_storage'
+        elif request and missing:
+            code = 'backup_request'
+        elif backup:
+            code = 'backup_failed'
+        elif missing:
+            code = 'file_not_found'
+        else:
+            code = 'restore_failed'
+    return {'format': 1, 'code': code, 'errors': details}
+
+
+def save_import_error(directory, report):
+    from max_logistics_collector.private_files import private_directory, check_private
+    private_directory(directory)
+    path = directory / f'import-{uuid4()}.json'
+    with path.open('x', encoding='utf8') as output:
+        json.dump(report, output, ensure_ascii=True, indent=2)
+    check_private(path)
+    return path
 
 
 def fingerprints(database):
@@ -95,19 +213,23 @@ def restore_history(archive,user_root,scratch):
     from max_logistics_collector.history_probe import prepare,workspace_path,load_probe_config
     from max_logistics_collector.collection_workflow import CollectionSession
     archive=Path(archive);user_root=outside(user_root);scratch=outside(scratch)
-    receipt=Path(str(archive)+'.sha256')
-    expected=receipt.read_text(encoding='utf8').split()[0]
-    if len(expected)!=64 or digest(archive)!=expected.lower():raise ValueError('Не совпала SHA-256 приватного архива. Получите архив и его .sha256 заново.')
+    expected=checked_archive_digest(archive)
     private_directory(user_root)
     private_directory(scratch)
     staging=scratch/('history-import-'+str(uuid4()));private_directory(staging,exclusive=True)
-    with zipfile.ZipFile(archive) as z:
-        manifest=validate_archive(z)
-        for name in manifest['files']:
-            target=staging/PurePosixPath(name)
-            for parent in reversed(target.parents):
-                if parent==staging or parent.is_relative_to(staging):private_directory(parent)
-            with target.open('xb') as f:f.write(z.read(name))
+    try:
+        with zipfile.ZipFile(archive) as z:
+            try:
+                manifest=validate_archive(z)
+            except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as error:
+                raise HistoryImportError('archive_invalid') from error
+            for name in manifest['files']:
+                target=staging/PurePosixPath(name)
+                for parent in reversed(target.parents):
+                    if parent==staging or parent.is_relative_to(staging):private_directory(parent)
+                with target.open('xb') as f:f.write(z.read(name))
+    except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as error:
+        raise HistoryImportError('archive_invalid') from error
     private_directory(user_root);stores=user_root/'stores';private_directory(stores)
     target=stores/('history-'+str(uuid4()));private_directory(target,exclusive=True)
     saved=target/'saved';browser=target/'browser'
@@ -170,9 +292,25 @@ def main():
             return 0
         workspace=load_current(user_root)
         return modules['offline_desktop'].main(['--workspace',str(workspace),'--ui-offset','+03:00','--edit-flights'])
-    except Exception:
-        QMessageBox.warning(None,'Не удалось подключить историю','Проверьте, что приватный архив и его .sha256 находятся рядом. Существующие данные не заменены. Если история ещё не подключена, запустите «Подключить историю.vbs» или «Подключить историю без VBS.cmd». При повторной ошибке обратитесь в поддержку.')
+    except Exception as error:
+        if mode != 'import':
+            QMessageBox.warning(None, 'Не удалось открыть историю',
+                                'Если история ещё не подключена, запустите «Подключить историю.vbs» '
+                                'или «Подключить историю без VBS.cmd».')
+            return 1
+        report = import_error_report(error)
+        report['build'] = manifest.get('build')
+        report['source_sha'] = manifest.get('runtime_sha')
+        message = IMPORT_MESSAGES[report['code']]
+        try:
+            log = save_import_error(user_root.parent / 'MLC-Import-Diagnostics', report)
+        except (OSError, RuntimeError, ValueError):
+            message += '\n\nНе удалось сохранить отчёт. Код: ' + report['code']
+        else:
+            message += '\n\nОтчёт для поддержки:\n' + str(log)
+        QMessageBox.warning(None, 'Не удалось подключить историю', message)
         return 1
+
 
 
 if __name__=='__main__':

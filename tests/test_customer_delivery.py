@@ -56,4 +56,61 @@ class CustomerArchiveTest(unittest.TestCase):
             z.getinfo('store/messages.sqlite3').file_size=delivery.MAX_BYTES+1
             with self.assertRaises(ValueError):delivery.validate_archive(z)
 
+def test_checksum_reports_missing_malformed_and_mismatched_inputs(tmp_path):
+    import pytest
+
+    archive = tmp_path / 'test history.zip'
+    sidecar = archive.with_suffix('.zip.sha256')
+    for payload, expected in (
+        (None, 'checksum_missing'), (b'', 'checksum_format'),
+        (b'\\xff', 'checksum_format'),
+        (b'0' * 64, 'archive_missing'),
+    ):
+        if payload is not None:
+            sidecar.write_bytes(payload)
+        with pytest.raises(delivery.HistoryImportError) as error:
+            delivery.checked_archive_digest(archive)
+        assert error.value.code == expected
+    archive.write_bytes(b'fixture')
+    with pytest.raises(delivery.HistoryImportError) as error:
+        delivery.checked_archive_digest(archive)
+    assert error.value.code == 'checksum_mismatch'
+    sidecar.write_text(delivery.digest(archive) + ' *' + archive.name + '\n', encoding='utf8')
+    assert delivery.checked_archive_digest(archive) == delivery.digest(archive)
+
+
+def test_import_report_keeps_nested_error_codes_without_private_details():
+    try:
+        try:
+            raise PermissionError(13, 'private file name or contents')
+        except PermissionError:
+            raise RuntimeError('private wrapping error') from None
+    except RuntimeError as error:
+        report = delivery.import_error_report(error)
+    assert report['code'] == 'access_denied'
+    assert report['errors'][1]['errno'] == 13
+    assert 'private file name' not in json.dumps(report)
+    assert 'private wrapping error' not in json.dumps(report)
+
+
+def test_import_rejects_unsupported_zip_version_as_invalid_archive(tmp_path):
+    import os
+    import pytest
+    if os.name != 'nt':
+        pytest.skip('Windows private storage')
+    archive = tmp_path / 'unsupported.zip'
+    with zipfile.ZipFile(archive, 'w') as handle:
+        handle.writestr('MANIFEST.json', '{}')
+    raw = bytearray(archive.read_bytes())
+    central = raw.index(zipfile.stringCentralDir)
+    raw[central + 6] = zipfile.MAX_EXTRACT_VERSION + 1
+    archive.write_bytes(raw)
+    archive.with_suffix('.zip.sha256').write_text(delivery.digest(archive), encoding='utf8')
+    client = tmp_path / 'client'
+    with pytest.raises(delivery.HistoryImportError) as error:
+        delivery.restore_history(archive, client, client / 'temporary')
+    assert error.value.code == 'archive_invalid'
+    assert not (client / 'current.json').exists()
+
+
 if __name__=='__main__':unittest.main()

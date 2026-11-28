@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 import os
 import sqlite3
@@ -139,6 +140,10 @@ class CollectionSession:
         owner = self._store._owner
         descriptor_hash = catalog._hash(catalog._json(asdict(owner._descriptor)))
         root = owner._profile_root
+        # Managed profiles are on a local, absolute NTFS drive. The workflow
+        # adds a descriptor hash and UUID-based receipt names to this path.
+        if os.name == 'nt' and len(root.drive) == 2 and root.is_absolute():
+            root = Path('\\\\?\\' + str(root))
         for name in ('collection-workflow', owner._descriptor.storage_id, descriptor_hash):
             root = root / name
             if read_only:
