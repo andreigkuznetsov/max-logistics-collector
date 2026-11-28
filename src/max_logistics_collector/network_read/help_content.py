@@ -58,4 +58,8 @@ def network_help(sections, html):
         ("\u043d\u0430\u0431\u043b\u044e\u0434\u0435\u043d\u0438\u0435 \u0437\u0430\u043a\u043e\u043d\u0447\u0438\u043b\u043e\u0441\u044c", "\u0447\u0442\u0435\u043d\u0438\u0435 \u0437\u0430\u043a\u043e\u043d\u0447\u0438\u043b\u043e\u0441\u044c"),
     ]:
         html = html.replace(old, new)
+    login_help = html.index('<h1 id="chapter-3"')
+    html = html[:login_help] + (
+        '<p>Проверка входа подтверждает авторизацию и совпадение видимого заголовка. У разных чатов может быть одинаковый заголовок. Сетевой сбор проверяет ID чата отдельно.</p>\n'
+    ) + html[login_help:]
     return sections, html

@@ -65,6 +65,10 @@ def test_exclude_typed_reason_cancel_reopen_undo_reopen(exclusion_window,app,exc
         def undo(d):
             reason=d.findChild(QLineEdit,'decisionReason');type_text(reason,'Undo exclusion')
             QTest.keyClick(reason,Qt.Key.Key_Return)
+            assert d.isVisible()
+            button=d.findChild(QPushButton,'confirmDecision')
+            assert button.isEnabled()
+            QTest.mouseClick(button,Qt.MouseButton.LeftButton)
             assert not d.isVisible()
         modal_click(other.undo_exclusion_button,undo)
         restored=select(other,'LOWER',1)
@@ -91,7 +95,7 @@ def test_manual_tab_sort_search_details_links_and_window_sizes(exclusion_window,
             assert d.findChild(QTextEdit,'fullText').toPlainText()==expected.record.current_version.text
             assert expected.exclusion_reason in d.findChild(QLabel,'flightStatus').text()
             history=d.findChild(QTextEdit,'decisionHistory').toPlainText()
-            assert 'Исключение' in history and expected.exclusion_reason in history
+            assert 'Сообщение исключено из статистики' in history and expected.exclusion_reason in history
             QTest.mouseClick(d.findChild(QPushButton,'copyLink'),Qt.MouseButton.LeftButton)
             assert QApplication.clipboard().text()==expected.link
             QTest.mouseClick(d.findChild(QPushButton,'openMax'),Qt.MouseButton.LeftButton)
@@ -124,6 +128,11 @@ def test_manual_tab_sort_search_details_links_and_window_sizes(exclusion_window,
         w.showNormal();w.resize(width,height);app.processEvents();QTest.qWait(50)
         assert w.windowHandle().isExposed()
         assert table.height()>w.centralWidget().height()/2
+        title=w.findChild(QLabel,'title')
+        assert title.isVisible() == (width==1280)
+        for action in (w.refresh_button,w.catalog_button,w.export_button,w.help_button,w.about_button):
+            assert action.isVisible() and not action.visibleRegion().isEmpty()
+        assert table.viewport().height()>=sum(table.rowHeight(i) for i in range(table.rowCount()))
         assert w.undo_exclusion_button.isVisible() and not w.exclude_button.isVisible()
         assert table.horizontalHeader().sectionResizeMode(5)==table.horizontalHeader().ResizeMode.Interactive
         bar=table.horizontalScrollBar()
@@ -175,6 +184,10 @@ def test_correction101_and_exclusion_do_not_replace_each_other(exclusion_window,
     def exclude(d):
         reason=d.findChild(QLineEdit,'decisionReason');type_text(reason,'Not a flight')
         QTest.keyClick(reason,Qt.Key.Key_Enter)
+        assert d.isVisible()
+        button=d.findChild(QPushButton,'confirmDecision')
+        assert button.isEnabled()
+        QTest.mouseClick(button,Qt.MouseButton.LeftButton)
         assert not d.isVisible()
     modal_click(w.exclude_button,exclude)
     assert w.tabs.tabText(0)=='Принятые (6)' and w.tabs.tabText(2)=='Исключённые вручную (1)'

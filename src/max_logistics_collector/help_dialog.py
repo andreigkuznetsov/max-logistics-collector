@@ -68,7 +68,7 @@ def read_help(root):
         raise HelpContentError('Не удалось прочитать локальную помощь') from error
 
 
-def make_help_dialog(parent=None, *, root=None):
+def make_help_dialog(parent=None, *, root=None, transform=None):
     from PySide6.QtCore import Qt, QUrl, QTimer, QSignalBlocker
     from PySide6.QtGui import (QImageReader, QTextDocument, QTextCursor, QPixmap,
                               QShortcut, QKeySequence, QTextOption)
@@ -78,6 +78,8 @@ def make_help_dialog(parent=None, *, root=None):
 
     root = Path(root) if root is not None else help_root()
     sections, html = read_help(root)
+    if transform is not None:
+        sections, html = transform(sections, html)
     root = root.resolve(strict=True)
 
     def url_path(url):

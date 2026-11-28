@@ -4,7 +4,7 @@ from threading import Event
 
 from .refresh_state import ZONE, ZONE_NAME, selected_period
 from .refresh_presentation import RED, history, dates, gap_text, counter_lines, result_lines, backup_notice, MAX_HISTORY_HELP
-from .desktop_style import CONTROL_STYLE
+from .desktop_style import ACTION_SPACING, CONTROL_STYLE
 from .storage.errors import ValidationError
 
 
@@ -19,6 +19,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     from PySide6.QtCore import QDate,QTimer,Qt,QPoint
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QWidget,QScrollArea,QLabel,QDateEdit,
         QHBoxLayout,QPushButton,QComboBox,QPlainTextEdit,QSizePolicy,QMessageBox)
+    from .directory_widgets import ActionFlow
     class Dialog(QDialog):
         busy=False
         cancel_event=None
@@ -72,14 +73,16 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     report = QPushButton('Отправить отчёт о проблеме')
     report.setObjectName('reportRefreshProblem')
     report.setEnabled(False)
-    layout.addWidget(report, alignment=Qt.AlignmentFlag.AlignLeft)
     def export_problem():
         if on_report is not None and not dialog.busy and report.isEnabled():
             on_report(dialog)
     report.clicked.connect(export_problem)
-    buttons=QHBoxLayout();buttons.addStretch();outer.addLayout(buttons)
-    update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);buttons.addWidget(update)
-    cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');buttons.addWidget(cancel);cancel.clicked.connect(dialog.reject)
+    buttons=ActionFlow(align_last_right=True);buttons.addWidget(report);outer.addLayout(buttons)
+    actions=QWidget()
+    actions_layout=QHBoxLayout(actions);actions_layout.setContentsMargins(0,0,0,0);actions_layout.setSpacing(ACTION_SPACING)
+    update=QPushButton('Обновить');update.setObjectName('startMessageRefresh');update.setDefault(True);actions_layout.addWidget(update)
+    cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');actions_layout.addWidget(cancel);cancel.clicked.connect(dialog.reject)
+    buttons.addWidget(actions)
     dialog.cancel_button=cancel;dialog.period=None;dialog.mode='selected'
     context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None,current_result=None,backup_reading_complete=False)
     def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
@@ -108,11 +111,17 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     def render_gap():
         index=gap_picker.currentIndex()
         warning.setText(gap_text(context['gaps'][index]) if 0<=index<len(context['gaps']) else '')
+    limited=getattr(source,'limited_history',False)
+    result_view=getattr(source,'result_view',None)
+    if limited and getattr(source,'help_transform',None):
+        help_button.hide()
+
     def render_history(new_runs,new_backup):
         context['runs']=tuple(new_runs);context['backup']=new_backup
-        value=history(new_runs,source.scope if source else None,backup_state=new_backup)
+        value=history(new_runs,source.scope if source else None,backup_state=new_backup, limited=limited)
         context['backup_reading_complete']=value['backup_reading_complete']
         previous.setText('\n'.join(value['lines']));last_attempt.setText(value['status'])
+        if limited:last_attempt.setStyleSheet(RED if value['status_error'] else '')
         current_result=context['current_result']
         same_attempt=current_result and current_result.requested is not None and current_result.run_id==value['last_attempt_id']
         last_attempt.setVisible(bool(value['status']) and not same_attempt)
@@ -145,11 +154,17 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         dialog.stage.clear();dialog.counts.clear();cancel.setText('Закрыть');cancel.setEnabled(True)
         dialog.stage.hide();dialog.counts.hide()
         for widget in (start,end,gap_picker,choose,tools):widget.setEnabled(safe)
-        result.setPlainText('\n'.join(result_lines(value,backup_state=new_backup,runs=new_runs,saved=safe)))
+        if result_view is None or value.requested is None:
+            text='\n'.join(result_lines(value,backup_state=new_backup,runs=new_runs,saved=safe))
+            attention=value.status!='success' or not safe
+            share=value.status in ('incomplete', 'error', 'cancelled')
+        else:
+            text,attention,share=result_view(value,saved=safe)
+        result.setPlainText(text)
         if not safe:result.appendPlainText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Повтор не запускался.')
-        result.setStyleSheet(RED if value.status!='success' or not safe else '')
+        result.setStyleSheet(RED if attention else '')
         result.show();render_history(new_runs,new_backup)
-        report.setEnabled(on_report is not None and value.status in ('incomplete', 'error', 'cancelled'))
+        report.setEnabled(on_report is not None and share)
         QTimer.singleShot(0,lambda:fit_height(grow_only=True))
     def accept():
         render()
@@ -166,7 +181,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         available=dialog.screen().availableGeometry()
         layout.activate()
         height=layout.heightForWidth(scroll.viewport().width()) if layout.hasHeightForWidth() else layout.sizeHint().height()
-        height+=buttons.sizeHint().height()+outer.contentsMargins().top()+outer.contentsMargins().bottom()+outer.spacing()+12
+        height+=buttons.heightForWidth(scroll.width())+outer.contentsMargins().top()+outer.contentsMargins().bottom()+outer.spacing()+12
         if not grow_only:height=min(height,420)
         else:height=max(dialog.height(),height)
         dialog.resize(min(dialog.width(),available.width()-40),min(max(260,height),available.height()-60))

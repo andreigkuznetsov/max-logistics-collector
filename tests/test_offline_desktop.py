@@ -144,7 +144,10 @@ def test_tabs_counts_and_filter_belong_to_current_tab_only(window, app):
     assert '1 из 5' in w.visible_count.text()
     w.search.setText('no matching value')
     assert w.tables[0].rowCount() == 0 and '0 из 5' in w.visible_count.text()
-    assert [button.objectName() for button in w.findChildren(QPushButton)]==['openTerminalDirectory']
+    assert w.catalog_button.isVisible() and w.catalog_button.isEnabled()
+    assert not w.refresh_button.isEnabled() and w.export_button.isHidden()
+    assert not any(w.findChild(QPushButton, name) for name in
+                   ('correctFlight', 'undoFlight', 'excludeFlight', 'undoExclusion'))
 
 
 def test_sorted_searched_tab_switch_enter_and_copy_open_use_full_identity(window, app, monkeypatch):
@@ -240,17 +243,21 @@ def test_normal_small_and_maximized_window_keeps_table_as_main_area(window, app)
         assert table.height() > w.centralWidget().height()/2
 
 
-def test_saved_author_and_tooltip_html_are_displayed_literally(app):
+def test_saved_author_and_tooltip_html_are_displayed_literally(app, saved_copy):
+    from dataclasses import replace
     from PySide6.QtGui import QTextDocument
-    from tests.test_saved_flights import record
+
     raw = '<b>SYNTHETIC-AUTHOR</b>'
-    row = record('0711GOJMOI1')
-    row.current_version.author_name = raw
-    window = make_window(classify([row], {'GOJ', 'MOI'}))
+    saved = read_saved(saved_copy[1])
+    accepted = classify(saved.messages, saved.terminal_codes).accepted[0]
+    record = accepted.record
+    row = replace(record, current_version=replace(record.current_version, author_name=raw))
+    window = make_window(classify([row], saved.terminal_codes))
     window.show(); window.activateWindow()
     assert QTest.qWaitForWindowExposed(window, 5000)
     app.processEvents(); QTest.qWait(30)
     table = window.tables[0]
+    assert table.item(0, 2).text() == raw
     tip = QTextDocument()
     tip.setHtml(table.item(0, 2).toolTip())
     assert tip.toPlainText() == raw
@@ -377,3 +384,61 @@ def test_text_column_growth_survives_scrollbar_and_window_resize(window, app):
         free = table.viewport().width() - sum(table.columnWidth(c) for c in range(table.columnCount()) if c != 3)
         assert table.columnWidth(3) == max(260, free)
         assert not table.horizontalScrollBar().isVisible()
+
+
+def test_message_date_and_time_sort_as_one_key_on_all_tabs(window):
+    from dataclasses import replace
+
+    template = window.rows[0][0]
+    times = (
+        ('a', '2026-11-26', '03:59', '00'),
+        ('b', '2026-11-26', '06:20', '00'),
+        ('c', '2026-11-27', '03:55', '00'),
+        ('d', '2026-11-27', '15:17', '00'),
+        ('e', '2026-11-27', '15:17', '00'),
+        ('f', '2026-11-27', '15:17', '01'),
+    )
+
+    def make_row(key, day, clock, second):
+        version = replace(template.record.current_version, text='match' if key in 'bdf' else 'other',
+                          author_name=key.upper(), message_time_precision='second',
+                          message_time_value=f'{day}T{clock}:{second}')
+        record = replace(template.record, source_message_id=key, current_version=version)
+        return replace(template, record=record, message_date=day, message_time=clock)
+
+    rows = tuple(make_row(*item) for item in reversed(times))
+    from max_logistics_collector.saved_flights import SavedFlights
+    projection = SavedFlights(rows[::2]+rows[1::2], rows, 0, {}, rows[::-1])
+    window.load_projection(projection)
+
+    def keys(table):
+        return ''.join(table.item(row, 0).data(Qt.ItemDataRole.UserRole).key[-1]
+                       for row in range(table.rowCount()))
+
+    for tab, table in enumerate(window.tables):
+        window.tabs.setCurrentIndex(tab)
+        assert keys(table) == 'fedcba'
+        for column in (0, 1):
+            table.sortItems(column, Qt.SortOrder.AscendingOrder)
+            assert keys(table) == 'abcdef'
+            table.sortItems(column, Qt.SortOrder.DescendingOrder)
+            assert keys(table) == 'fedcba'
+        table.sortItems(1, Qt.SortOrder.AscendingOrder)
+        window.search.setText('match')
+        assert keys(table) == 'bdf'
+        window.load_projection(projection)
+        assert keys(table) == 'bdf'
+        window.tabs.setCurrentIndex((tab + 1) % 3)
+        window.tabs.setCurrentIndex(tab)
+        assert keys(table) == 'bdf'
+        window.search.clear()
+        assert keys(table) == 'abcdef'
+
+        table.sortItems(2, Qt.SortOrder.DescendingOrder)
+        assert [table.item(row, 2).text() for row in range(6)] == list('FEDCBA')
+        table.sortItems(1, Qt.SortOrder.AscendingOrder)
+
+    # A manual decision moves a row between the same projections used by the GUI.
+    window.load_projection(replace(projection, accepted=rows[:-1], excluded=(rows[-1], *rows[:-1])))
+    assert keys(window.tables[0]) == 'bcdef'
+    assert keys(window.tables[2]) == 'abcdef'
