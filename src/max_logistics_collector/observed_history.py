@@ -19,15 +19,27 @@ STRUCTURE_KEYS=('indices','kinds','days','busy','sequence_count','unplaced','unk
 
 def observe_card_identity(timeline, contract):
     return timeline.evaluate_handle('''(root, message) => {
+      const selector = '.messageWrapper,' + message;
+      const mounted = [...root.querySelectorAll(selector)];
+      const identities = new Map(mounted.map(card => [card, card.getAttribute('data-id')]));
+      const containsCard = node => node.nodeType === 1 &&
+        (node.matches(selector) || node.querySelector(selector) ||
+         mounted.some(card => node.contains(card)));
       let changed = false;
       const note = records => {
-        if (records.some(record => record.target.matches('.messageWrapper,' + message))) changed = true;
+        changed ||= records.some(record => record.type === 'attributes'
+          ? identities.has(record.target) || record.target.matches(selector)
+          : [...record.addedNodes, ...record.removedNodes].some(containsCard));
       };
       const observer = new MutationObserver(note);
-      observer.observe(root, {subtree: true, attributes: true, attributeFilter: ['data-id']});
-      return {changed: current => {
+      observer.observe(root, {subtree: true, attributes: true, attributeFilter: ['data-id'], childList: true});
+      return {changed: (current, confirm = false) => {
                 note(observer.takeRecords());
-                return changed || current !== root || !root.isConnected;
+                if (changed || current !== root || !root.isConnected) return true;
+                if (!confirm) return false;
+                const cards = [...root.querySelectorAll(selector)];
+                return cards.length !== mounted.length || cards.some((card, i) =>
+                  card !== mounted[i] || card.getAttribute('data-id') !== identities.get(card));
               },
               close: () => observer.disconnect()};
     }''', contract.message)
@@ -103,7 +115,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None, id
       if(c.check){
         const current=[...root.querySelectorAll(c.day+','+c.message)];
         const structure=Object.fromEntries(c.keys.map(k=>[k,facts[k]]));
-        facts.identity_changed=!!c.identityGuard&&c.identityGuard.changed(root);
+        facts.identity_changed=!!c.identityGuard&&c.identityGuard.changed(root,true);
         facts.valid=!facts.identity_changed&&current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
           root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected)&&
           JSON.stringify(facts.control_markup)===JSON.stringify(c.markup);

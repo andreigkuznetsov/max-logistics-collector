@@ -176,7 +176,8 @@ def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypat
     assert dict(prepare_export(snap,ui_offset='+03:00').sheets['О выгрузке'])['Последнее успешное обновление']=='Нет подтверждённого успешного обновления'
 
 
-def test_recycled_card_requires_fresh_identity_before_coverage(page, tmp_path, monkeypatch):
+@pytest.mark.parametrize('transition', ['identity', 'class', 'remount'])
+def test_recycled_card_requires_fresh_identity_before_coverage(page, tmp_path, monkeypatch, transition):
     import time
     from max_logistics_collector import refresh_diagnostic
 
@@ -190,7 +191,15 @@ def test_recycled_card_requires_fresh_identity_before_coverage(page, tmp_path, m
         shape = original_shape(*args)
         original = page.locator('[data-id="GROUP-B1"]')
         if original.count():
-            original.evaluate("node => node.dataset.id = 'GROUP-REPLACEMENT'")
+            original.evaluate('''async (node, transition) => {
+                const parent = node.parentNode, next = node.nextSibling, classes = node.className;
+                if (transition === 'class') node.className = '';
+                if (transition === 'remount') node.remove();
+                node.dataset.id = 'GROUP-REPLACEMENT';
+                await new Promise(resolve => queueMicrotask(resolve));
+                if (transition === 'class') node.className = classes;
+                if (transition === 'remount') parent.insertBefore(node, next);
+            }''', transition)
         return shape
 
     monkeypatch.setattr(refresh_diagnostic, 'history_window_shape', recycled_window)
