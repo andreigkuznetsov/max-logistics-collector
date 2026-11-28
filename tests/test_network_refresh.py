@@ -258,3 +258,75 @@ def test_paired_overlap_conflict_excludes_disputed_message_before_sqlite(tmp_pat
         kept_key = MessageKey('max', 'max_link', '42', observer.token(74))
         assert session.store.get_message(disputed_key) is None
         assert session.store.get_message(kept_key).current_version.text == 'independent'
+
+
+def test_network_missing_witness_after_sqlite_commit_does_not_assign_a_new_sender(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import os
+
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    workspace = prepare_workspace(tmp_path/'workspace')
+    stamp = int(PERIOD.requested_from.timestamp() * 1000) + 1000
+    first = observer.parse(dict(id=73, time=stamp, sender=11, text='same text', attaches=[]))
+    alternative = replace(first, sender=99, name='Different synthetic author',
+                          name_source='max_contact_browser_cache')
+    key = MessageKey('max', 'max_link', '42', observer.token(73))
+    sidecar = workspace/'passive-network-private.json'
+
+    def collect(row):
+        return execute(workspace, PassiveSource(workspace, '42', lambda *_: ([[row]], None, 0),
+                                                selectable=True), PERIOD)
+
+    atomic_replace = os.replace
+    def fail_only_witness(path_from, path_to):
+        if path_to == sidecar:
+            raise PermissionError('synthetic witness publication failure')
+        return atomic_replace(path_from, path_to)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, 'replace', fail_only_witness)
+        first_result = collect(first)
+    assert first_result.stop_reason == 'network_metadata_save_failed'
+    assert first_result.message_counts == {'inserted': 1}
+    assert not sidecar.exists()
+    for _ in range(2):
+        result = collect(alternative)
+        assert result.stop_reason == 'coverage_not_confirmed' and result.message_counts == {'no_change': 1}
+        assert result.source_details['sender_unverified'] == 1
+        assert _result_record(result)['source_details']['sender_unverified'] == 1
+        assert not sidecar.exists()
+    with DesktopSession(workspace) as session:
+        record = session.store.get_message(key)
+        assert record.current_version.text == 'same text' and record.effective_author_name is None
+
+
+def test_network_existing_verified_sender_allows_name_but_quarantines_changed_sender(tmp_path):
+    from dataclasses import replace
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.message_refresh import execute
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    workspace = prepare_workspace(tmp_path/'workspace')
+    stamp = int(PERIOD.requested_from.timestamp() * 1000) + 1000
+    first = observer.parse(dict(id=74, time=stamp, sender=11, text='same text', attaches=[]))
+    verified = replace(first, name='Same synthetic author', name_source='max_contact_browser_cache')
+    alternative = replace(verified, sender=99, name='Different synthetic author')
+    key = MessageKey('max', 'max_link', '42', observer.token(74))
+
+    def collect(row):
+        return execute(workspace, PassiveSource(workspace, '42', lambda *_: ([[row]], None, 0),
+                                                selectable=True), PERIOD)
+
+    assert collect(first).message_counts == {'inserted': 1}
+    assert collect(verified).message_counts == {'updated': 1}
+    result = collect(alternative)
+    assert result.stop_reason == 'network_version_conflict' and result.source_details['quarantined'] == 1
+    with DesktopSession(workspace) as session:
+        assert session.store.get_message(key).effective_author_name == 'Same synthetic author'

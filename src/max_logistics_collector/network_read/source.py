@@ -104,11 +104,13 @@ class PassiveSource:
             stamp=datetime.fromtimestamp(m.stamp//1000,ZONE).strftime('%Y-%m-%dT%H:%M:%S')
             previous=saved.get(key)
             durable_conflict=False
+            sender_unverified=False
             if get_message is not None and not self.fixture:
                 record=get_message(message_key)
                 current=record.current_version if record else None
                 previous=_current_metadata(previous,current)
                 if current is not None:
+                    sender_unverified=previous is None
                     durable_conflict=(
                         current.availability=='deleted_confirmed'
                         or current.text is not None and current.text!=m.text
@@ -117,13 +119,20 @@ class PassiveSource:
                     (previous['text_sha256'],previous['sender'],previous['time_ms'])!=(digest,m.sender,m.stamp)):
                 count['quarantined']+=1
                 continue
-            author=AuthorReading(m.name,'profile') if m.name and m.name_source else None
+            author=AuthorReading(m.name,'profile') if m.name and m.name_source and not sender_unverified else None
             obs=MessageObservation(message_key,datetime.now(UTC),
                      TextReading('complete',m.text),author,MessageTimeReading(stamp[:16],stamp[:16],'minute','+03:00'))
             # Resume after observe returns so an unsuccessful Store write
             # cannot establish a baseline for conflict detection.
             yield Batch((obs,))
             count['stored']+=1
+            if m.independent=='0934_independent_identity_unconfirmed':
+                count['unverified_0934']+=1
+            if sender_unverified:
+                # Matching text and time do not prove which sender wrote an
+                # existing row if its separate network witness is missing.
+                count['sender_unverified']+=1
+                continue
             meta={'sender':m.sender,'time_ms':m.stamp,'relation':m.link,'preview_id':m.preview_id,
                   'attachment_types':m.attachment_types,'text_sha256':digest,'independent':m.independent}
             # Record contact evidence, separate from the name selected by the Store.
@@ -145,10 +154,8 @@ class PassiveSource:
                 if fault:
                     raise network_failure(fault,primary,(*secondary[:1],failure)) from failure
                 raise network_failure('network_metadata_save_failed',failure,secondary) from failure
-            if m.independent=='0934_independent_identity_unconfirmed':
-                count['unverified_0934']+=1
         self.details.update(keys=len(seen),stored=count['stored'],quarantined=count['quarantined'],
-                            unverified_0934=count['unverified_0934'])
+                            unverified_0934=count['unverified_0934'],sender_unverified=count['sender_unverified'])
         progress({'stage':f'Обработка сетевых порций · порций {len(pages)} · прокруток {steps}'})
         if fault or count['quarantined']:
             raise network_failure(fault or 'network_version_conflict',primary,secondary)
