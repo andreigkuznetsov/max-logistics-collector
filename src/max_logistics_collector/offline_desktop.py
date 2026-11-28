@@ -71,6 +71,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
         def __init__(self):
             super().__init__()
             self.refresh_busy=False
+            self._refresh_close_failed=False
             self.login_busy=False
             self._reopened_controller=None
             self._help_dialog=None
@@ -103,9 +104,15 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             loader=controller.saved_snapshot if controller else snapshot_loader
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
-            self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy and (controller is None or not controller.closed) else None)
+            def export():
+                if self.refresh_busy or self._storage_unavailable():
+                    return
+                export_current(self,controller.saved_snapshot if controller else snapshot_loader,
+                               ui_offset=controller.ui_offset if controller else ui_offset,
+                               directory=controller.workspace if controller else export_directory)
+            self.export_button.clicked.connect(export)
             self.about_button=about_button(self,open_login=self.open_login if controller and not synthetic_refresh_only else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
-                open_support=self.export_support if controller else None,identity=support_identity)
+                open_support=self.export_support if controller else None,can_backups=self.can_backups,identity=support_identity)
             self.help_button=QPushButton('Помощь');self.help_button.setObjectName('openHelp')
             self.help_button.clicked.connect(self.open_help)
             shortcut=QShortcut(QKeySequence('F1'),self);shortcut.activated.connect(self.open_help)
@@ -294,8 +301,11 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             item = table.item(selected[0].row(), 0)
             return item.data(Qt.ItemDataRole.UserRole) if item else None
 
+        def _storage_unavailable(self):
+            return self._refresh_close_failed or (controller is not None and controller.closed)
+
         def update_actions(self):
-            if self.refresh_busy or (controller is not None and controller.closed):
+            if self.refresh_busy or self._storage_unavailable():
                 for button in (self.correct_button,self.undo_button,self.exclude_button,self.undo_exclusion_button,self.add_terminal_button):
                     if button is not None:button.setEnabled(False)
                 return
@@ -316,12 +326,12 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.add_terminal_button.setVisible(can_add);self.add_terminal_button.setEnabled(can_add)
 
         def open_catalog(self):
-            if self.refresh_busy or (controller is not None and controller.closed):return
+            if self.refresh_busy or self._storage_unavailable():return
             from .terminal_desktop import make_directory_dialog
             make_directory_dialog(self,controller,self.load_projection,directory=self.directory_snapshot).exec()
 
         def add_unknown_terminal(self):
-            if self.refresh_busy or controller is None or controller.closed:return
+            if self.refresh_busy or controller is None or self._storage_unavailable():return
             from .terminal_desktop import unknown_codes,make_add_dialog
             entry=self.selected_entry()
             if entry is None or self.tabs.currentIndex()!=1 or not controller.can_add_terminal:return
@@ -341,7 +351,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.update_visible()
 
         def open_decision(self, undo):
-            if self.refresh_busy or controller is None or controller.closed:return
+            if self.refresh_busy or controller is None or self._storage_unavailable():return
             entry = self.selected_entry()
             if entry is None or (undo and not entry.correction) or (not undo and self.tabs.currentIndex()!=1):
                 return
@@ -350,7 +360,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             dialog.exec()
 
         def open_exclusion(self, undo):
-            if self.refresh_busy or controller is None or controller.closed:return
+            if self.refresh_busy or controller is None or self._storage_unavailable():return
             entry = self.selected_entry()
             if entry is None or (undo and not entry.exclusion) or (not undo and
                     (self.tabs.currentIndex() not in (0,1) or not controller.can_exclude)):
@@ -388,7 +398,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             author_row = QHBoxLayout()
             author_row.addWidget(author)
             layout.addLayout(author_row)
-            if controller and not controller.closed and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
+            if controller and not self._storage_unavailable() and controller.schema_version == 11 and not self.refresh_busy and (manual or not automatic):
                 from .manual_author_dialog import add_author_controls
                 add_author_controls(dialog, author_row, layout, entry, controller, self.load_projection, conflict)
             author_row.addStretch()
@@ -458,6 +468,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             return getattr(self.refresh_snapshot(),'collection_runs',())
 
         def refresh_snapshot(self):
+            if self._storage_unavailable():
+                return None
             loader=controller.saved_snapshot if controller else snapshot_loader
             return loader() if loader else None
 
@@ -511,9 +523,12 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                         self.launch_refresh(lambda cancel,progress:retry_backup(workspace,cancel=cancel,progress=progress),dialog=dialog)
                     retry.clicked.connect(retry_copy)
 
+        def can_backups(self):
+            return controller is not None and not self.refresh_busy and not self._storage_unavailable()
+
         def open_backups(self, parent):
             nonlocal controller
-            if self.refresh_busy or controller is None or controller.closed:
+            if not self.can_backups():
                 return False
             from .backup_dialog import make_backup_dialog, restore_selected
             from .flight_corrections import CorrectionSession
@@ -555,7 +570,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
         def can_login(self):
             if synthetic_refresh_only:
                 return False
-            if self.refresh_busy or self.login_busy or controller is None or controller.closed:return False
+            if self.refresh_busy or self.login_busy or controller is None or self._storage_unavailable():return False
             try:
                 from .desktop_login import login_settings
                 login_settings(controller.workspace,source=self.refresh_source)
@@ -572,7 +587,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 self._login_dialog.exec()
             finally:
                 self.login_busy=False
-                self.refresh_button.setEnabled(not self.refresh_busy and not controller.closed)
+                self.refresh_button.setEnabled(not self.refresh_busy and not self._storage_unavailable())
 
         def export_support(self, parent):
             if controller is not None:
@@ -580,7 +595,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 export_support(parent, controller.workspace, busy=self.refresh_busy, identity=support_identity)
 
         def open_refresh(self):
-            if self.refresh_busy or self.login_busy or (controller is not None and controller.closed):return
+            if self.refresh_busy or self.login_busy or self._storage_unavailable():return
             from .refresh_dialog import request_dialog
             from .message_refresh import execute
             snapshot=self.refresh_snapshot()
@@ -596,13 +611,28 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
 
         def launch_refresh(self,operation,*,dialog=None):
             nonlocal controller
-            if self.refresh_busy or self.login_busy or controller is None or controller.closed:return
+            if self.refresh_busy or self.login_busy or controller is None or self._storage_unavailable():return
             if dialog is None:
                 from .refresh_dialog import request_dialog
                 snapshot=self.refresh_snapshot()
                 dialog=request_dialog(self,snapshot.collection_runs,self.refresh_source,backup_state=snapshot.collection_backup,on_report=self.export_support)
             workspace=controller.workspace;offset=controller.ui_offset
-            controller.close()
+            from .managed import ManagedCleanupError
+            try:
+                controller.close()
+            except ManagedCleanupError:
+                self._refresh_close_failed=True
+                for button in (self.refresh_button,self.export_button,self.catalog_button):
+                    button.setEnabled(False)
+                self.update_actions()
+                message=('Ошибка закрытия SQLite. Обновление не запущено. '
+                         'Сохранённые строки доступны для просмотра. '
+                         'Для повторной попытки закрытия SQLite закройте главное окно.')
+                self.freshness_label.setStyleSheet('color:#b42318')
+                self.freshness_label.setText(message)
+                dialog.fail_start(message)
+                dialog.show()
+                return
             self.refresh_busy=True
             for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
             self.update_actions()
@@ -661,7 +691,17 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 event.ignore();return
             if self.refresh_busy:
                 self._refresh_job[3].set();event.ignore();return
-            if self._reopened_controller:self._reopened_controller.close()
+            if self._refresh_close_failed:
+                try:
+                    controller.retry_close()
+                except Exception:
+                    self.freshness_label.setText('Закрытие SQLite не подтверждено. '
+                                                 'Сохранённые строки доступны для просмотра. '
+                                                 'Повторите закрытие главного окна.')
+                    event.ignore()
+                    return
+            elif self._reopened_controller:
+                self._reopened_controller.close()
             super().closeEvent(event)
 
     return Window()

@@ -130,3 +130,116 @@ def test_cancel_worker_and_close_request_do_not_destroy_running_thread(app,tmp_p
         assert window.export_button.isEnabled() and window.freshness_label.palette()
         assert 'отмен' in window.freshness_label.text().lower()
         window.close();app.processEvents()
+
+
+@pytest.mark.parametrize('pending_close', [False, True], ids=['fallback-closed', 'gate-retained'])
+def test_initial_close_failure_offers_only_view_and_explicit_cleanup(app, tmp_path, monkeypatch, pending_close):
+    import sqlite3
+
+    from PySide6.QtCore import QDate
+    from PySide6.QtWidgets import QDateEdit, QLabel, QPushButton
+    from max_logistics_collector import correction_dialog, excel_dialog, managed, offline_desktop, terminal_desktop
+    from max_logistics_collector.storage import StorageError
+    from max_logistics_collector.storage.sqlite import Store
+
+    saved = prepare_workspace(tmp_path / 'first-close')
+    database = saved / 'messages.sqlite3'
+    before = digest(database)
+    before_pending = managed.pending_managed_closes()
+    controller = CorrectionSession(saved, ui_offset='+03:00')
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('Operation received the unavailable session')
+
+    monkeypatch.setattr(excel_dialog, 'export_current', forbidden)
+    monkeypatch.setattr(correction_dialog, 'make_dialog', forbidden)
+    monkeypatch.setattr(terminal_desktop, 'make_directory_dialog', forbidden)
+    monkeypatch.setattr(terminal_desktop, 'make_add_dialog', forbidden)
+    source = Script([])
+    window = offline_desktop.make_window(controller.projection(), controller, refresh_source=source)
+    window.show()
+    window.tabs.setCurrentIndex(1)
+    table = window.tables[1]
+    table.selectRow(0)
+    assert window.correct_button.isEnabled()
+    selected = window.selected_entry()
+    rows = window.rows
+    calls = []
+
+    def fail_primary(store):
+        calls.append('primary')
+        raise sqlite3.OperationalError('synthetic primary close failure')
+
+    real_final_close = managed._final_close
+
+    def final_close(connection):
+        calls.append('final')
+        if pending_close:
+            raise sqlite3.OperationalError('synthetic final close failure')
+        real_final_close(connection)
+
+    dialog = request_dialog(window, (), source, on_start=lambda dialog: window.launch_refresh(forbidden, dialog=dialog))
+    dialog.show()
+    start = dialog.findChild(QPushButton, 'startMessageRefresh')
+    error = dialog.findChild(QLabel, 'refreshRequestError')
+    assert start.isEnabled()
+    try:
+        with monkeypatch.context() as faults:
+            faults.setattr(Store, 'close', fail_primary)
+            faults.setattr(managed, '_final_close', final_close)
+            start.click()
+            assert calls == ['primary', 'final']
+            assert not window.refresh_busy and window.last_refresh_result is None
+            assert not hasattr(window, '_refresh_job')
+            assert not dialog.busy and not start.isEnabled()
+            assert dialog.cancel_button.isEnabled()
+            assert error.isVisible() and 'Обновление не запущено' in error.text()
+            assert 'Ошибка закрытия SQLite' in window.freshness_label.text()
+            dialog.findChild(QDateEdit, 'messageDateFrom').setDate(QDate(2026, 11, 10))
+            app.processEvents()
+            assert not start.isEnabled() and 'Обновление не запущено' in error.text()
+            assert window.rows is rows and window.selected_entry() == selected
+            assert all(not button.isEnabled() for button in (
+                window.refresh_button, window.export_button, window.catalog_button,
+                window.correct_button, window.undo_button, window.exclude_button,
+                window.undo_exclusion_button, window.add_terminal_button,
+            ))
+            window.search.setText(selected.number_text)
+            window.search.clear()
+            assert not window.correct_button.isEnabled()
+            window.export_button.clicked.emit()
+            window.open_catalog()
+            window.open_decision(False)
+            window.open_exclusion(False)
+            window.add_unknown_terminal()
+            assert not window.open_backups(window) and not window.can_login()
+            window.open_refresh()
+            window.launch_refresh(forbidden)
+            with pytest.raises(StorageError, match='Managed Store is outside its lifetime'):
+                with controller.store._write():
+                    pytest.fail('A revoked Store offered a write transaction')
+            owners = managed.pending_managed_closes()
+            assert len(owners) == len(before_pending) + pending_close
+            dialog.cancel_button.click()
+            assert not dialog.isVisible() and window.isVisible()
+            if pending_close:
+                owner = next(owner for owner in owners if owner not in before_pending)
+                assert not owner.released
+                assert not window.close() and window.isVisible()
+                assert calls == ['primary', 'final', 'final']
+                assert owner in managed.pending_managed_closes() and not owner.released
+                assert 'Закрытие SQLite не подтверждено' in window.freshness_label.text()
+        assert window.close() and controller.closed
+        assert managed.pending_managed_closes() == before_pending
+        if pending_close:
+            assert owner.released
+        with CorrectionSession(saved) as reopened:
+            assert reopened.active_database == database
+        assert digest(database) == before
+    finally:
+        dialog.close()
+        for owner in managed.pending_managed_closes():
+            if owner not in before_pending:
+                owner.retry_close()
+        window.close()
+        app.processEvents()

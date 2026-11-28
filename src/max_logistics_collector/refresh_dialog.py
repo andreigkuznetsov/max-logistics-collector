@@ -84,13 +84,13 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
     cancel=QPushButton('Отмена');cancel.setObjectName('cancelMessageRefresh');actions_layout.addWidget(cancel);cancel.clicked.connect(dialog.reject)
     buttons.addWidget(actions)
     dialog.cancel_button=cancel;dialog.period=None;dialog.mode='selected'
-    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None,current_result=None,backup_reading_complete=False)
+    context=dict(runs=tuple(runs),backup=backup_state,gaps=(),allow=can_start and source is not None,current_result=None,backup_reading_complete=False,start_failed=False)
     def plan():return selected_period(start.date().toPython(),end.date().toPython(),clock())
     def render():
         current=clock().astimezone(ZONE).date()
         for editor in (start,end):
             editor.setMaximumDate(QDate(current.year,current.month,current.day))
-        if dialog.busy:return
+        if dialog.busy or context['start_failed']:return
         try:
             plan()
             text='Будут проверены сообщения с '+start.date().toString('dd.MM.yyyy')+' по '+end.date().toString('dd.MM.yyyy')+' включительно'
@@ -142,6 +142,18 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         dialog.stage.show();dialog.counts.hide();error.hide()
         cancel.setText('Отменить обновление');cancel.setEnabled(True)
         for widget in (start,end,update,gap_picker,choose,tools):widget.setEnabled(False)
+    def fail_start(message):
+        context['start_failed']=True
+        for widget in (start,end,update,gap_picker,choose,tools):
+            widget.setEnabled(False)
+        result.clear();result.hide()
+        report.setEnabled(False)
+        error.setText(message)
+        error.show()
+        cancel.setText('Закрыть')
+        cancel.setFocus()
+        QTimer.singleShot(0,lambda:fit_height(grow_only=True))
+
     def progress(value):
         if not dialog.cancel_event.is_set():dialog.stage.setText(value['stage'])
         lines=counter_lines(value.get('message_counts',value['counts']),value.get('read_errors'))
@@ -174,7 +186,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
             else:dialog.accept()
     update.clicked.connect(accept)
     for editor in (start,end):editor.dateChanged.connect(render)
-    dialog.begin=begin;dialog.progress=progress;dialog.finish=finish;dialog.render_history=render_history
+    dialog.begin=begin;dialog.fail_start=fail_start;dialog.progress=progress;dialog.finish=finish;dialog.render_history=render_history
     timer=QTimer(dialog);timer.setInterval(500);timer.timeout.connect(render);timer.start()
     render_history(runs,backup_state)
     def fit_height(*,grow_only=False):
