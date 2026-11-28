@@ -50,6 +50,28 @@ def _open(api, path, access, share, disposition):
     return handle
 
 
+def open_frozen_reader(path):
+    """Open a seekable Windows read stream that denies write and delete sharing."""
+    import msvcrt
+
+    api = _api()
+    path = os.path.abspath(path)
+    extended = '\\\\?\\'
+    if not path.startswith(extended):
+        path = extended + ('UNC\\' + path[2:] if path.startswith('\\\\') else path)
+    handle = _open(api, path, 0x80000000, 1, 3)
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        api.CloseHandle(handle)
+        raise
+    try:
+        return os.fdopen(descriptor, 'rb')
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
 class SessionToken:
     """Owned by one context; mode changes retain the same OS lock.
 

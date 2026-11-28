@@ -113,7 +113,7 @@ def test_import_rejects_unsupported_zip_version_as_invalid_archive(tmp_path):
     assert not (client / 'current.json').exists()
 
 
-def test_import_rejects_archive_changed_after_initial_sha(tmp_path, monkeypatch):
+def test_import_holds_verified_archive_against_external_write(tmp_path, monkeypatch):
     import os
     import pytest
     from max_logistics_collector import desktop_workspace
@@ -139,17 +139,27 @@ def test_import_rejects_archive_changed_after_initial_sha(tmp_path, monkeypatch)
 
     def mutate_after_check(*args, **kwargs):
         expected = original_check(*args, **kwargs)
-        archive.write_bytes(fixture(b'b'))
+        with pytest.raises(PermissionError):
+            archive.write_bytes(fixture(b'b'))
         return expected
 
+    class EndOfArchiveCheck(Exception):
+        pass
+
+    def check_staged_data(source, target):
+        assert source.read_bytes() == b'a'
+        raise EndOfArchiveCheck
+
     monkeypatch.setattr(delivery, 'checked_archive_digest', mutate_after_check)
-    monkeypatch.setattr(desktop_workspace, 'create_copy', lambda *args: pytest.fail('Changed archive reached activation'))
+    monkeypatch.setattr(desktop_workspace, 'create_copy', check_staged_data)
     client = tmp_path / 'client'
-    with pytest.raises(delivery.HistoryImportError) as error:
+    with pytest.raises(EndOfArchiveCheck):
         delivery.restore_history(archive, client, client / 'temporary')
-    assert error.value.code == 'checksum_mismatch'
     assert not (client / 'current.json').exists()
-    assert not (client / 'stores').exists()
+    with archive.open('r+b'):
+        with pytest.raises(delivery.HistoryImportError) as error:
+            delivery.restore_history(archive, client, client / 'temporary')
+    assert error.value.code == 'archive_busy'
 
 
 if __name__=='__main__':unittest.main()

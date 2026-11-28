@@ -12,6 +12,7 @@ def digest(path):
 
 
 IMPORT_MESSAGES = {
+    'archive_busy': 'Выбранный ZIP занят записью. Закройте программу, которая его изменяет, и повторите импорт.',
     'archive_missing': 'Выбранный ZIP-файл истории не найден.',
     'checksum_missing': 'Рядом с выбранным ZIP отсутствует файл с таким же именем и суффиксом .sha256.',
     'checksum_format': 'Файл .sha256 не содержит корректную контрольную сумму SHA-256.',
@@ -212,11 +213,16 @@ def restore_history(archive,user_root,scratch):
     from max_logistics_collector.desktop_workspace import create_copy,DesktopSession,outside
     from max_logistics_collector.history_probe import prepare,workspace_path,load_probe_config
     from max_logistics_collector.collection_workflow import CollectionSession
+    from max_logistics_collector.access import open_frozen_reader
     archive=Path(archive);user_root=outside(user_root);scratch=outside(scratch)
     try:
-        stream = archive.open('rb')
+        stream = open_frozen_reader(archive)
     except FileNotFoundError as error:
         raise HistoryImportError('archive_missing') from error
+    except OSError as error:
+        if getattr(error, 'winerror', None) == 32:
+            raise HistoryImportError('archive_busy') from error
+        raise
     with stream:
         expected = checked_archive_digest(archive, stream=stream)
         private_directory(user_root)
