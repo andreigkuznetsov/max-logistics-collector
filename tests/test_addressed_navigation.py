@@ -332,20 +332,23 @@ def test_lookup_failure_evidence_is_saved_before_browser_close(seeded,monkeypatc
         assert not page.is_closed() and not a.diagnostics.events and not a.diagnostics.pending
 
 
-def test_lookup_primary_storage_error_survives_diagnostic_flush_error(seeded,monkeypatch):
+def test_lookup_primary_storage_error_survives_diagnostic_flush_error(seeded,monkeypatch,tmp_path):
     from max_logistics_collector.storage import StorageError
+    from tests.test_support_export import assert_exported_diagnostic_errors
     with client(seeded,monkeypatch) as (page,a,keys):
         diag=a.diagnostics;native_flush=diag.flush;native_copy=a._copy_key;calls=[]
-        primary=StorageError('synthetic uncertain primary')
+        primary=StorageError('PRIVATE_DIAGNOSTIC_CANARY original storage failure')
+        secondary=OSError('PRIVATE_DIAGNOSTIC_CANARY secondary flush failure')
         def copy(node):
             calls.append(1);native_copy(node);raise primary
         def flush():
             if diag._defer_depth:return native_flush()
-            raise OSError('synthetic secondary diagnostic flush')
+            raise secondary
         monkeypatch.setattr(a,'_copy_key',copy);monkeypatch.setattr(diag,'flush',flush)
         nav=ChatNavigator(a,deadline=time.monotonic()+10)
         with pytest.raises(StorageError) as caught:
             nav.open_message(message_link(keys['SOURCE']),'Forwarded own body')
         assert caught.value is primary and calls==[1]
-        assert any('diagnostic_flush_failed' in note for note in primary.__notes__)
+        assert primary.diagnostic_failures==(secondary,)
         monkeypatch.setattr(diag,'flush',native_flush);native_flush()
+    assert_exported_diagnostic_errors(tmp_path, primary, secondary)

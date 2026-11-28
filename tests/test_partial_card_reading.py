@@ -311,3 +311,208 @@ def test_empty_visible_placeholder_next_to_opaque_attachment_is_not_a_read(page,
     read={o.key.source_message_id for batch in values for o in batch.observations}
     assert 'GROUP-A1' not in read and 'GROUP-B1' in read
     assert not any(batch.checked or batch.checkpoint for batch in values)
+
+@pytest.mark.parametrize('change', ['preview','album','album_text','album_replacement','album_other_attribute','text','replacement'])
+def test_lazy_preview_rescan_keeps_full_confirmation(page,tmp_path,change):
+    from dataclasses import asdict
+    from max_logistics_collector.experiment import ExperimentError
+    from max_logistics_collector.storage import MessageKey
+
+    adapter,budget=reader(page,tmp_path,())
+    targets=('GROUP-A1','GROUP-A2','GROUP-A3','GROUP-B1')
+    for target in targets:
+        page.locator(f'[data-id="{target}"]').evaluate("""n=>{
+            n.dataset.fixtureKey=n.dataset.id;
+            n.removeAttribute('data-id');
+            const b=n.querySelector('.bubbleContent');
+            for(const child of [...b.children]) if(child.matches('.media,.text'))child.remove();
+            b.insertAdjacentHTML('afterbegin','<div class="text">Synthetic original</div>'+
+                '<div class="media"><div class="grid"><button class="tile">'+
+                '<!--before--><div class="image-placeholder" style="width: 10px"><!--pending--></div> '+
+                '</button></div></div>');
+        }""")
+        if change.startswith('album'):
+            page.locator(f'[data-fixture-key="{target}"] .grid').evaluate(
+                'grid=>grid.append(grid.firstElementChild.cloneNode(true),grid.firstElementChild.cloneNode(true))')
+    traces=[];changed=set();observed=[]
+    adapter._event=lambda stage,**kw:traces.append((stage,kw))
+    def copy(node):
+        value=node.evaluate("n=>n.dataset.fixtureKey || n.dataset.id")
+        key=MessageKey(source_message_id=node.get_attribute("data-id") or value,**asdict(adapter.scope))
+        if value in targets and value not in changed:
+            changed.add(value)
+            node.evaluate("""(n,kind)=>{
+                for(const tile of n.querySelectorAll('.tile')){
+                    const width=kind.startsWith('album')?'20px':'10px';
+                    tile.innerHTML='<!--loaded--><div class="image-placeholder" style="width: '+width+'">'+
+                      '<!--preview--><img class="image" src="data:,fixture" loading="lazy"><!--end--></div> ';
+                }
+                if(kind.endsWith('text'))n.querySelector('.bubbleContent > .text').textContent='Synthetic changed';
+                if(kind.endsWith('replacement'))n.dataset.id='REPLACEMENT-'+n.dataset.fixtureKey;
+                if(kind==='album_other_attribute')n.querySelector('.tile:last-child .image-placeholder').setAttribute('data-changed','other');
+            }""",change)
+            if change == 'album':
+                return MessageKey(source_message_id='DISCARDED-'+value,**asdict(adapter.scope))
+        return key
+    adapter._copy_key=copy
+    def run():
+        for batch in read_observed(adapter,budget):
+            observed.append(batch)
+    if change in ('preview','album'):
+        run()
+        assert len(changed)==4
+        assert any(v.checked for v in observed)
+        assert {o.key.source_message_id for b in observed for o in b.observations}==set(targets)
+        assert sum(1 for b in observed for _ in b.observations)==4
+        assert all('DISCARDED-' not in str(b.checkpoint) for b in observed)
+        assert all(o.text.value=='Synthetic original' for b in observed for o in b.observations)
+        assert sum(stage=='read_window_rescan' and v['reason']=='media_preview_materialized' for stage,v in traces)==4
+    else:
+        with pytest.raises(ExperimentError,match='window_changed_during_reading'):
+            run()
+        assert not any(v.checked or v.checkpoint for v in observed)
+        assert all(v.get('reason')!='media_preview_materialized' for stage,v in traces if stage=='read_window_rescan')
+        assert sum(stage=='read_window_rescan' for stage,_ in traces)==3
+        if change.endswith('replacement'):
+            assert all(o.key.source_message_id.startswith('REPLACEMENT-')
+                       for b in observed for o in b.observations)
+        elif change.endswith('text'):
+            assert all(o.text.value=='Synthetic changed' for b in observed for o in b.observations)
+
+
+def test_preview_classifier_keeps_full_marker_with_trusted_types(page,tmp_path):
+    from datetime import date
+    from max_logistics_collector.card_failures import CardFailures
+
+    adapter,_=reader(page,tmp_path,())
+    target=page.locator('[data-id="GROUP-A2"]')
+    target.evaluate("""n=>{
+        n.removeAttribute('data-id'); n.dataset.testCard='trusted-types';
+        n.querySelector('.bubbleContent').insertAdjacentHTML('afterbegin',
+          '<div class=media><div class=grid><button class=tile><div class=image-placeholder></div></button></div></div>');
+        const policy=document.createElement('meta');
+        policy.httpEquiv='Content-Security-Policy';
+        policy.content="require-trusted-types-for 'script'; trusted-types 'none'";
+        document.head.append(policy);
+    }""")
+    assert page.evaluate("""() => {
+        try {document.createElement('template').innerHTML='<span></span>'; return false;}
+        catch (error) {return error.name==='TypeError';}
+    }""")
+    node=page.locator('[data-test-card="trusted-types"]').element_handle()
+    failures=CardFailures(adapter,adapter.period)
+    try:
+        day=date(2026,11,13)
+        before=failures.start(node,day)
+        node.evaluate("""n=>{
+            const image=document.createElement('img');
+            image.className='image'; image.src='data:,fixture';
+            n.querySelector('.image-placeholder').append(image);
+        }""")
+        after=failures.start(node,day,confirming=before['id'])
+        assert not after['preview_materialized']
+        assert after['id']!=before['id'] and after['instance']==before['instance']
+        assert not before['reusable'] and not after['reusable']
+    finally:
+        node.dispose()
+
+
+# Topology projected from five DOM snapshots. All labels, values and URLs are synthetic.
+FILE_PREVIEW = """
+<div class="attaches"><button class="container">
+  <div class="fileIcon preview"><div class="image-placeholder">
+    <img src="data:,fixture" alt="1311GOJMOI2">
+  </div></div>
+  <div class="title">1311GOJMOI2.txt</div><div class="info info--interactive">1311GOJMOI2</div>
+</button></div>"""
+QUOTE_AUTHOR = '<span class="author"><span class="name"><span class="text">Example</span></span></span>'
+QUOTED_FILE = ('<div class="attach"><svg aria-hidden="true"><use href="#fixture"></use></svg>'
+               '<span>1311GOJMOI2.txt</span></div>')
+QUOTED_EMOJI = ('<span class="text">1311GOJMOI2 '
+                '<span class="emoji" data-lexical-emoji="&#128578;"><div class="image-placeholder">'
+                '<img src="data:,fixture" alt="1311GOJMOI2"></div></span></span>')
+
+
+def quoted(fragment):
+    return '<div class="link"><button class="mark">'+QUOTE_AUTHOR+fragment+'</button></div>'
+
+
+@pytest.mark.parametrize(('fragment','own','error'), [
+    (FILE_PREVIEW, None, None),
+    (FILE_PREVIEW, '1411MOITJM2', None),
+    (FILE_PREVIEW.replace('</button>', '<span>unidentified caption</span></button>'), None,
+     'unsupported_attachment_structure'),
+    (FILE_PREVIEW + 'unidentified direct text', None, 'own_text_outside_supported_slot'),
+    (quoted(QUOTED_FILE), '1411MOITJM2', None),
+    (quoted(QUOTED_FILE), 'ordinary report', None),
+    (quoted(QUOTED_FILE), None, 'unsupported_quote_structure'),
+    (quoted(QUOTED_FILE), 'hidden', 'unsupported_quote_structure'),
+    (quoted(QUOTED_FILE), 'placeholder', 'own_body_content_unconfirmed'),
+    (quoted(QUOTED_FILE.replace('</span>', '<b>unexpected</b></span>')), '1411MOITJM2',
+     'unsupported_quote_structure'),
+    (quoted(QUOTED_EMOJI), '1411MOITJM2', None),
+    (quoted(QUOTED_EMOJI), 'ordinary report', None),
+    (quoted(QUOTED_EMOJI), None, 'unsupported_quote_structure'),
+    (quoted(QUOTED_EMOJI), 'hidden', 'unsupported_quote_structure'),
+    (quoted(QUOTED_EMOJI), 'placeholder', 'own_body_content_unconfirmed'),
+    (quoted(QUOTED_EMOJI.replace('</div>', '<button>unexpected</button></div>')), '1411MOITJM2',
+     'unsupported_quote_structure'),
+])
+def test_observed_file_and_quote_preview_own_slot(page, fragment, own, error):
+    from datetime import date
+    from max_logistics_collector.flight_candidates import parse_candidates
+
+    caption = '' if own is None else f'<span class="text">{own}</span>'
+    if own == 'hidden':
+        caption = '<span class="text" style="display:none">1411MOITJM2</span>'
+    if own == 'placeholder':
+        caption = '<span class="text" style="display:block;min-height:20px"> </span>'
+    page.set_content('<div class="messageWrapper"><div class="bubble"><div class="bubbleContent">'+
+                     fragment+caption+'</div></div></div>')
+    node = page.locator('.messageWrapper').element_handle()
+    try:
+        if error:
+            with pytest.raises(UIFieldUnavailable, match=error):
+                own_reading(node, allow_opaque_attachment=True)
+        else:
+            text, shape = own_reading(node, allow_opaque_attachment=True)
+            assert text == (own or '') and shape['text_count'] == int(own is not None)
+            candidates = parse_candidates(text, date(2026, 11, 13))
+            assert [candidate.raw for candidate in candidates] == (['1411MOITJM2'] if own=='1411MOITJM2' else [])
+    finally:
+        node.dispose()
+
+
+def test_observed_previews_keep_coverage_and_unknown_branch_keeps_gap(page, tmp_path):
+    adapter, budget = reader(page, tmp_path, ())
+    cases = {'GROUP-A1': FILE_PREVIEW, 'GROUP-A2': quoted(QUOTED_FILE)+'<span class="text">1411MOITJM2</span>',
+             'GROUP-A3': quoted(QUOTED_EMOJI)+'<span class="text">ordinary report</span>'}
+
+    def install(adapter):
+        from dataclasses import asdict
+        from max_logistics_collector.storage import MessageKey
+
+        # Isolate the window proof from native menu positioning. The adjacent
+        # attachment test uses the real owned-menu and clipboard route.
+        adapter._copy_key = lambda node: MessageKey(
+            source_message_id=node.get_attribute('data-id'), **asdict(adapter.scope))
+        for message, content in cases.items():
+            page.locator(f'[data-id="{message}"] .bubbleContent').evaluate("""(body, content)=>{
+                body.querySelectorAll(':scope > .text, :scope > .media').forEach(n=>n.remove());
+                body.insertAdjacentHTML('afterbegin',content);
+            }""", content)
+
+    install(adapter)
+    batches = list(read_observed(adapter, budget))
+    observations = [o for b in batches for o in b.observations]
+    texts = {o.key.source_message_id: o.text.value for o in observations}
+    assert len(texts) == len(observations)
+    assert all(texts[key] == expected for key, expected in
+               [('GROUP-A1',''), ('GROUP-A2','1411MOITJM2'), ('GROUP-A3','ordinary report')])
+    assert any(batch.checked for batch in batches) and not any(batch.card_problems for batch in batches)
+
+    adapter, budget = reader(page, tmp_path/'unknown', ('GROUP-A2',))
+    install(adapter)
+    batches = list(read_observed(adapter, budget))
+    assert any(p['reason']=='unrecognized_body_child' for batch in batches for p in batch.card_problems)
+    assert not any(batch.checked or batch.checkpoint for batch in batches)

@@ -25,7 +25,9 @@ class UIFieldUnavailable(ExperimentError):
 
 def recoverable(error):
     from playwright.sync_api import Error
-    return isinstance(error,(Error,UIFieldUnavailable,UIExhausted)) and not isinstance(error,UITargetLost)
+    from .diagnostic_file import has_diagnostic_failure
+    return (isinstance(error, (Error, UIFieldUnavailable, UIExhausted))
+            and not isinstance(error, UITargetLost) and not has_diagnostic_failure(error))
 
 def limit_ms(value):
     recovery=_recovering.get()

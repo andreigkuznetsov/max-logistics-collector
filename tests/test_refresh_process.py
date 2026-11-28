@@ -101,6 +101,72 @@ def test_cancel_during_recovery_never_starts_next_browser(tmp_path):
     run=next(row for row in read_saved(w).collection_runs if row.id==r.run_id)
     assert receipt(run)['stop_reason']=='cancelled'
 
+@pytest.mark.parametrize(('io_hang', 'termination_refused'), [(False, False), (True, False), (False, True)])
+def test_admission_refusal_reaps_only_own_unadmitted_worker(tmp_path, monkeypatch, io_hang, termination_refused):
+    import ctypes
+    from multiprocessing.process import BaseProcess
+    from max_logistics_collector import refresh_diagnostic, refresh_process
+
+    make_job = refresh_diagnostic._job
+    jobs = []
+    owned_workers = []
+    terminated = []
+    start = BaseProcess.start
+    terminate = BaseProcess.terminate
+
+    def start_process(process):
+        if process._target is refresh_process._worker:
+            owned_workers.append(process)
+        return start(process)
+
+    def stop_process(process):
+        if process in owned_workers:
+            terminated.append(process)
+            if termination_refused:
+                raise PermissionError('Synthetic refusal to terminate')
+        return terminate(process)
+
+    class RefusingJob:
+        def __init__(self, api):
+            self.api = api
+
+        def AssignProcessToJobObject(self, job, child):
+            ctypes.set_last_error(5)
+            return False
+
+        def TerminateJobObject(self, job, code):
+            pytest.fail('The rejected worker does not belong to this Job')
+
+        def CloseHandle(self, job):
+            return self.api.CloseHandle(job)
+
+    def job():
+        api, handle = make_job()
+        jobs.append(handle)
+        return (api if len(jobs) == 1 else RefusingJob(api)), handle
+
+    monkeypatch.setattr(refresh_diagnostic, '_job', job)
+    monkeypatch.setattr(BaseProcess, 'start', start_process)
+    monkeypatch.setattr(BaseProcess, 'terminate', stop_process)
+    options = fault('ok')
+    if io_hang:
+        options['_result_io_hang'] = 'write_result'
+    s = source(tmp_path, options)
+    r = execute(prepare_workspace(tmp_path/'data'), s, PERIOD)
+    assert r.status == 'error' and not r.checked and r.messages_read == 0
+    assert r.stop_reason == 'browser_worker_job_admission_failed'
+    assert r.stop_stage == 'supervisor_admission'
+    worker, = owned_workers
+    assert terminated == [worker] and not worker.is_alive()
+    if not io_hang:
+        saved, = attempts(s)
+        report = json.loads(saved.read_text())
+        assert report['reason'] == r.stop_reason and report['worker_reaped']
+        assert report['admission_winerror'] == 5
+    else:
+        assert not r.diagnostics_saved
+
+
 def test_bounded_result_io_failure_never_claims_success(tmp_path):
     options=fault('ok');options['_result_io_hang']='write_result'
     s=source(tmp_path,options);start=time.monotonic()
@@ -227,3 +293,30 @@ def test_recovery_of_known_message_preserves_correction_exclusion_and_undo_histo
         assert find(c).exclusion and find(c).number_text==number
         c.undo_exclusion(find(c),'Synthetic final cancellation',str(uuid4()))
         assert find(c).correction and find(c).number_text==number
+
+
+def test_primary_and_secondary_diagnostic_fault_survive_supervision_and_zip(tmp_path):
+    from zipfile import ZipFile
+    from max_logistics_collector.support_export import save
+    s = source(tmp_path, dict(_fault_worker=['tests.refresh_worker_fakes', 'combined_diagnostic_failure'],
+                              seconds=45))
+    workspace = prepare_workspace(tmp_path/'data')
+    result = execute(workspace, s, PERIOD)
+    assert result.status == 'incomplete' and not result.checked and result.messages_read == 0
+    assert len(attempts(s)) == 1
+    destination = tmp_path/'diagnostics.zip'
+    save(workspace, destination)
+    with ZipFile(destination) as archive:
+        assert set(archive.namelist()) == {'metadata.json','operations.jsonl','README.txt'}
+        raw = archive.read('operations.jsonl').decode('utf8')
+    row = json.loads(raw.splitlines()[-1])
+    assert row['stop_stage'] == 'chat_selection' and row['stop_reason'] == 'TimeoutError'
+    assert row['exception']['type'] == 'TimeoutError' and row['exception']['frames']
+    secondary, = row['exception']['secondary_diagnostic_errors']
+    file = secondary['diagnostic_file']
+    assert secondary['type'] == 'FileNotFoundError' and secondary['frames']
+    assert file['errno'] == 2 and 'winerror' in file and file['path_utf16'] > 0
+    assert file['parent_sample'] == 'before_open' and file['parent_is_directory'] is False
+    assert file['extended_prefix'] is True
+    assert not row['attempts'][0]['recovery_scheduled']
+    assert all(secret not in raw for secret in ('PRIVATE_MESSAGE','missing-parent-CANARY', 'copy-state-test', str(tmp_path)))

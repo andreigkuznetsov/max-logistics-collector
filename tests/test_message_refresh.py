@@ -116,8 +116,9 @@ def test_cancel_stages_keep_saved_data_and_never_unproven_coverage(saved,stage):
     if stage=='before':assert result.run_id is None
     else:
         assert sum(result.counts.values())==1
-        assert result.checked==((P.requested_from,P.requested_to),)
+        assert not result.checked
         assert state(saved)['last_success'] is None
+        assert state(saved)['frontier'] is None
 
 
 def test_unchanged_corrected_excluded_then_changed_text_keeps_history(saved):
@@ -350,3 +351,62 @@ def test_synthetic_inclusive_filter_export_is_detached_and_freshness_is_truthful
     ids={row[-1] for row in book.sheets['Принятые'][1:]}
     assert any(value.endswith('/LEFT') for value in ids) and not any(value.endswith('/RIGHT') for value in ids)
     assert wb['Принятые'].max_row-1==len(ids)
+
+
+@pytest.mark.parametrize('stop', ['source_exit', 'whole_then_error', 'store_observe', 'cancel_final', 'cancel_metadata', 'store_finish', 'success'])
+def test_full_coverage_requires_terminal_success(saved, monkeypatch, stop):
+    from max_logistics_collector.collection_workflow import CollectionSession
+    from max_logistics_collector.storage.sqlite import Store
+
+    event=Event()
+    full=(P.requested_from,P.requested_to)
+    first=(full[0],full[0]+timedelta(days=2))
+
+    class Ending:
+        scope=SCOPE
+
+        @property
+        def coverage_basis(self):
+            if stop=='cancel_metadata':
+                event.set()
+            return None
+
+        @contextmanager
+        def open(self, period, cancel, progress):
+            if stop=='whole_then_error':
+                yield iter([Batch((obs(),),checked=(full,))])
+                raise OSError('synthetic source exit failure after whole claim')
+            yield iter([Batch((obs(),),checked=(first,)),
+                        Batch(checked=((first[1],full[1]),))]
+                       + ([Batch((obs('FAIL'),))] if stop=='store_observe' else []))
+            if stop=='source_exit':
+                raise OSError('synthetic source exit failure')
+
+    def progress(report):
+        if stop=='cancel_final' and report['stage']=='Завершение и проверка сохранённого результата':
+            event.set()
+
+    if stop=='store_observe':
+        original=CollectionSession.observe
+
+        def observe(self, *args):
+            if args[-1].key==key('FAIL'):
+                raise OSError('synthetic Store observe failure')
+            return original(self, *args)
+
+        monkeypatch.setattr(CollectionSession,'observe',observe)
+    if stop=='store_finish':
+        def fail_finish(*args):
+            raise OSError('synthetic Store commit failure')
+
+        monkeypatch.setattr(Store,'finish_run',fail_finish)
+
+    result=execute(saved,Ending(),P,cancel=event,progress=progress)
+    expected='success' if stop=='success' else 'cancelled' if stop in ('cancel_final','cancel_metadata') else 'error'
+    assert result.status==expected
+    expected_checked={'success':(full,), 'store_finish':(), 'whole_then_error':()}.get(stop,(first,))
+    assert result.checked==expected_checked
+    assert state(saved)['frontier']==(expected_checked[-1][1] if expected_checked else None)
+    with DesktopSession(saved) as session:
+        assert session.store.get_message(key('NEW'))
+        assert session.store.get_message(key('FAIL')) is None

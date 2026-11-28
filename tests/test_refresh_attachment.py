@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 import pytest
 from tests.test_refresh_diagnostic import page
+from tests.test_partial_card_reading import FILE_PREVIEW
 from tests.test_grouped_refresh_author import prepare,consume
 from max_logistics_collector.own_text_check import own_reading
 from max_logistics_collector.ui_recovery import UIFieldUnavailable,UIExhausted
@@ -11,11 +12,12 @@ from max_logistics_collector.refresh_process import outcome
 FILE=(Path(__file__).parent/'fixtures/file_attachment.html').read_text(encoding='utf8')
 
 
+@pytest.mark.parametrize('file_markup',[FILE,FILE_PREVIEW], ids=['glyph','image-preview'])
 @pytest.mark.parametrize('caption',[False,True])
-def test_file_message_via_owned_menu_keeps_empty_or_own_caption_without_file_click(page,tmp_path,caption):
+def test_file_message_via_owned_menu_keeps_empty_or_own_caption_without_file_click(page,tmp_path,caption,file_markup):
     a,b=prepare(page,tmp_path);body=page.locator('[data-id="GROUP-B1"] .bubbleContent')
     if not caption:body.locator(':scope > .text').evaluate('n=>n.remove()')
-    body.evaluate('(n,html)=>n.insertAdjacentHTML("afterbegin",html)',FILE)
+    body.evaluate('(n,html)=>n.insertAdjacentHTML("afterbegin",html)',file_markup)
     page.evaluate('''()=>{
       window.fileClicks=0;window.fileControlClicks=0;
       document.querySelector('.attaches > .container').addEventListener('click',()=>window.fileClicks++);

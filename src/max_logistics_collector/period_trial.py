@@ -22,10 +22,15 @@ from .storage import MessageKey, RequestedPeriod, RunScope, StorageError, open_s
 
 def _json(path,value):
     pending=path.with_suffix('.pending')
-    with pending.open('w',encoding='utf-8') as stream:
+    from .diagnostic_file import annotate, diagnostic_output, path_metrics
+    with diagnostic_output(pending, 'w') as stream:
         json.dump(value,stream,ensure_ascii=True,indent=2,default=lambda v:v.isoformat() if isinstance(v,datetime) else str(v))
         stream.flush();os.fsync(stream.fileno())
-    os.replace(pending,path)
+    try:
+        os.replace(pending,path)
+    except OSError as error:
+        annotate(error, path_metrics(pending, 'after_error'))
+        raise
 
 
 def _storage_uncertain(error):

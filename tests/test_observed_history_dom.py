@@ -238,13 +238,21 @@ def test_unknown_branch_capture_timeout_does_not_change_source_retry_policy(page
     from playwright.sync_api import TimeoutError
     from max_logistics_collector.observed_history import HistoryGap
     from max_logistics_collector.refresh_process import outcome
+    from tests.test_support_export import assert_exported_diagnostic_errors
     a,b=prepare(page,tmp_path)
     page.locator('[data-index="102"]').evaluate('n=>n.insertAdjacentHTML("beforeend",`<div>Unrecognized synthetic branch</div>`)')
-    def fail(*args,**kwargs):raise TimeoutError('Synthetic diagnostic timeout')
+    secondary=TimeoutError('PRIVATE_DIAGNOSTIC_CANARY')
+    def fail(*args,**kwargs):raise secondary
     monkeypatch.setattr(a.diagnostics,'history_state',fail)
-    with pytest.raises(HistoryGap,match='unknown_history_item') as captured:list(read_observed(a,b))
-    assert not outcome(captured.value)['retryable']
-    assert captured.value.__notes__==['history_branch_capture_failed: TimeoutError']
+    batches=[]
+    with pytest.raises(HistoryGap,match='unknown_history_item') as captured:
+        for batch in read_observed(a,b):
+            batches.append(batch)
+    primary=captured.value
+    assert not outcome(primary)['retryable']
+    assert primary.diagnostic_failures==(secondary,)
+    assert not any(batch.checked or batch.checkpoint for batch in batches)
+    assert_exported_diagnostic_errors(tmp_path, primary, secondary)
 
 
 @pytest.mark.parametrize('case',['empty_terminal','text','nested_card','middle','following_sibling'])

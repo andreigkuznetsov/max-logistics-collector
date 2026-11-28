@@ -27,6 +27,31 @@ def unpack(data, target):
     return meta, rows
 
 
+def assert_exported_diagnostic_errors(tmp_path, primary, secondary):
+    workspace = prepare_workspace(tmp_path/'saved')
+    result = execute(workspace, Script([primary]), P)
+    assert result.status == 'error' and result.technical_journal_saved and not result.checked
+    destination = tmp_path/'operation.zip'
+    subprocess.run([sys.executable, '-B', '-c',
+        'from max_logistics_collector.support_export import save; import sys; save(sys.argv[1], sys.argv[2])',
+        str(workspace), str(destination)], check=True)
+    _, rows = unpack(destination.read_bytes(), tmp_path/'unpacked')
+    row, = rows
+    assert row['status'] == 'error' and row['checked_intervals'] == 0
+    error = row['exception']
+    assert error['type'] == type(primary).__name__
+    assert error['frames'] and any(frame['module'] == 'message_refresh' for frame in error['frames'])
+    nested, = error['secondary_diagnostic_errors']
+    assert nested['type'] == type(secondary).__name__ and nested['frames']
+    with ZipFile(destination) as archive:
+        payloads = [archive.read(name).decode('utf-8') for name in archive.namelist()]
+    for payload in payloads:
+        assert 'PRIVATE_DIAGNOSTIC_CANARY' not in payload
+        for path in (str(workspace), workspace.as_posix()):
+            assert path not in payload
+            assert json.dumps(path)[1:-1] not in payload
+
+
 @pytest.mark.parametrize('case,events,status', [
     ('success', [Batch((obs(),), ((P.requested_from, P.requested_to),))], 'success'),
     ('partial', [Batch((obs(),))], 'incomplete'),
@@ -476,3 +501,21 @@ assert len(notices) == 1 and sys.argv[2] in notices[0]
     subprocess.run([sys.executable,'-B','-c',code,str(workspace),str(output)],check=True,timeout=25)
     with ZipFile(output) as archive:
         assert json.loads(archive.read('operations.jsonl').splitlines()[-1])['status']=='success'
+
+
+@pytest.mark.parametrize(('build', 'expected'), [
+    ('passive-stand.6', 'passive-stand.6'),
+    ('passive-stand.7-rc1', 'passive-stand.7-rc1'),
+    ('passive-stand.7-rc1-extra', None),
+])
+def test_source_stand_build_and_sha_in_support_zip(build, expected, tmp_path):
+    from io import BytesIO
+    from max_logistics_collector.app_identity import Identity
+
+    sha = 'a' * 40
+    data = support.export_bytes(tmp_path, identity=Identity('0.1.0', build, sha, source_stand=True))
+    with ZipFile(BytesIO(data)) as archive:
+        metadata = json.loads(archive.read('metadata.json'))
+    assert metadata['build'] == expected
+    assert metadata['source_sha'] == sha
+    assert metadata['artifact_kind'] == 'source_stand'

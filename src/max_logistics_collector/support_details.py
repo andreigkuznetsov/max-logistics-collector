@@ -9,7 +9,16 @@ close_store completed driver_start browser_launch page_create navigation readine
 chat_selection checkpoint_return seek_latest period_reading supervisor author_enrichment
 history_transition_wait browser_close driver_stop supervisor_admission supervisor_finalize supervisor_reap
 """.split())
-REASONS = frozenset("""
+NETWORK_STOP_REASONS = frozenset("""
+authorization_required
+network_frame_decode_error network_sequence_ambiguous network_request_unconfirmed network_response_unpaired
+network_response_chat_mismatch network_overlap_conflict network_page_unconfirmed network_no_progress
+network_equal_time_boundary network_boundary_unconfirmed network_chat_not_confirmed network_chat_lost
+network_timeline_missing network_request_unanswered network_no_history_pages network_upper_boundary_not_observed
+network_lower_boundary_not_observed network_browser_interrupted network_context_close_failed network_reconnected
+network_version_conflict network_metadata_save_failed
+""".split())
+REASONS = NETWORK_STOP_REASONS | frozenset("""
 cancelled browser_call_stalled reading_not_advancing refresh_deadline diagnostic_timeout
 copy_native_input_state_unconfirmed native_input_completion_unconfirmed native_input_evidence_unavailable
 authorization_required browser_worker_interrupted browser_executable_missing copy_limit
@@ -23,6 +32,20 @@ unsupported_attachment_structure unrecognized_body_child invalid_request period_
 coverage_not_confirmed source_reported_read_errors operation_exception final_backup_failed unreadable_cards
 completed stream_closed refresh_diagnostics_unavailable refresh_diagnostics_unconfirmed
 browser_worker_not_reaped browser_worker_job_admission_failed result_io_admission_failed
+navigation_search_missing navigation_search_ambiguous navigation_search_not_unique_or_unavailable
+navigation_search_field_unsafe navigation_ambiguous_title navigation_target_unavailable
+navigation_target_changed navigation_title_changed navigation_target_title_missing
+navigation_no_fully_visible_card navigation_header_not_unique navigation_title_required
+navigation_row_limit navigation_card_limit navigation_deadline navigation_row_not_fully_visible
+navigation_initial_transition_count navigation_transition_limit navigation_message_route_unsupported
+unknown_reason diagnostic_persistence_unconfirmed navigation_diagnostics_unpersisted
+chat_title_contract_required readiness_ambiguous target_chat_mismatch link_identity_mismatch
+copy_page_position_changed clipboard_deadline_exceeded no_fresh_link
+copy_menu_already_open context_target_not_unique menu_trigger_not_unique menu_trigger_not_owned
+copy_action_not_unique copy_menu_open_result_uncertain copy_deadline_exceeded
+copy_cleanup_unconfirmed user_editor_content_present_do_not_touch user_attachment_present_do_not_touch
+foreign_dialog_unconfirmed_do_not_touch composer_extra_content_unconfirmed_do_not_touch
+composer_editor_not_unique_or_unconfirmed user_reply_draft_present_do_not_touch
 """.split())
 EXCEPTIONS = frozenset("""
 RuntimeError ValueError TypeError KeyError AttributeError IndexError OverflowError AssertionError
@@ -34,9 +57,12 @@ DatabaseNotFoundError UnsupportedSchemaError RunNotFoundError RunStateError Scop
 IdempotencyConflictError UnsupportedObservationError StaleObservationError HistoryGap
 """.split())
 MODULES = frozenset("""
+observer source
 message_refresh refresh_process refresh_sources refresh_diagnostic observed_history diagnostic_result_io
 diagnostic_trace chat_navigation ui_recovery dom_adapter history_probe desktop_workspace
 collection_workflow backup backup_catalog managed storage store models observe
+max_browser reply_diagnostics private_diagnostics diagnostic_file reply_session
+history_reply_probe reply_ui copy_dialog copy_evidence author_enrichment period_trial
 """.split())
 
 
@@ -48,7 +74,30 @@ def natural(value, *, signed=False):
     return value if type(value) is int and (-2**32 if signed else 0) <= value < 2**40 else None
 
 
-def exception_record(error):
+def chat_stop_code(error):
+    args = error.args
+    code = enum(args[0], REASONS) if args else None
+    if code == 'navigation_search_not_unique_or_unavailable':
+        tb = error.__traceback__
+        while tb is not None:
+            if (tb.tb_frame.f_globals.get('__name__') == 'max_logistics_collector.chat_navigation'
+                    and tb.tb_frame.f_code.co_name == 'select_chat'):
+                fields = tb.tb_frame.f_locals.get('visible')
+                if isinstance(fields, list):
+                    return 'navigation_search_ambiguous' if fields else 'navigation_search_missing'
+            tb = tb.tb_next
+    if code is None and type(error).__name__ == 'ExperimentError':
+        tb = error.__traceback__
+        while tb is not None:
+            if tb.tb_frame.f_globals.get('__name__') == 'max_logistics_collector.chat_navigation':
+                return 'unknown_reason'
+            tb = tb.tb_next
+    return code
+
+
+def exception_record(error, *, secondary=False):
+    from .diagnostic_file import original_error
+    error = original_error(error)
     frames = []
     tb = error.__traceback__
     while tb is not None:
@@ -60,11 +109,18 @@ def exception_record(error):
         else:
             frames.append({'module': 'external', 'line': tb.tb_lineno})
         tb = tb.tb_next
-    return safe_exception({'type': type(error).__name__, 'frames': frames[-12:],
-                           'omitted_frames': max(0, len(frames)-12)})
+    cap = 4 if secondary else 12
+    value = {'type': type(error).__name__, 'frames': frames[-cap:],
+             'omitted_frames': max(0, len(frames)-cap)}
+    if hasattr(error, 'diagnostic_file'):
+        value['diagnostic_file'] = error.diagnostic_file
+    if not secondary and getattr(error, 'diagnostic_failures', ()):
+        value['secondary_diagnostic_errors'] = [
+            exception_record(item, secondary=True) for item in error.diagnostic_failures[:2]]
+    return safe_exception(value, secondary=secondary)
 
 
-def safe_exception(value, absent='exception_not_reported'):
+def safe_exception(value, absent='exception_not_reported', *, secondary=False):
     value = value if isinstance(value, dict) else {}
     kind = enum(value.get('type'), EXCEPTIONS)
     frames = []
@@ -79,12 +135,26 @@ def safe_exception(value, absent='exception_not_reported'):
     known_type_gap = enum(value.get('type_unavailable'),
                           {'exception_type_not_allowlisted', 'exception_not_reported', 'no_exception_for_outcome',
                            'worker_no_exception_packet', 'legacy_record'})
-    return {'type': kind, 'frames': frames,
+    result = {'type': kind, 'frames': frames,
             'omitted_frames': (natural(value.get('omitted_frames')) or 0)
             + (max(0, len(items)-12) if isinstance(items, list) else 0),
             'type_unavailable': None if kind else known_type_gap or (
                 'exception_type_not_allowlisted' if 'type' in value and value['type'] is not None else absent),
             'traceback_unavailable': None if frames else 'no_safe_frames_received'}
+    file = value.get('diagnostic_file')
+    if isinstance(file, dict):
+        result['diagnostic_file'] = {
+            'path_utf16': natural(file.get('path_utf16')),
+            'extended_prefix': file.get('extended_prefix') if type(file.get('extended_prefix')) is bool else None,
+            'parent_is_directory': file.get('parent_is_directory') if type(file.get('parent_is_directory')) is bool else None,
+            'parent_sample': enum(file.get('parent_sample'), {'before_open','after_error'}),
+            'errno': natural(file.get('errno')), 'winerror': natural(file.get('winerror')),
+        }
+    errors = value.get('secondary_diagnostic_errors')
+    if not secondary and isinstance(errors, list):
+        result['secondary_diagnostic_errors'] = [
+            safe_exception(item, secondary=True) for item in errors[:2] if isinstance(item, dict)]
+    return result
 
 
 def instant(value):

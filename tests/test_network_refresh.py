@@ -1,0 +1,223 @@
+"""Normal network refresh integration and safe current-chat witness."""
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import pytest
+
+from max_logistics_collector.network_read import observer
+from max_logistics_collector.support_details import exception_record
+from max_logistics_collector.message_refresh import RefreshResult
+from max_logistics_collector.support_export import _result_record
+
+
+def pack(value):
+    if isinstance(value,dict):
+        return bytes([0x80+len(value)])+b''.join(pack(k)+pack(v) for k,v in value.items())
+    if isinstance(value,list):
+        return bytes([0x90+len(value)])+b''.join(map(pack,value))
+    if isinstance(value,str):
+        return bytes([0xa0+len(value)])+value.encode()
+    return b'\xcf'+value.to_bytes(8,'big')
+
+
+def packet(code,seq,body):
+    value=pack(body)
+    return bytes([1,0,0,seq,0,code])+len(value).to_bytes(4,'big')+value
+
+
+@pytest.mark.parametrize(('variant','accepted'), [
+    ('matching',True), ('no_reply',False), ('old_request',False), ('other_chat',False),
+    ('other_socket',False), ('not_paired',False), ('different_message',False),
+    ('push',False), ('disconnected',False), ('conflicting_replies',False), ('removed',False),
+    ('delayed',False), ('missing_last',False), ('duplicate_reply',False), ('later_pending',False), ('overflow',False),
+])
+def test_current_end_uses_only_fresh_paired_evidence(variant,accepted):
+    end=1_795_800_000_000
+    low=end-3600000
+    row=dict(id=12,time=end-500000,sender=7,text='example',attaches=[])
+    old=dict(row,id=10,time=low-10000)
+    net=observer.PassiveFrames(42,start_ms=low,end_ms=end)
+    net.active=True
+    net.receive(1,'out',packet(19,1,{}))
+    login=dict(profile=dict(contact=dict(id=5)),
+               chats=[dict(id=42,lastMessage=row)],time=end-200000)
+    net.receive(1,'in',packet(19,1,login))
+    socket=2 if variant=='other_socket' else 1
+    elapsed=(end-1 if variant=='old_request' else end+1)/1000
+    with patch.object(observer.time,'time',return_value=elapsed):
+        net.receive(socket,'out',packet(48,2,{'chatIds':[41 if variant=='other_chat' else 42]}))
+        if variant!='no_reply':
+            last=dict(row,id=13) if variant=='different_message' else row
+            net.receive(socket,'in',packet(48,3 if variant=='not_paired' else 2,
+                                          {'chats':[{'id':42,'lastMessage':last}]}))
+        if variant in ('conflicting_replies','removed','delayed','missing_last','later_pending'):
+            net.receive(1,'out',packet(48,4,{'chatIds':[42]}))
+            target={'id':42}
+            if variant in ('removed','delayed'):
+                target['lastMessage']=dict(row,status=variant.upper())
+            if variant=='conflicting_replies':
+                target['lastMessage']=dict(row,id=15)
+            if variant!='later_pending':
+                net.receive(1,'in',packet(48,4,{'chat':target}))
+        if variant=='overflow':
+            for seq in range(3,130):
+                net.receive(2,'out',packet(48,seq,{'chatIds':[99]}))
+            net.receive(1,'out',packet(48,131,{'chatIds':[42]}))
+            net.receive(1,'in',packet(48,131,{'chat':{'id':42,'lastMessage':dict(row,status='REMOVED')}}))
+        if variant=='duplicate_reply':
+            net.receive(1,'in',packet(48,2,{'chat':{'id':42,'lastMessage':row}}))
+    net.receive(1,'out',packet(49,5,{'chatId':42,'from':row['time']}))
+    net.receive(1,'in',packet(49,5,{'messages':[old,row]}))
+    if variant=='push':net.receive(1,'in',packet(128,6,{'chatId':42}))
+    if variant=='disconnected':net.closed.add(1)
+    assert observer.live_end(net) is accepted
+    assert (observer.finish_observation(net) is None) is accepted
+    diagnostics=observer.network_details(net)
+    assert diagnostics['upper_live_witness']==int(accepted)
+    assert diagnostics['upper_login_end_delta_ms']==-200000
+    record=_result_record(RefreshResult('error',None,source_details=diagnostics))
+    assert record['source_details']==diagnostics
+
+
+@pytest.mark.parametrize(('request_chat', 'response_chat', 'reason'), [
+    (41, 41, 'network_no_history_pages'),
+    (42, 41, 'network_response_chat_mismatch'),
+])
+def test_network_history_needs_configured_chat_id(request_chat, response_chat, reason):
+    net = observer.PassiveFrames(42, start_ms=1000, end_ms=2000)
+    net.active = True  # The visible heading and history area matched.
+    row = dict(id=12, time=1500, sender=7, text='fixture', attaches=[])
+    net.receive(1, 'out', packet(49, 5, {'chatId': request_chat, 'from': 2001}))
+    net.receive(1, 'in', packet(49, 5, {'chatId': response_chat, 'messages': [row]}))
+    assert not net.pages
+    assert observer.finish_observation(net) == reason
+
+
+def test_browser_primary_error_survives_cleanup_exception():
+    class Context:
+        def close(self):
+            raise OSError('private closure details')
+    def run(_):
+        raise TimeoutError('private original details')
+    _,reason,_,issues,_=observer.close_context(observer.PassiveFrames(42),Context(),run)
+    assert reason=='network_browser_interrupted'
+    from max_logistics_collector.network_read.source import network_failure
+    error=network_failure(reason,issues.primary,issues.cleanup)
+    data=exception_record(error)
+    assert data['type']=='TimeoutError'
+    assert data['secondary_diagnostic_errors'][0]['type']=='OSError'
+    assert 'private' not in str(data)
+
+
+
+
+
+def test_load_network_source_validates_paths_before_browser_start(monkeypatch,tmp_path):
+    import json
+    from max_logistics_collector import history_probe
+    from max_logistics_collector.refresh_sources import load_source
+    from max_logistics_collector.network_read.source import NetworkSource
+    monkeypatch.setattr(history_probe,'workspace_path',lambda path:path)
+    (tmp_path/'refresh-source.json').write_text(json.dumps({'format':1,'kind':'max_network','chat_id':'42',
+        'browser_workspace':str(tmp_path),'runtime':str(tmp_path)}),encoding='utf8')
+    assert isinstance(load_source(tmp_path),NetworkSource)
+    original = tmp_path/'refresh-source.json'
+    value = json.loads(original.read_bytes())
+    value['runtime'] = str(tmp_path/'absent-old-installation')
+    original.write_text(json.dumps(value), encoding='utf8')
+    before = original.read_bytes()
+    assert load_source(tmp_path, program_runtime=tmp_path).runtime == tmp_path
+    assert original.read_bytes() == before
+
+
+def test_network_identity_is_compared_before_filter_and_against_current_history(tmp_path):
+    from datetime import timedelta
+    from threading import Event
+    from types import SimpleNamespace
+    from max_logistics_collector.network_read.observer import Message, token
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+
+    timestamp = int((PERIOD.requested_from + timedelta(minutes=1)).timestamp() * 1000)
+    boundary = int(PERIOD.requested_from.timestamp() * 1000)
+    def message(mid, time, text):
+        return Message(mid, time, text, 11, 'none', None, (), 'not_reviewed')
+
+    pages = [[message(1, timestamp, 'Старый текст'), message(2, boundary - 1, 'Спорная дата')],
+             [message(2, boundary, 'Спорная дата'), message(3, timestamp, 'Новый текст')]]
+    source = PassiveSource(tmp_path, '1', lambda *_: (pages, None, 1), selectable=True)
+    def lookup(key):
+        if key.source_message_id == token(1):
+            return SimpleNamespace(current_version=SimpleNamespace(
+                availability='present', text='Действующий текст', message_time_value=None))
+
+    with source.open_with_history(PERIOD, Event(), lambda _: None, lookup) as batches:
+        only = next(batches).observations[0]
+        assert only.key.source_message_id == token(3)
+        with pytest.raises(RuntimeError, match='network_version_conflict'):
+            next(batches)
+    assert source.details['quarantined'] == 2
+
+
+def test_network_cutoff_uses_milliseconds_before_truncating_store_time(tmp_path):
+    from threading import Event
+    from max_logistics_collector.network_read.observer import Message, token
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+    from max_logistics_collector.storage import RequestedPeriod
+
+    end = PERIOD.requested_from.replace(second=25, microsecond=500000)
+    period = RequestedPeriod(PERIOD.requested_from, end)
+    boundary = int(end.timestamp() * 1000)
+    messages = [Message(i, boundary + delta, str(i), 11, 'none', None, (), 'not_reviewed')
+                for i, delta in enumerate((-1, 0, 1, 22500), 1)]
+    source = PassiveSource(tmp_path, '1', lambda *_: ([messages], None, 1), selectable=True)
+    with source.open_with_history(period, Event(), lambda _: None, lambda _: None) as stream:
+        batch, = list(stream)
+    saved, = batch.observations
+    assert saved.key.source_message_id == token(1)
+    assert saved.message_time.precision == 'minute'
+    assert not batch.checked
+
+
+def test_network_metadata_for_message_absent_after_restore_cannot_block_it(tmp_path):
+    import hashlib
+    import json
+    from threading import Event
+    from max_logistics_collector.network_read.observer import Message, token
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+
+    timestamp = int(PERIOD.requested_from.timestamp() * 1000)
+    key = token(1)
+    meta = tmp_path/'passive-network-private.json'
+    meta.write_text(json.dumps({key: {'text_sha256': hashlib.sha256(b'old').hexdigest(),
+                                     'time_ms': timestamp, 'sender': 11}}), encoding='utf8')
+    message = Message(1, timestamp, 'new', 11, 'none', None, (), 'not_reviewed')
+    source = PassiveSource(tmp_path, '1', lambda *_: ([[message]], None, 1), selectable=True)
+    with source.open_with_history(PERIOD, Event(), lambda _: None, lambda _: None) as batches:
+        batch, = batches
+    assert batch.observations[0].text.value == 'new'
+    assert source.details['quarantined'] == 0
+
+
+@pytest.mark.parametrize('status', ['REMOVED', 'DELAYED'])
+def test_network_unavailable_rows_are_never_present(status):
+    from max_logistics_collector.network_read.observer import parse
+    with pytest.raises(ValueError, match='network_record_unavailable'):
+        parse(dict(id=1, time=1700000000000, sender=11, text='old', attaches=[], status=status))
+
+
+def test_network_record_conflicting_with_saved_second_is_quarantined(tmp_path):
+    from threading import Event
+    from types import SimpleNamespace
+    from max_logistics_collector.network_read.observer import Message
+    from max_logistics_collector.network_read.source import PassiveSource, PERIOD
+
+    old = PERIOD.requested_from.replace(second=45)
+    stamp = int(old.replace(second=20).timestamp() * 1000)
+    row = Message(1, stamp, 'same', 11, 'none', None, (), 'not_reviewed')
+    current = SimpleNamespace(availability='present', text='same', message_time_zone='+03:00',
+                              message_time_value=old.isoformat(timespec='seconds')[:19])
+    source = PassiveSource(tmp_path, '1', lambda *_: ([[row]], None, 0), selectable=True)
+    with source.open_with_history(PERIOD, Event(), lambda _: None,
+                                  lambda _: SimpleNamespace(current_version=current)) as batches:
+        with pytest.raises(RuntimeError, match='network_version_conflict'):
+            next(batches)

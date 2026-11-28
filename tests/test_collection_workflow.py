@@ -339,9 +339,18 @@ def test_initial_marker_publish_failure_preserves_no_false_marker(registered,mon
 
 
 def test_long_control_receipts_keep_two_verified_backups(tmp_path, monkeypatch):
-    profile = tmp_path / ('p' * (136 - len(str(tmp_path)) - 1))
-    assert len(str(profile)) == 136
-    source = tmp_path / 'source.sqlite3'
+    from tempfile import gettempdir, mkdtemp
+
+    base = tmp_path
+    target_length = 136
+    if len(str(base)) + 1 >= target_length:
+        base = Path(mkdtemp(prefix='mlc-b5-', dir=gettempdir()))
+    padding = target_length - len(str(base)) - 1
+    if padding < 1:
+        pytest.fail('Cannot prepare the 136-character B5 profile. Set TMP or TEMP to a shorter test directory.')
+    profile = base / ('p' * padding)
+    assert len(str(profile)) == target_length
+    source = base / 'source.sqlite3'
     with open_store(source, create=True):
         pass
     registration = managed.bootstrap_store(source, profile_dir=profile)

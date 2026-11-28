@@ -30,6 +30,8 @@ def collect_support_attempts():
 
 
 def outcome(error):
+    from .diagnostic_file import has_diagnostic_failure, original_error
+    error = original_error(error)
     # UI retries wrap the useful static parser code; keep it across IPC instead
     # of reporting only UIExhausted. Never forward arbitrary exception text.
     if type(error).__name__=='UIExhausted' and getattr(error,'cause',None) is not None:
@@ -41,7 +43,8 @@ def outcome(error):
     auth=kind in ('AuthRequired','UIAuthenticationRequired') or text.startswith('manual_auth_required')
     if kind=='Error' and "Executable doesn't exist at" in text:
         return dict(auth=False,retryable=False,code='browser_executable_missing')
-    retryable=(kind in ('TimeoutError','TargetClosedError') or text=='history_traversal_progress_unconfirmed') and not auth
+    retryable=((kind in ('TimeoutError','TargetClosedError') or text=='history_traversal_progress_unconfirmed')
+               and not auth and not has_diagnostic_failure(error))
     # Only static contract codes cross IPC; never Playwright's raw error text.
     codes={'copy_native_input_state_unconfirmed','native_input_completion_unconfirmed','native_input_evidence_unavailable','time_limit','scroll_limit','copy_limit','unique_limit','unknown_card',
         'history_item_gap','window_overlap_missing','window_overlap_changed','window_overlap_reordered',
@@ -52,7 +55,9 @@ def outcome(error):
         'history_traversal_progress_unconfirmed','target_chat_lost','identity_card_not_visible','card_read_target_unconfirmed',
         'unsupported_quote_structure','unsupported_media_structure','unsupported_meta_structure',
         'unsupported_reactions_structure','unsupported_attachment_structure','unrecognized_body_child'}
-    return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else text if text in codes else kind)
+    from .support_details import chat_stop_code
+    code = chat_stop_code(error) or (text if text in codes else kind)
+    return dict(auth=auth,retryable=retryable,code='authorization_required' if auth else code)
 
 
 def exception_scope(trace):
@@ -220,7 +225,15 @@ def _browser_batches(settings,period,cancel,deadline,trace,checkpoint):
                 if result['auth']:
                     trace.emit('point','state','authorization_required',state=dict(auth_detected=True))
                 else:
-                    diag.failure('refresh_worker',error,page if 'page' in locals() else None)
+                    try:
+                        diag.failure('refresh_worker',error,page if 'page' in locals() else None)
+                    except Exception as diagnostic_error:
+                        from .diagnostic_file import remember_diagnostic_failure
+                        remember_diagnostic_failure(error, diagnostic_error)
+                        result=outcome(error)
+                        trace.emit('point','outcome',result['code'],
+                                   state=dict(auth_detected=False,retryable=result['retryable']),
+                                   exception=exception_record(error))
                 raise
             finally:
                 with trace.span('phase','browser_close'):context.close()
@@ -241,7 +254,10 @@ def _worker(settings,period,cancel,deadline,go,ready,buffer,length,crc,channel,c
             if cancel.wait(.02):raise RefreshCancelled()
             if time.monotonic()>=deadline:raise TimeoutError('refresh_deadline')
     try:
-        if not go.wait(max(0,deadline-time.monotonic())):return
+        while not go.is_set():
+            remaining=deadline-time.monotonic()
+            if remaining<=0 or cancel.wait(min(.02,remaining)):return
+        if cancel.is_set():return
         checked=[]
         if settings.get('_fault_worker'):
             # Private test seam, never loaded from a user source JSON.
@@ -266,7 +282,7 @@ def supervised_open(source,period,cancel,progress):
     from .diagnostic_trace import Channel,Collector
     from .diagnostic_result_io import get,ResultIO
     from .refresh_diagnostic import _job
-    from ctypes import wintypes as w
+    from ctypes import WinError, get_last_error, wintypes as w
     from .private_files import private_directory
     from uuid import uuid4
     from .history_probe import workspace_path,load_probe_config
@@ -319,13 +335,19 @@ def supervised_open(source,period,cancel,progress):
             initial_generation=counter.generation
             committed_observations=0
             supervisor_error=None
+            admission_failure=None
+            admitted=False
             worker_error=None
             worker_reason=None
             known_outcome=None
             try:
                 process.start()
                 if not k.AssignProcessToJobObject(job,w.HANDLE(process.sentinel)):
-                    raise OSError('browser_worker_job_admission_failed')
+                    native_error=WinError(get_last_error())
+                    reason='browser_worker_job_admission_failed'
+                    admission_failure=OSError(reason)
+                    raise admission_failure from native_error
+                admitted=True
                 if cancel.is_set():raise RefreshCancelled()
                 go.set()
                 while True:
@@ -403,19 +425,28 @@ def supervised_open(source,period,cancel,progress):
                 raise
             finally:
                 collector.poll()
-                if cancel.is_set():reason='cancelled'
+                if cancel.is_set() and admission_failure is None:reason='cancelled'
                 outcome_event=known_outcome or collector.outcome or collector.capture_outcome
                 if not outcome_event or outcome_event['name'] != reason:
                     outcome_event=None
-                phase=_attempt_phase(collector, outcome_event)
+                phase='supervisor_admission' if admission_failure else _attempt_phase(collector, outcome_event)
                 stop.set();ready.clear()
                 try:
-                    if process.pid is not None:
-                        process.join(.2)
-                        # Only this newborn worker and its descendants belong to job.
-                        if process.is_alive():k.TerminateJobObject(job,1)
-                finally:k.CloseHandle(job)
-                if process.pid is not None:process.join(2)
+                    try:
+                        if process.pid is not None:
+                            if admitted:
+                                process.join(.2)
+                                if process.is_alive():k.TerminateJobObject(job,1)
+                            elif process.is_alive():
+                                # The worker is waiting for go and is outside this Job.
+                                process.terminate()
+                    finally:
+                        try:k.CloseHandle(job)
+                        finally:
+                            if process.pid is not None:process.join(2)
+                except Exception as error:
+                    if admission_failure is None:raise
+                    admission_failure.add_note('worker_cleanup_failed: '+type(error).__name__)
                 collector.poll()
                 attempts=support_attempts.get()
                 attempt_record=None
@@ -433,15 +464,24 @@ def supervised_open(source,period,cancel,progress):
                 base=dict(reason=reason,worker_exitcode=process.exitcode,
                     worker_reaped=process.pid is None or not process.is_alive(),checkpoint=checkpoint,failures=counter.failures,
                     telemetry=collector.summary())
+                if admission_failure:
+                    base['admission_winerror']=native_error.winerror
                 try:
-                    persisted=io.finish(base,'browser_attempt_diagnostics',dict(events=list(collector.events)),2,None)
-                finally:io.close()
+                    try:
+                        persisted=io.finish(base,'browser_attempt_diagnostics',dict(events=list(collector.events)),2,None)
+                    finally:io.close()
+                except Exception as error:
+                    if admission_failure is None:raise
+                    admission_failure.add_note('worker_diagnostics_failed: '+type(error).__name__)
+                    persisted=None
+                source.diagnostics_saved=persisted is not None
                 if persisted is None:
-                    source.diagnostics_saved=False
                     source.notice='Не удалось подтвердить сохранение диагностики. Прочитанные сообщения сохранены; обновление остановлено.'
-                    raise RuntimeError('refresh_diagnostics_unconfirmed')
-                source.diagnostics_saved=True
-                if process.is_alive():raise RuntimeError('browser_worker_not_reaped')
+                    if admission_failure is None:raise RuntimeError('refresh_diagnostics_unconfirmed')
+                    admission_failure.add_note('refresh_diagnostics_unconfirmed')
+                if process.is_alive():
+                    if admission_failure is None:raise RuntimeError('browser_worker_not_reaped')
+                    admission_failure.add_note('browser_worker_not_reaped')
             if done is not None:
                 source.stop_reason=None
                 yield Batch(checked=tuple((datetime.fromisoformat(a),datetime.fromisoformat(b)) for a,b in done['checked']));return

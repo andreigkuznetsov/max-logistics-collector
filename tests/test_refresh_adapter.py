@@ -56,7 +56,8 @@ def test_existing_adapter_budget_observes_cancel_without_browser_action(page):
 
 @pytest.mark.parametrize('failure',[None,PermissionError('synthetic expired auth'),ConnectionError('synthetic unavailable')])
 def test_max_wrapper_uses_configured_existing_profile_closes_and_never_proves_coverage(tmp_path,monkeypatch,failure):
-    from max_logistics_collector import history_probe,max_browser,refresh_sources
+    from max_logistics_collector import history_probe, max_browser, refresh_diagnostic
+    from max_logistics_collector.refresh_sources import Batch
     from max_logistics_collector.private_files import private_directory
     root=tmp_path/'explicit-browser';private_directory(root,exclusive=True);private_directory(root/'reports',exclusive=True)
     monkeypatch.setattr(history_probe,'workspace_path',lambda p:p)
@@ -71,14 +72,19 @@ def test_max_wrapper_uses_configured_existing_profile_closes_and_never_proves_co
     class Adapter:
         def preflight(self):
             if failure:raise failure
-        def read_pass(self,number):assert number==1;return iter(())
-    monkeypatch.setattr(refresh_sources,'make_max_adapter',lambda *a,**k:Adapter())
+
+    monkeypatch.setattr(refresh_diagnostic, 'wait_for_history', lambda *a, **kw: None)
+    monkeypatch.setattr(refresh_diagnostic, 'select_chat', lambda *a, **kw: None)
+    monkeypatch.setattr(refresh_diagnostic, 'bounded_adapter', lambda *a, **kw: Adapter())
+    monkeypatch.setattr(refresh_diagnostic, 'read_existing',
+                        lambda *a, **kw: iter((Batch(errors=('Интервал не подтверждён.',)),)))
+    monkeypatch.setattr(MaxSource, 'open', lambda *a, **kw: pytest.fail('Inline browser fixture cannot start a worker'))
     monkeypatch.setattr('max_logistics_collector.private_diagnostics.PrivateDiagnostics.failure',lambda *a,**k:None)
     source=MaxSource(dict(chat_id=SCOPE.chat_id,browser_workspace=str(root)))
     if failure:
         with pytest.raises(type(failure)):
-            with source.open(P,Event(),lambda e:None) as batches:list(batches)
+            with source.open_in_process(P,Event(),lambda e:None) as batches:list(batches)
     else:
-        with source.open(P,Event(),lambda e:None) as batches:values=list(batches)
+        with source.open_in_process(P,Event(),lambda e:None) as batches:values=list(batches)
         assert values[-1].errors and not any(b.checked for b in values)
     assert called==[('open',root/'browser-profile'),('close',root/'browser-profile')]

@@ -282,3 +282,92 @@ def test_quoted_image_preview_is_not_own_body_or_author(page,variant):
         else:
             with pytest.raises(UIFieldUnavailable,match='unsupported_quote_structure'):own_reading(node)
     finally:node.dispose()
+
+
+@pytest.mark.parametrize('case,expected',[
+    ('pending','1411MOITJM2 own'), ('quote-only-number','Own without flight'),
+    ('loaded','1411MOITJM2 own'), ('hidden',None), ('empty',None),
+    ('absent',None), ('multiple',None), ('unknown-loading',None),
+])
+def test_forward_preview_readiness_preserves_own_text(page,case,expected):
+    from datetime import date
+    from max_logistics_collector.flight_candidates import parse_candidates
+    page.set_content('<div class="messageWrapper"><div class="bubble"><div class="bubbleContent"></div></div></div>')
+    mount_body(page,'.bubbleContent',FORWARD_FIXTURE,wrapped=True)
+    page.locator('.forward .name .text').evaluate("n=>n.textContent='1311GOJMOI9'")
+    page.locator('.link .image-placeholder').evaluate("""(n,variant)=>{
+        if(variant!=='loaded')n.replaceChildren();
+        if(variant==='multiple')n.after(n.cloneNode());
+        if(variant==='unknown-loading')n.append(document.createElement('canvas'));
+    }""",case)
+    own=page.locator('.bubbleContent > .text')
+    own.evaluate("""(n,variant)=>{
+        n.textContent=variant==='quote-only-number'?'Own without flight':'1411MOITJM2 own';
+        if(variant==='hidden')n.style.display='none';
+        if(variant==='empty'){n.style.display='block';n.style.minHeight='20px';n.textContent=' ';}
+        if(variant==='absent')n.remove();
+    }""",case)
+    node=page.locator('.messageWrapper').element_handle()
+    try:
+        if expected is None:
+            with pytest.raises(UIFieldUnavailable):
+                own_reading(node)
+        else:
+            text,_=own_reading(node)
+            assert text==expected
+            numbers=[c.raw for c in parse_candidates(text,date(2026,11,13))]
+            assert numbers==(['1411MOITJM2'] if case!='quote-only-number' else [])
+    finally:
+        node.dispose()
+
+
+@pytest.mark.parametrize('mode',['image','text','replacement','detached'])
+def test_forward_preview_after_copy_keeps_original_identity_guard(page,tmp_path,mode):
+    from dataclasses import asdict
+    from max_logistics_collector.observed_history import read_observed
+    from max_logistics_collector.storage import MessageKey
+    from max_logistics_collector.ui_recovery import UIUnsafe
+    from tests.test_partial_card_reading import reader
+
+    adapter,budget=reader(page,tmp_path,())
+    target='GROUP-B1'
+    body=f'[data-id="{target}"] .bubbleContent'
+    meta=page.locator(body+' > .meta').evaluate('n=>n.outerHTML')
+    mount_body(page,body,FORWARD_FIXTURE,wrapped=True)
+    page.locator(body+' > .meta').evaluate('(n,meta)=>n.outerHTML=meta',meta)
+    preview=page.locator(f'[data-id="{target}"] .link .image-placeholder')
+    preview.locator('img').evaluate('n=>n.remove()')
+    if mode=='image':
+        preview.evaluate("n=>{const card=n.closest('.messageWrapper');card.dataset.fixtureKey=card.dataset.id;card.removeAttribute('data-id')}")
+    copy_calls=[];rescans=[]
+    adapter._event=lambda stage,**kw:rescans.append(kw['reason']) if stage=='read_window_rescan' else None
+    def copy(node):
+        original=node.get_attribute('data-id') or node.get_attribute('data-fixture-key')
+        copy_calls.append(original)
+        if original==target and copy_calls.count(target)==1:
+            node.evaluate("""(n,mode)=>{
+                if(mode==='detached'){n.remove();return;}
+                if(mode==='replacement'){n.dataset.id='FRESH-REUSED-NODE';return;}
+                if(mode==='text'){n.querySelector('.bubbleContent > .text').textContent='Own changed';return;}
+                const image=document.createElement('img');
+                image.className='img';image.src='data:,fixture';
+                n.querySelector('.link .image-placeholder').append(image);
+            }""",mode)
+            return MessageKey(source_message_id='DISCARDED-READ',**asdict(adapter.scope))
+        return MessageKey(source_message_id=original,**asdict(adapter.scope))
+    adapter._copy_key=copy
+    batches=[]
+    if mode=='detached':
+        with pytest.raises(UIUnsafe,match='card_read_target_unconfirmed'):
+            for batch in read_observed(adapter,budget):batches.append(batch)
+        assert not any(b.checked or b.checkpoint for b in batches)
+    else:
+        batches=list(read_observed(adapter,budget))
+        assert rescans==['copy_link_reading_changed']
+        actual='FRESH-REUSED-NODE' if mode=='replacement' else target
+        observed=[o for b in batches for o in b.observations if o.key.source_message_id==actual]
+        assert len(observed)==1
+        assert observed[0].text.value==('Own changed' if mode=='text' else 'SYNTHETICSYNTHETIC')
+    keys=[o.key.source_message_id for b in batches for o in b.observations]
+    assert len(keys)==len(set(keys)) and 'DISCARDED-READ' not in keys
+    assert not any('DISCARDED-READ' in str(b.checkpoint) for b in batches)
