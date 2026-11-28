@@ -121,6 +121,45 @@ def test_ui_mutual_exclusion_and_profile_forwarding(tmp_path,monkeypatch):
         w.close();d.close();app.processEvents()
 
 
+@pytest.mark.parametrize('configured', [False, True])
+def test_synthetic_only_cannot_acquire_live_source_or_login(tmp_path, monkeypatch, configured):
+    from PySide6.QtWidgets import QApplication
+    from max_logistics_collector import offline_desktop
+    from max_logistics_collector.refresh_sources import SyntheticSource
+    from tests.statistics_exclusion_fixture import prepare_workspace
+
+    app = QApplication.instance() or QApplication([])
+    workspace = prepare_workspace(tmp_path / 'saved')
+    config = workspace / 'refresh-source.json'
+    if configured:
+        config.write_text(json.dumps(dict(format=1, kind='synthetic', chat_id='fixture', messages=[])),
+                          encoding='utf8')
+    calls = []
+    real_make_window = offline_desktop.make_window
+
+    def after_startup(*args, **kwargs):
+        config.write_text(json.dumps(dict(format=1, kind='max', chat_id='fixture',
+                                          browser_workspace=str(tmp_path / 'unused-profile'))),
+                          encoding='utf8')
+        window = real_make_window(*args, **kwargs)
+        if configured:
+            assert isinstance(window.refresh_source, SyntheticSource)
+        else:
+            assert window.refresh_source is None
+        assert not window.can_login()
+        window.open_login(window)
+        return window
+
+    monkeypatch.setattr(offline_desktop, 'make_window', after_startup)
+    monkeypatch.setattr(login, 'login_settings', lambda workspace: (tmp_path, {}, None))
+    monkeypatch.setattr(login, 'login_dialog', lambda *args: calls.append(args))
+    monkeypatch.setattr(QApplication, 'exec', lambda self: 0)
+    assert offline_desktop.main(['--workspace', str(workspace), '--edit-flights',
+                                 '--synthetic-refresh-only']) == 0
+    assert calls == []
+    app.processEvents()
+
+
 def test_login_dialog_shows_errors_and_never_closes_with_active_worker(monkeypatch):
     from PySide6.QtWidgets import QApplication,QLabel,QPushButton
     app=QApplication.instance() or QApplication([])
