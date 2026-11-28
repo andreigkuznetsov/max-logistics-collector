@@ -99,6 +99,70 @@ def test_user_dates_error_and_today_cutoff_are_recomputed_at_click(tmp_path):
     d.close();app.processEvents()
 
 
+@pytest.mark.parametrize('cleanup_fails', [False, True])
+def test_window_keeps_stale_rows_read_only_when_reopen_digest_changes(tmp_path, monkeypatch, cleanup_fails):
+    from dataclasses import replace
+    from max_logistics_collector import correction_dialog, offline_desktop as desktop
+    from max_logistics_collector.flight_corrections import CorrectionSession
+    from max_logistics_collector.message_refresh import RefreshResult
+    from tests.statistics_exclusion_fixture import prepare_workspace as sample
+
+    app = QApplication.instance() or QApplication([])
+    workspace = sample(tmp_path / 'saved')
+    controller = CorrectionSession(workspace, ui_offset='+03:00')
+    window = desktop.make_window(controller.projection(), controller)
+    dialog = request_dialog(window, (), None)
+    original_close = CorrectionSession.close
+    close_failures = []
+
+    def close(candidate):
+        original_close(candidate)
+        if cleanup_fails and candidate is not controller and not close_failures:
+            from max_logistics_collector.managed import ManagedCleanupError
+            close_failures.append(True)
+            raise ManagedCleanupError('Synthetic cleanup failure')
+
+    monkeypatch.setattr(CorrectionSession, 'close', close)
+    original_read = desktop.read_saved
+    monkeypatch.setattr(desktop, 'read_saved', lambda *args: replace(original_read(*args), sha256='0'*64))
+    original_finish = dialog.finish
+    statuses = []
+
+    def finish(*args, **kwargs):
+        statuses.append(kwargs.get('safe', True))
+        return original_finish(*args, **kwargs)
+
+    dialog.finish = finish
+    opened = []
+    monkeypatch.setattr(correction_dialog, 'make_dialog', lambda *a, **kw: opened.append(a))
+    window.launch_refresh(lambda *args: RefreshResult('success', None), dialog=dialog)
+    deadline = time.monotonic() + 30
+    while not statuses and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.005)
+    assert statuses == [False]
+    assert not window.refresh_busy
+    assert bool(close_failures) is cleanup_fails
+    assert ('Завершение работы с хранилищем не подтверждено' in window.freshness_label.text()) is cleanup_fails
+    window.tabs.setCurrentIndex(1)
+    assert window.tables[1].rowCount()
+    window.tables[1].selectRow(0)
+    assert not window.correct_button.isEnabled()
+    assert not window.add_terminal_button.isEnabled()
+    assert not window.export_button.isEnabled()
+    assert not window.refresh_button.isEnabled()
+    window.open_decision(False)
+    window.open_exclusion(False)
+    window.add_unknown_terminal()
+    assert opened == []
+    assert window._reopened_controller is None
+    with CorrectionSession(workspace, ui_offset='+03:00') as fresh:
+        assert not fresh.closed
+    dialog.reject()
+    window.close()
+    app.processEvents()
+
+
 def test_window_prepares_verified_saved_view_off_gui_thread_and_reuses_it(tmp_path,monkeypatch):
     from threading import get_ident
     import max_logistics_collector.offline_desktop as desktop
