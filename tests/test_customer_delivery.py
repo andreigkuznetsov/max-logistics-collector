@@ -113,4 +113,43 @@ def test_import_rejects_unsupported_zip_version_as_invalid_archive(tmp_path):
     assert not (client / 'current.json').exists()
 
 
+def test_import_rejects_archive_changed_after_initial_sha(tmp_path, monkeypatch):
+    import os
+    import pytest
+    from max_logistics_collector import desktop_workspace
+
+    if os.name != 'nt':
+        pytest.skip('Windows private storage')
+
+    archive = tmp_path / 'history.zip'
+    def fixture(tag):
+        memory = io.BytesIO()
+        files = {name: tag for name in delivery.REQUIRED}
+        entries = {name: dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+                   for name, data in files.items()}
+        with zipfile.ZipFile(memory, 'w') as handle:
+            handle.writestr('MANIFEST.json', json.dumps(dict(format=1, kind='max-portable-history', files=entries)))
+            for name, data in files.items():
+                handle.writestr(name, data)
+        return memory.getvalue()
+
+    archive.write_bytes(fixture(b'a'))
+    archive.with_suffix('.zip.sha256').write_text(delivery.digest(archive), encoding='utf8')
+    original_check = delivery.checked_archive_digest
+
+    def mutate_after_check(*args, **kwargs):
+        expected = original_check(*args, **kwargs)
+        archive.write_bytes(fixture(b'b'))
+        return expected
+
+    monkeypatch.setattr(delivery, 'checked_archive_digest', mutate_after_check)
+    monkeypatch.setattr(desktop_workspace, 'create_copy', lambda *args: pytest.fail('Changed archive reached activation'))
+    client = tmp_path / 'client'
+    with pytest.raises(delivery.HistoryImportError) as error:
+        delivery.restore_history(archive, client, client / 'temporary')
+    assert error.value.code == 'checksum_mismatch'
+    assert not (client / 'current.json').exists()
+    assert not (client / 'stores').exists()
+
+
 if __name__=='__main__':unittest.main()
