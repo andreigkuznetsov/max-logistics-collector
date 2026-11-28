@@ -99,7 +99,8 @@ def test_user_dates_error_and_today_cutoff_are_recomputed_at_click(tmp_path):
     d.close();app.processEvents()
 
 
-def test_window_keeps_stale_rows_read_only_when_reopen_digest_changes(tmp_path, monkeypatch):
+@pytest.mark.parametrize('cleanup_fails', [False, True])
+def test_window_keeps_stale_rows_read_only_when_reopen_digest_changes(tmp_path, monkeypatch, cleanup_fails):
     from dataclasses import replace
     from max_logistics_collector import correction_dialog, offline_desktop as desktop
     from max_logistics_collector.flight_corrections import CorrectionSession
@@ -111,6 +112,17 @@ def test_window_keeps_stale_rows_read_only_when_reopen_digest_changes(tmp_path, 
     controller = CorrectionSession(workspace, ui_offset='+03:00')
     window = desktop.make_window(controller.projection(), controller)
     dialog = request_dialog(window, (), None)
+    original_close = CorrectionSession.close
+    close_failures = []
+
+    def close(candidate):
+        original_close(candidate)
+        if cleanup_fails and candidate is not controller and not close_failures:
+            from max_logistics_collector.managed import ManagedCleanupError
+            close_failures.append(True)
+            raise ManagedCleanupError('Synthetic cleanup failure')
+
+    monkeypatch.setattr(CorrectionSession, 'close', close)
     original_read = desktop.read_saved
     monkeypatch.setattr(desktop, 'read_saved', lambda *args: replace(original_read(*args), sha256='0'*64))
     original_finish = dialog.finish
@@ -129,6 +141,9 @@ def test_window_keeps_stale_rows_read_only_when_reopen_digest_changes(tmp_path, 
         app.processEvents()
         time.sleep(.005)
     assert statuses == [False]
+    assert not window.refresh_busy
+    assert bool(close_failures) is cleanup_fails
+    assert ('Завершение работы с хранилищем не подтверждено' in window.freshness_label.text()) is cleanup_fails
     window.tabs.setCurrentIndex(1)
     assert window.tables[1].rowCount()
     window.tables[1].selectRow(0)

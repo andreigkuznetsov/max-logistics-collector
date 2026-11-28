@@ -603,12 +603,17 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 except Exception:
                     controller=previous
                     self._reopened_controller=None
-                    if candidate is not None:candidate.close()
                     self.refresh_busy=False
                     for button in (self.refresh_button,self.export_button,self.catalog_button):button.setEnabled(False)
                     self.update_actions()
+                    message='Не удалось безопасно открыть сохранённый результат.'
+                    if candidate is not None:
+                        try:
+                            candidate.close()
+                        except Exception:
+                            message+=' Завершение работы с хранилищем не подтверждено.'
                     self.freshness_label.setStyleSheet('color:#b42318')
-                    self.freshness_label.setText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Автоматического повтора нет.')
+                    self.freshness_label.setText(message+' Закройте окно и проверьте хранилище. Автоматического повтора нет.')
                     dialog.finish(result,(),dict(state='unknown'),safe=False)
             start_job(self,operation_with_view,complete,dialog=dialog)
 
