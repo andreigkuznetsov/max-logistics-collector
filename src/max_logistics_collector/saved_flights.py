@@ -19,22 +19,62 @@ EVIDENCE_GAP = r'(?:[/\\_.:-]|[ \t](?![ \t]*'+DATE_START+r'))*'
 NEXT_CANDIDATE = re.compile(r'[0-9]{4,8}[ \t]*(?=['+LETTERS+r'])'
                            + r'(?=(?:['+LETTERS+r'0-9]'+EVIDENCE_GAP+r'){5})')
 
+TERMINAL_CODE = r'(?:[A-Z]{3}|[A-Z][0-9]{2})'
+URL_TOKEN = re.compile(r'\b(?:https?://|www\.)[^\s<>"«»]+', re.IGNORECASE)
+DOTTED_DATE_ROUTE = re.compile(
+    r'(?<![\w./\\:-])(?P<day>[0-9]{2})\.(?P<month>[0-9]{2})'
+    r'(?P<departure>'+TERMINAL_CODE+r')(?P<arrival>'+TERMINAL_CODE+r')'
+    r'(?P<sequence>[0-9]*)(?![\w/\\]|[.:-]\w)')
+ROUTE_WITHOUT_DATE = re.compile(
+    r'(?<![^\s(\[«",;!?])(?P<departure>'+TERMINAL_CODE+r')(?P<arrival>'+TERMINAL_CODE+r')[0-9]+'
+    r'(?![\w/\\]|[.:-]\w)(?:[ \t]+(?P<separate_date>[0-9]{2}\.[0-9]{2})(?![\w/\\]|[.:-][0-9]))?')
 
-def candidate_fragments(text):
+
+ROUTE_GAP = r'[ \t\u00a0\u202f]*(?:[.\u2013\u2014][ \t\u00a0\u202f]*)?'
+FORMATTED_ROUTE = re.compile(
+    r'(?<![\w./\\:-])[0-9]{4}'+ROUTE_GAP
+    +r'(?P<departure>'+TERMINAL_CODE+r')'+ROUTE_GAP
+    +r'(?P<arrival>'+TERMINAL_CODE+r')[0-9]*'
+    +r'(?:[./\\:_\-\u2013\u2014][0-9]\w*)*(?!\w)')
+UNUSUAL_SEPARATOR = re.compile(r'[.\u00a0\u202f\u2013\u2014]')
+
+
+def _has_catalog_route(match, codes):
+    return match is not None and all(match[name] in codes for name in ('departure', 'arrival'))
+
+
+def candidate_fragments(text, terminal_codes=None):
     """Retain malformed number components without swallowing ordinary prose.
 
     BODY_SHAPE only ends lexical accumulation; it never admits or corrects raw.
     Whitespace plus an alphabetic word after / or - is prose punctuation.
     Numeric/attached continuations and a bare trailing separator stay evidence.
+    With a catalog, also capture bounded two-terminal routes with a dotted or missing prefix.
+    The text-only form is retained for persisted decision evidence.
     """
-    fragments = []
+    formatted = {}
+    if terminal_codes:
+        urls = tuple(m.span() for m in URL_TOKEN.finditer(text))
+        # This catalog-based extension is a projection rule. The text-only
+        # parser still supplies the byte-for-byte evidence for saved decisions.
+        for match in FORMATTED_ROUTE.finditer(text):
+            start, end = match.span()
+            if (UNUSUAL_SEPARATOR.search(match[0]) and _has_catalog_route(match, terminal_codes)
+                    and not any(left <= start < right for left, right in urls)):
+                formatted[start] = end
+
+    fragments = list(formatted.items())
     cursor = 0
     while (match := FRAGMENT.search(text, cursor)) is not None:
+        covered = next((end for start, end in formatted.items() if start <= match.start() < end), None)
+        if covered is not None:
+            cursor = covered
+            continue
         end = match.end()
         while True:
             body = ''.join(c for c in text[match.start('body'):end] if c.isalnum())
             spaced = SPACED_PART.match(text, end)
-            if spaced and not NEXT_CANDIDATE.match(text, spaced.start('word')):
+            if spaced and spaced.start('word') not in formatted and not NEXT_CANDIDATE.match(text, spaced.start('word')):
                 word = spaced['word']
                 if len(body) < 6 or (not BODY_SHAPE.fullmatch(body) and word[0].isdigit()):
                     end = spaced.end()
@@ -42,7 +82,7 @@ def candidate_fragments(text):
             separated = SEPARATED_PART.match(text, end)
             if separated:
                 word = separated['word']
-                if word and NEXT_CANDIDATE.match(text, separated.start('word')):
+                if word and (separated.start('word') in formatted or NEXT_CANDIDATE.match(text, separated.start('word'))):
                     break
                 code_word = word and (CODE_WORD.fullmatch(word) or (len(word) <= 3 and word.isupper()))
                 prose = (word and word.isalpha() and not code_word
@@ -59,15 +99,25 @@ def candidate_fragments(text):
             break
         raw = text[match.start():end]
         if len(re.sub(r'[^'+LETTERS+r'0-9]', '', re.sub(r'^[0-9]+', '', raw))) >= 5:
-            fragments.append(raw)
+            fragments.append((match.start(), end))
         cursor = end
-    return tuple(dict.fromkeys(fragments))
+    if terminal_codes:
+        for pattern in (DOTTED_DATE_ROUTE, ROUTE_WITHOUT_DATE):
+            for match in pattern.finditer(text):
+                if (_has_catalog_route(match, terminal_codes)
+                        and not any(match.start() < end and match.end() > start for start, end in fragments)
+                        and not any(start <= match.start() < end for start, end in urls)):
+                    fragments.append(match.span())
+    return tuple(dict.fromkeys(text[start:end] for start, end in sorted(fragments)))
 
 STRICT = re.compile(r'(?P<day>[0-9]{2})(?P<month>[0-9]{2})(?P<departure>[A-Z]{3}|[A-Z][0-9]{2})(?P<arrival>[A-Z]{3}|[A-Z][0-9]{2})(?P<sequence>[0-9]+)', re.ASCII)
 REASONS = {
     'decision_stale': 'Исходная версия изменилась; исправление требует нового подтверждения',
     'decision_invalid': 'Сохранённое исправление больше не проходит проверку',
     'format': 'Отклонение от строгого формата; исправление ещё не подтверждено',
+    'flight_sequence_missing': 'В номере отсутствует порядковый суффикс; укажите полный номер рейса',
+    'flight_date_missing': 'В номере отсутствует дата рейса; укажите полный номер',
+    'flight_date_separate': 'Дата указана отдельно от номера; подтвердите полный номер рейса',
     'multiple_flights': 'Несколько разных рейсов; требуется выбрать один',
     'catalog_missing': 'Справочник терминалов не загружен',
     'unknown_terminal': 'Код отправления или получения отсутствует в справочнике',
@@ -222,14 +272,37 @@ def classify(records, terminal_codes=None, *, ui_offset=None):
         if version.availability == 'deleted_confirmed':
             skipped['deleted_confirmed'] += 1
             continue
-        fragments = candidate_fragments(version.text or '')
+        fragments = candidate_fragments(version.text or '', codes)
         if not fragments:
             skipped['text_unavailable' if version.text is None else 'no_candidate'] += 1
             continue
         reasons = []
         matches = [STRICT.fullmatch(raw) for raw in fragments]
-        if not all(matches):
-            reasons.append('format')
+        for raw, match in zip(fragments, matches):
+            if match is not None:
+                continue
+            dotted = DOTTED_DATE_ROUTE.fullmatch(raw)
+            if codes and _has_catalog_route(dotted, codes):
+                try:
+                    date(2000, int(dotted['month']), int(dotted['day']))
+                except ValueError:
+                    reasons.append('date_invalid')
+                else:
+                    reasons.append('format' if dotted['sequence'] else 'flight_sequence_missing')
+                continue
+            undated = ROUTE_WITHOUT_DATE.fullmatch(raw)
+            if not codes or not _has_catalog_route(undated, codes):
+                reasons.append('format')
+            elif undated['separate_date'] is None:
+                reasons.append('flight_date_missing')
+            else:
+                day, month = map(int, undated['separate_date'].split('.'))
+                try:
+                    date(2000, month, day)
+                except ValueError:
+                    reasons.append('date_invalid')
+                else:
+                    reasons.append('flight_date_separate')
         # Comparison of spelling variants is not admission or a correction.
         distinct = {re.sub(r'[ \t/\\-]', '', raw).upper() for raw in fragments}
         if len(distinct) > 1:

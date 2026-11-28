@@ -28,7 +28,7 @@ def prepare(rows,period,expand):
     groups=tuple((code,area,count) for (code,area),count in sorted(counts.items(),key=lambda v:(-v[1],v[0][0],v[0][1])))
     table=expand(('Терминал отправления','Регион отправления','Количество нарушений'),[*groups,('Итого',None,len(rows))])
     details=expand(DETAIL,[(r.flight_date,r.route[0].code,region(r.route[0]),r.route[1].code,r.number_text,
-        r.record.current_version.author_name or 'не установлен',r.record.current_version.text,r.link) for r in rows])
+        r.record.effective_author_name or 'не установлен',r.record.current_version.text,r.link) for r in rows])
     if period:span=period
     elif rows:span=(min(r.flight_date for r in rows),max(r.flight_date for r in rows))
     else:span=None

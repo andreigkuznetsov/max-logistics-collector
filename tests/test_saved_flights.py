@@ -262,3 +262,130 @@ def test_punctuation_between_distinct_flights_keeps_both_candidates(separator):
     assert not out.accepted and out.not_included == 0
     assert row.fragments == ('0711GOJMOI1', '0811GOJMOI2')
     assert row.reasons == ('multiple_flights',)
+
+@pytest.mark.parametrize(('text', 'raw', 'reason'), [
+    ('Рейс MOIKRR1 24.11', 'MOIKRR1 24.11', 'flight_date_separate'),
+    ('Качество загрузки MOILED4.', 'MOILED4', 'flight_date_missing'),
+    ('MOIA011', 'MOIA011', 'flight_date_missing'),
+    ('MOILED4 24.11.', 'MOILED4 24.11', 'flight_date_separate'),
+    ('MOILED4 99.99', 'MOILED4 99.99', 'date_invalid'),
+    ('MOILED4 24.11/2026', 'MOILED4', 'flight_date_missing'),
+    ('MOILED4 24.11-2026', 'MOILED4', 'flight_date_missing'),
+])
+def test_known_route_without_prefixed_date_goes_to_manual_review(text, raw, reason):
+    out = classify([record(text)], {*CODES, 'KRR', 'LED'})
+    row, = out.clarification
+    assert not out.accepted and not out.not_included
+    assert row.fragments == (raw,)
+    assert row.reasons == (reason,)
+    assert row.flight_date is None and row.record.current_version.text == text
+
+
+@pytest.mark.parametrize('text', ['Рейс 24.11', 'Заказ 2511', 'MOI1', 'XYZLED4',
+                                  'Проверка _MOILED4', 'https://example.test/MOILED4',
+                                  'https://example.test/?flight=MOILED4', 'MOILED4/5', 'MOILED4-ABC', 'MOILED4.abc'])
+def test_no_undated_candidate_without_a_bounded_catalog_route(text):
+    out = classify([record(text)], {*CODES, 'KRR', 'LED'})
+    assert out.not_included == 1 and not out.clarification
+
+
+@pytest.mark.parametrize(('fragment', 'reason'), [
+    ('MOILED4', 'flight_date_missing'),
+    ('MOIKRR1 24.11', 'flight_date_separate'),
+])
+def test_parenthesized_route_still_requires_clarification(fragment, reason):
+    for prefix in ('', '0711GOJMOI1, '):
+        result = classify([record(prefix + '(' + fragment + ')')], {*CODES, 'KRR', 'LED'})
+        row, = result.clarification
+        assert not result.accepted and not result.not_included
+        assert fragment in row.fragments and reason in row.reasons
+        if prefix:
+            assert 'multiple_flights' in row.reasons
+
+
+@pytest.mark.parametrize('suffix', ['?MOILED4&x=1', 'a;MOILED4', 'a,MOILED4', '(MOILED4)/next'])
+def test_undated_route_inside_url_does_not_hide_independent_flight(suffix):
+    text = '0711GOJMOI1 https://example.test/' + suffix
+    result = classify([record(text)], {*CODES, 'LED'})
+    row, = result.accepted
+    assert not result.clarification
+    assert row.fragments == ('0711GOJMOI1',)
+
+
+def test_undated_route_rules_do_not_read_quote_and_do_not_duplicate_prefixed_token():
+    quoted = record('Спасибо')
+    quoted.reply = {'text': 'Рейс MOIKRR1 24.11'}
+    codes = {*CODES, 'KRR'}
+    assert classify([quoted], codes).not_included == 1
+    out = classify([record('0711 MOIKRR1')], codes)
+    row, = out.clarification
+    assert row.fragments == ('0711 MOIKRR1',) and row.reasons == ('format',)
+    from max_logistics_collector.saved_flights import candidate_fragments
+    assert candidate_fragments('Рейс MOIKRR1 24.11') == ()
+
+
+@pytest.mark.parametrize(('text','fragment','reason'), [
+    ('24.11GOJMOI example', '24.11GOJMOI', 'flight_sequence_missing'),
+    ('24.11GOJMOI1 example', '24.11GOJMOI1', 'format'),
+    ('(24.11GOJMOI).', '24.11GOJMOI', 'flight_sequence_missing'),
+    ('31.11GOJMOI example', '31.11GOJMOI', 'date_invalid'),
+])
+def test_catalog_dotted_attached_date_route_requires_review(text, fragment, reason):
+    out=classify([record(text)], CODES)
+    row,=out.clarification
+    assert not out.accepted and not out.not_included
+    assert row.fragments==(fragment,) and row.reasons==(reason,)
+    assert row.flight_date is None and row.record.current_version.text==text
+    from max_logistics_collector.saved_flights import candidate_fragments
+    assert candidate_fragments(text)==()  # Keep text-only decision evidence unchanged.
+
+
+@pytest.mark.parametrize('text', [
+    '24.11 plain words', '24.11GOJXYZ', '24.11 GOJMOI', '24.11GOJMOIword',
+    '24.11GOJMOI/2', '24.11GOJMOI.2', '24.11GOJMOI-2',
+    'https://example.test/24.11GOJMOI', '124.11GOJMOI', '3.24.11GOJMOI',
+])
+def test_dotted_candidate_requires_exact_bounded_known_route(text):
+    out=classify([record(text)], CODES)
+    assert out.not_included==1 and not out.accepted and not out.clarification
+
+
+@pytest.mark.parametrize('variant', [
+    '0811\u00a0GOJMOI2', '0811\u202fGOJMOI', '0811GOJ.MOI2',
+    '0811GOJ\u2013MOI2', '0811GOJ\u2014MOI',
+])
+def test_formatted_catalog_route_does_not_disappear_or_allow_other_flight(variant):
+    one = classify([record(variant)], CODES)
+    assert not one.accepted and not one.not_included
+    assert one.clarification[0].fragments == (variant,)
+    assert one.clarification[0].reasons == ('format',)
+    both = classify([record('0711GOJMOI1 '+variant)], CODES)
+    assert not both.accepted
+    assert both.clarification[0].fragments == ('0711GOJMOI1', variant)
+    assert 'multiple_flights' in both.clarification[0].reasons
+
+
+@pytest.mark.parametrize(('tail', 'fragment'), [
+    ('0811GOJ.MOI/2', '0811GOJ.MOI/2'),
+    ('0811GOJ.MOI2/3', '0811GOJ.MOI2/3'),
+    ('0811GOJ\u2014MOI2\u2014comment', '0811GOJ\u2014MOI2'),
+    ('- 0811\u00a0GOJMOI2', '0811\u00a0GOJMOI2'),
+])
+def test_compound_separator_keeps_the_two_candidates_distinct(tail, fragment):
+    out = classify([record('0711GOJMOI1 ' + tail)], CODES)
+    assert not out.accepted
+    row, = out.clarification
+    assert row.fragments == ('0711GOJMOI1', fragment)
+    assert 'multiple_flights' in row.reasons
+
+
+@pytest.mark.parametrize('text', ['https://example.test/0811GOJ.MOI2', '0811BLA.DEF2', '0811GOJ.MOIword'])
+def test_formatted_catalog_route_does_not_match_non_route_text(text):
+    out = classify([record(text)], CODES)
+    assert out.not_included == 1
+
+
+def test_dotted_candidate_ignores_quote_text():
+    quoted=record('No own flight')
+    quoted.reply={'text':'24.11GOJMOI'}
+    assert classify([quoted], CODES).not_included==1
