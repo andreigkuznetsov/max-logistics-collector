@@ -160,6 +160,15 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 if mode=='normal' and summarize(run_records(store),source.scope)['frontier'] is None:
                     raise ValueError('initial_boundary_missing')
                 cancelled()
+                reading = None
+                prepare = getattr(source, 'prepare_with_history', None)
+                if prepare is not None:
+                    # Provenance must be accepted before even opening a durable run.
+                    stage='read'
+                    report('Чтение сообщений')
+                    reading = prepare(period, cancel, source_progress, collection.get_message,
+                                      storage_identity=store.storage_identity())
+                    cancelled()
                 stage='backup'
                 report('Создание проверенной резервной копии')
                 target = Path(workspace) / ('before-refresh-' + str(uuid4()) + '.sqlite3')
@@ -173,10 +182,11 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 run_id = collection.start_run(source.scope, 'browser', period,context_reason=initial)
                 stage='read'
                 report('Чтение сообщений')
-                open_with_history = getattr(source, 'open_with_history', None)
-                reading = (open_with_history(period, cancel, source_progress, collection.get_message,
-                                             storage_identity=store.storage_identity())
-                           if open_with_history else source.open(period, cancel, source_progress))
+                if reading is None:
+                    open_with_history = getattr(source, 'open_with_history', None)
+                    reading = (open_with_history(period, cancel, source_progress, collection.get_message,
+                                                 storage_identity=store.storage_identity())
+                               if open_with_history else source.open(period, cancel, source_progress))
                 with reading as batches:
                     for batch in batches:
                         cancelled()
