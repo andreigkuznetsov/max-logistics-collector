@@ -29,12 +29,12 @@ f32c412606099ff47915b3c20a8987f4300923fd. Исходные пять — #156, #1
 авторизация, чтение сообщений и изменения MAX не выполнялись. Процессы
 подтверждённо завершены. Правка изоляции f3d2f2e9a3d3acbb061fe0a3967eec25909a2683 вне main.
 
-Файлы отчётов и контрольные суммы:
+Полные копии независимых отчётов и контрольные суммы исходников:
 
-- AUDIT-READER.md — SHA-256 c073824b125bdaac3df92a98626ec2d6e6bdc7c83aeb13dc889d0a362ddabefc.
-- AUDIT-STORE.md — SHA-256 738b5332d5bac638c507677fc61dd917ceaebb308a5fc2b1b492e5f410806795.
-- AUDIT-DELIVERY.md — SHA-256 4eed14bcfd581f23b695939be5206b2012e634de815d4e15e5b169370d3f2180.
-- AUDIT-FINAL.md — SHA-256 5582b4d40962745507654a449bd1c4d8cbf39c315c2c9550cf64f79e5da12915.
+- [AUDIT-READER.md](audits/main-1081ca8/AUDIT-READER.md) — SHA-256 исходного локального отчёта c073824b125bdaac3df92a98626ec2d6e6bdc7c83aeb13dc889d0a362ddabefc.
+- [AUDIT-STORE.md](audits/main-1081ca8/AUDIT-STORE.md) — SHA-256 исходного локального отчёта 738b5332d5bac638c507677fc61dd917ceaebb308a5fc2b1b492e5f410806795.
+- [AUDIT-DELIVERY.md](audits/main-1081ca8/AUDIT-DELIVERY.md) — SHA-256 исходного локального отчёта 4eed14bcfd581f23b695939be5206b2012e634de815d4e15e5b169370d3f2180.
+- [AUDIT-FINAL.md](audits/main-1081ca8/AUDIT-FINAL.md) — SHA-256 исходного локального отчёта 5582b4d40962745507654a449bd1c4d8cbf39c315c2c9550cf64f79e5da12915.
 
 # Merge PR #156 и завершение досрочного общего аудита — 24.11.2026
 
