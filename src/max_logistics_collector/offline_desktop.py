@@ -6,7 +6,12 @@ from .offline_snapshot import read_saved
 from .desktop_style import CONTROL_STYLE
 
 
-def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None, refresh_source=None):
+def make_window(projection, controller=None, *, directory=None, snapshot_loader=None, ui_offset=None, export_directory=None, refresh_source=None,
+                synthetic_refresh_only=False):
+    if synthetic_refresh_only and refresh_source is not None:
+        from .refresh_sources import SyntheticSource
+        if not isinstance(refresh_source, SyntheticSource):
+            raise ValueError('Живой MAX запрещён в офлайн-демо.')
     from .application_ui import configure_application,about_button,header_actions
     configure_application()
     from PySide6.QtCore import Qt, QUrl, QTimer, QEvent
@@ -64,7 +69,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.last_refresh_result=None
             self.refresh_source=refresh_source
             self.refresh_configuration_error='Источник обновления не настроен. Excel работает по сохранённым данным.'
-            if self.refresh_source is None and controller is not None:
+            if self.refresh_source is None and controller is not None and not synthetic_refresh_only:
                 from .refresh_sources import load_source
                 try:self.refresh_source=load_source(controller.workspace)
                 except Exception:pass
@@ -91,7 +96,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.export_button.setVisible(loader is not None)
             from .excel_dialog import export_current
             self.export_button.clicked.connect(lambda:export_current(self,controller.saved_snapshot if controller else snapshot_loader,ui_offset=controller.ui_offset if controller else ui_offset,directory=controller.workspace if controller else export_directory) if not self.refresh_busy else None)
-            self.about_button=about_button(self,open_login=self.open_login if controller else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
+            self.about_button=about_button(self,open_login=self.open_login if controller and not synthetic_refresh_only else None,can_login=self.can_login,open_backups=self.open_backups if controller else None,
                 open_support=self.export_support if controller else None)
             self.help_button=QPushButton('Помощь');self.help_button.setObjectName('openHelp')
             self.help_button.clicked.connect(self.open_help)
@@ -509,6 +514,8 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             return restart
 
         def can_login(self):
+            if synthetic_refresh_only:
+                return False
             if self.refresh_busy or self.login_busy or controller is None or controller.closed:return False
             try:
                 from .desktop_login import login_settings
@@ -655,7 +662,8 @@ def main(argv=None):
         configure_process_identity()
         app = QApplication.instance() or QApplication(sys.argv[:1])
         window = make_window(projection, controller, directory=saved.directory if controller is None else None,
-            snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace,refresh_source=source)
+            snapshot_loader=(lambda:read_saved(args.workspace)) if controller is None else None,ui_offset=args.ui_offset,export_directory=args.workspace,refresh_source=source,
+            synthetic_refresh_only=args.synthetic_refresh_only)
         if args.demo_label:
             window.setWindowTitle(window.windowTitle()+' - '+args.demo_label)
         if source is not None:window.setWindowTitle(window.windowTitle()+' - '+source.label)
