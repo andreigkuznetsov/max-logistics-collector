@@ -223,30 +223,64 @@ def test_configure_rejects_missing_title_and_allows_retry(tmp_path):
     assert login_settings(saved)[2].chat_title == '#chat-title'
 
 
-def test_legacy_import_without_title_keeps_registration_unpublished(tmp_path):
-    parent = tmp_path/'exporter'
-    saved = delivery.initialize_history(parent, parent/'temporary')
-    private = tmp_path/'private'
-    private.mkdir()
+@pytest.fixture(scope='module')
+def history_database(tmp_path_factory):
+    exporter = tmp_path_factory.mktemp('exporter')/'history'
+    return delivery.initialize_history(exporter, exporter/'temporary')/'messages.sqlite3'
+
+
+def write_history_archive(path, database, *, counter, with_chat_title=True):
     contract = json.loads((Path(__file__).parent/'fixtures/e1-dom-contract.synthetic.json').read_bytes())
-    contract['chat_title'] = None
+    if not with_chat_title:
+        contract['chat_title'] = None
     config = dict(chat_url='https://web.max.ru/test', chat_id='42', chat_title='Fixture',
                   dom_contract='dom-contract.json', ui_offset='+03:00')
-    files = {'store/messages.sqlite3': (saved/'messages.sqlite3').read_bytes(),
+    files = {'store/messages.sqlite3': database.read_bytes(),
              'settings/chat.json': json.dumps(config).encode(),
              'settings/dom-contract.json': json.dumps(contract).encode()}
-    manifest = dict(format=1, kind='max-portable-history', messages=0,
-                    tables=delivery.fingerprints(saved/'messages.sqlite3'),
+    manifest = dict(format=1, kind='max-portable-history',
+                    tables=delivery.fingerprints(database),
                     files={name: dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-                           for name,data in files.items()})
-    archive = private/'legacy.zip'
-    with zipfile.ZipFile(archive, 'x') as out:
-        out.writestr('MANIFEST.json',json.dumps(manifest))
-        for name,data in files.items():
-            out.writestr(name,data)
-    archive.with_suffix('.zip.sha256').write_text(delivery.digest(archive),encoding='ascii')
+                           for name, data in files.items()},
+                    **counter)
+    with zipfile.ZipFile(path, 'x') as out:
+        out.writestr('MANIFEST.json', json.dumps(manifest))
+        for name, data in files.items():
+            out.writestr(name, data)
+    path.with_suffix('.zip.sha256').write_text(delivery.digest(path), encoding='ascii')
+
+
+@pytest.mark.parametrize('counter', [
+    {'messages': 919}, {'messages': False}, {'messages': 0.0},
+    {'messages': '0'}, {'messages': None}, {},
+], ids=['mismatch', 'boolean', 'float', 'string', 'null', 'missing'])
+def test_import_rejects_invalid_message_count(tmp_path, history_database, counter):
+    archive = tmp_path/'history.zip'
+    write_history_archive(archive, history_database, counter=counter)
     recipient = tmp_path/'recipient'
     with pytest.raises(delivery.HistoryImportError) as rejected:
-        delivery.restore_history(archive,recipient,recipient/'temporary')
+        delivery.restore_history(archive, recipient, recipient/'temporary')
+    assert rejected.value.code == 'archive_invalid'
+    assert not (recipient/'current.json').exists()
+
+
+def test_import_publishes_verified_message_count(tmp_path, history_database):
+    archive = tmp_path/'history.zip'
+    write_history_archive(archive, history_database, counter={'messages': 0})
+    recipient = tmp_path/'recipient'
+    result = delivery.restore_history(archive, recipient, recipient/'temporary')
+    published = json.loads((recipient/'current.json').read_bytes())
+    database = Path(published['workspace'])/'messages.sqlite3'
+    assert result == published
+    assert published['messages'] == delivery.fingerprints(database)['messages']['count'] == 0
+    assert type(published['messages']) is int
+
+
+def test_legacy_import_without_title_keeps_registration_unpublished(tmp_path, history_database):
+    archive = tmp_path/'legacy.zip'
+    write_history_archive(archive, history_database, counter={'messages': 0}, with_chat_title=False)
+    recipient = tmp_path/'recipient'
+    with pytest.raises(delivery.HistoryImportError) as rejected:
+        delivery.restore_history(archive, recipient, recipient/'temporary')
     assert rejected.value.code == 'archive_invalid'
     assert not (recipient/'current.json').exists()

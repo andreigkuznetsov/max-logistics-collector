@@ -286,7 +286,13 @@ def restore_history(archive,user_root,scratch,*,runtime=None):
     target=stores/('history-'+str(uuid4()));private_directory(target,exclusive=True)
     saved=target/'saved';browser=target/'browser'
     create_copy(staging/'store/messages.sqlite3',saved)
-    if fingerprints(saved/'messages.sqlite3')!=manifest['tables']:raise ValueError('История восстановлена не полностью.')
+    tables = fingerprints(saved/'messages.sqlite3')
+    if tables != manifest['tables']:
+        raise ValueError('История восстановлена не полностью.')
+    message_count = tables.get('messages', {}).get('count')
+    reported_count = manifest.get('messages')
+    if type(reported_count) is not int or reported_count != message_count:
+        raise HistoryImportError('archive_invalid')
     prepare(browser)
     config=json.loads((staging/'settings/chat.json').read_text(encoding='utf8'));config['dom_contract']=str(browser/'dom-contract.json')
     (browser/'config.json').write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf8')
@@ -310,7 +316,7 @@ def restore_history(archive,user_root,scratch,*,runtime=None):
         state=workflow.backup_status(read_only=True)
         if state.state!='ready' or state.verified_copies!=2:raise ValueError('Две новые резервные копии не подтверждены.')
     if fingerprints(saved/'messages.sqlite3')!=manifest['tables']:raise ValueError('Данные изменились при подготовке резервов.')
-    value=dict(format=1,workspace=str(saved),browser=str(browser),messages=manifest['messages'],archive_sha256=expected.lower())
+    value=dict(format=1,workspace=str(saved),browser=str(browser),messages=message_count,archive_sha256=expected.lower())
     temporary=user_root/('pointer-'+str(uuid4())+'.json')
     temporary.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf8')
     # This Windows delivery uses a no-replace rename, including concurrent imports.
