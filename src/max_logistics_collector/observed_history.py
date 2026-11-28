@@ -25,7 +25,10 @@ def observe_card_identity(timeline, contract):
       };
       const observer = new MutationObserver(note);
       observer.observe(root, {subtree: true, attributes: true, attributeFilter: ['data-id']});
-      return {changed: () => { note(observer.takeRecords()); return changed; },
+      return {changed: current => {
+                note(observer.takeRecords());
+                return changed || current !== root || !root.isConnected;
+              },
               close: () => observer.disconnect()};
     }''', contract.message)
 
@@ -100,7 +103,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None, id
       if(c.check){
         const current=[...root.querySelectorAll(c.day+','+c.message)];
         const structure=Object.fromEntries(c.keys.map(k=>[k,facts[k]]));
-        facts.valid=(!c.identityGuard||!c.identityGuard.changed())&&current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
+        facts.valid=(!c.identityGuard||!c.identityGuard.changed(root))&&current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
           root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected)&&
           JSON.stringify(facts.control_markup)===JSON.stringify(c.markup);
       }
@@ -344,7 +347,8 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
                 identity_guard.dispose()
             identity_guard=None
 
-    adapter.window_identity_changed=lambda:identity_guard.evaluate('guard => guard.changed()')
+    adapter.window_identity_changed=lambda timeline:timeline.evaluate(
+        '(root, guard) => guard.changed(root)', identity_guard)
     adapter.window_validator=lambda timeline,nodes,text,facts:window_facts(
         timeline,adapter.contract,nodes=nodes,text=text,expected=facts,identity_guard=identity_guard)
     adapter.window_committer=commit
