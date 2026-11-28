@@ -1101,6 +1101,12 @@ class BrowserAdapter:
                             if self.recovery_enabled and not node.evaluate('n=>n.isConnected'):
                                 self.link_handler.quarantine_new_nodes(nodes)
                             continue
+                        identity_changed=getattr(self,'window_identity_changed',None)
+                        if identity_changed is not None and identity_changed():
+                            unconfirmed_rescans+=1
+                            if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading')
+                            self._event('read_window_rescan',reason='card_identity_changed',number=unconfirmed_rescans)
+                            rescan=True;break
                         if self.link_handler is not None:self.link_handler.accepted(node,key)
                         window_keys.append(key)
                         window_entries.append(dict(key=key.source_message_id,instant=instant.isoformat()))

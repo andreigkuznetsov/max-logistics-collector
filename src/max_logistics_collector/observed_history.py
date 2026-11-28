@@ -3,6 +3,7 @@
 Reuses BrowserAdapter.read_pass. No database-size/quiet-scroll authority, no
 claim about messages the server did not expose to the interface.
 """
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 
 from .message_refresh import Batch
@@ -16,7 +17,20 @@ class HistoryGap(ValueError):
 
 STRUCTURE_KEYS=('indices','kinds','days','busy','sequence_count','unplaced','unknown_children','unknown_branches','misplaced_days')
 
-def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
+def observe_card_identity(timeline, contract):
+    return timeline.evaluate_handle('''(root, message) => {
+      let changed = false;
+      const note = records => {
+        if (records.some(record => record.target.matches('.messageWrapper,' + message))) changed = true;
+      };
+      const observer = new MutationObserver(note);
+      observer.observe(root, {subtree: true, attributes: true, attributeFilter: ['data-id']});
+      return {changed: () => { note(observer.takeRecords()); return changed; },
+              close: () => observer.disconnect()};
+    }''', contract.message)
+
+
+def window_facts(timeline, contract, *, nodes=None, text=None, expected=None, identity_guard=None):
     return timeline.evaluate('''(root,c)=>{
       const visible=n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);
         return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};
@@ -86,14 +100,14 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       if(c.check){
         const current=[...root.querySelectorAll(c.day+','+c.message)];
         const structure=Object.fromEntries(c.keys.map(k=>[k,facts[k]]));
-        facts.valid=current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
+        facts.valid=(!c.identityGuard||!c.identityGuard.changed())&&current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
           root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected)&&
           JSON.stringify(facts.control_markup)===JSON.stringify(c.markup);
       }
       return facts;
     }''',dict(message=contract.message,day=contract.day,
               leafDay=leaf_day_selector(contract),
-              check=nodes is not None,nodes=nodes,text=text,
+              check=nodes is not None,nodes=nodes,text=text,identityGuard=identity_guard,
               keys=STRUCTURE_KEYS,expected=None if expected is None else {k:expected[k] for k in STRUCTURE_KEYS},
               markup=None if expected is None else expected['control_markup']))
 
@@ -206,7 +220,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     missing=object()
     hook_names=('period_evidence','window_facts','window_selection','observation_author_needed',
         'window_observer','window_validator','window_committer','before_window','identity_observer',
-        'prepare_window_commit','emit_window_commits','card_failures')
+        'prepare_window_commit','emit_window_commits','card_failures','window_identity_changed')
     previous_hooks={name:getattr(adapter,name,missing) for name in hook_names}
     adapter.period=RequestedPeriod('1970-01-01T00:00:00Z','2100-01-01T00:00:00Z')
     adapter.period_evidence=True
@@ -317,9 +331,27 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
     adapter.prepare_window_commit=prepare_commit
     adapter.emit_window_commits=True
     adapter.window_observer=window
-    adapter.window_validator=lambda timeline,nodes,text,facts:window_facts(timeline,adapter.contract,nodes=nodes,text=text,expected=facts)
+    identity_guard=None
+
+    def close_identity_guard():
+        nonlocal identity_guard
+        if identity_guard is not None:
+            from playwright.sync_api import Error
+            # The page or JS context can already have closed on cancellation.
+            with suppress(Error):
+                identity_guard.evaluate('guard => guard.close()')
+            with suppress(Error):
+                identity_guard.dispose()
+            identity_guard=None
+
+    adapter.window_identity_changed=lambda:identity_guard.evaluate('guard => guard.changed()')
+    adapter.window_validator=lambda timeline,nodes,text,facts:window_facts(
+        timeline,adapter.contract,nodes=nodes,text=text,expected=facts,identity_guard=identity_guard)
     adapter.window_committer=commit
+
     def before_window(timeline):
+        nonlocal identity_guard
+        close_identity_guard()
         while True:
             facts=window_facts(timeline,adapter.contract)
             if any(facts[k] for k in ('unknown_children','unknown_branches','misplaced_days')):
@@ -337,6 +369,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
             if not facts['busy']:break
             budget.check(counters=False)
             adapter.page.wait_for_timeout(budget.ms(50))
+        identity_guard=observe_card_identity(timeline,adapter.contract)
     adapter.before_window=before_window
     traversal=[0];traversed=set()
     def identity(key):
@@ -368,6 +401,7 @@ def read_observed(adapter, budget, *, checkpoint=None, record=lambda value:None)
                 yield Batch(checked=((wanted.requested_from,wanted.requested_to),))
         else:raise DiagnosticStop('period_boundary_not_observed')
     finally:
+        close_identity_guard()
         adapter.period=original_period
         for name,value in previous_hooks.items():
             if value is missing:delattr(adapter,name)
