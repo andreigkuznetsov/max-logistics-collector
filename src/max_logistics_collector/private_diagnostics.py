@@ -18,7 +18,11 @@ _AUTH_UI_JS='''()=>{
 
 class PrivateDiagnostics:
     def __init__(self, directory):
-        self.directory=Path(directory)
+        self.directory = Path(directory)
+        if os.name == 'nt' and self.directory.is_absolute() and len(self.directory.drive) == 2:
+            # Evidence filenames add UUIDs and stage names to the report path.
+            # Bypass MAX_PATH without resolving links before the ACL check.
+            self.directory = Path('\\\\?\\' + os.path.normpath(self.directory))
         check_private(self.directory)
         numbers=[int(p.stem.split('-')[-1]) for p in self.directory.glob('failure-*.txt')
                  if p.stem.split('-')[-1].isdigit()]
