@@ -23,11 +23,15 @@ def leaf_day_selector(contract):
     return LEAF_DAY if contract.day == OBSERVED_DAY else None
 
 
-VALID_LEAF_DAY_JS = """n=>{
+VALID_LEAF_DAY_JS = """(n,message)=>{
     const divider=n.parentElement,item=divider.parentElement,loader=item.firstElementChild;
     const hasDirectText=e=>[...e.childNodes].some(x=>x.nodeType===3&&x.textContent.trim());
-    return !!n.textContent.trim()&&!hasDirectText(divider)&&!hasDirectText(item)&&
-      !hasDirectText(divider.nextElementSibling)&&
+    const bounds=n.getBoundingClientRect(),block=divider.nextElementSibling;
+    return bounds.width>0&&bounds.height>0&&
+      n.checkVisibility({opacityProperty:true,visibilityProperty:true})&&
+      block.querySelectorAll('.messageWrapper').length===1&&block.querySelectorAll(message).length===1&&
+      !!n.textContent.trim()&&!hasDirectText(divider)&&!hasDirectText(item)&&
+      !hasDirectText(block)&&
       (loader===divider||(!loader.textContent.trim()&&
         !loader.querySelector('.messageWrapper,.capsuleSeparator,.bubbleContent,img,video,audio')));
 }"""

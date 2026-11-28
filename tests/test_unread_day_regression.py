@@ -112,7 +112,10 @@ def test_unknown_item_stop_is_specific_to_unrecognized_history_structure():
 
 
 
-@pytest.mark.parametrize('invalid', [None, 'unknown-label', 'extra-sibling', 'wrapper-text', 'second-card'])
+@pytest.mark.parametrize('invalid', [
+    None, 'unknown-label', 'extra-sibling', 'wrapper-text', 'second-card',
+    'hidden-heading', 'nested-heading', 'nested-card',
+])
 def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
     from max_logistics_collector.experiment import ExperimentError
     from tests.test_reading_progress_regression import current_day
@@ -138,6 +141,18 @@ def test_observed_day_span_without_capsule_class(page, tmp_path, invalid):
         if(bad==='extra-sibling') second.prepend(document.createElement('span'));
         if(bad==='wrapper-text') second.querySelector('.capsuleSeparator').prepend('EXTRA TEXT');
         if(bad==='second-card') block.append(block.firstElementChild.cloneNode(true));
+        const heading=second.querySelector('.capsuleSeparator');
+        if(bad==='hidden-heading') heading.hidden=true;
+        if(bad==='nested-heading'){
+            const wrapper=document.createElement('section');
+            heading.replaceWith(wrapper);
+            wrapper.append(heading);
+        }
+        if(bad==='nested-card'){
+            block.firstElementChild.append(
+                Object.assign(document.createElement('div'),{className:'messageWrapper'})
+            );
+        }
         document.querySelectorAll('.scrollListContent > .item').forEach((item,i)=>item.dataset.index=String(98+i));
         document.querySelector('.history').scrollTop=document.querySelector('.history').scrollHeight;
     }""", invalid)

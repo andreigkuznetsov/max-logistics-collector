@@ -24,7 +24,7 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None):
       const sequence=content.length===1?content[0]:null;
       const items=sequence?[...sequence.children].filter(n=>n.matches('.item')):[];
       const validLeafDay=(''' + VALID_LEAF_DAY_JS + ''');
-      const isDay=n=>n.matches(c.day)&&(!c.leafDay||!n.matches(c.leafDay)||validLeafDay(n));
+      const isDay=n=>n.matches(c.day)&&(!c.leafDay||!n.matches(c.leafDay)||validLeafDay(n,c.message));
       const isData=n=>n.matches('.messageWrapper')||isDay(n);
       const spacer=n=>n.matches('div.spacer')&&n.children.length===0&&!n.textContent.trim()&&
         n.parentElement===items.at(-1)&&n===n.parentElement.lastElementChild&&
