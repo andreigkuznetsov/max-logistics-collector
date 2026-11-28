@@ -1,7 +1,30 @@
 """Explicit confirmation UI. Only the controller writes; dismissing does nothing."""
 from datetime import date, datetime, timedelta, timezone
 from heapq import merge
+import re
 from uuid import uuid4
+
+from .saved_flights import FORMATTED_ROUTE, NEXT_CANDIDATE, URL_TOKEN
+
+
+SOURCE_TRAILING_DIGITS = re.compile(
+    r'[ \t\u00a0\u202f]+(?P<digits>[0-9]+)(?![\w/\\\-\u2013\u2014]|[.:]\w)')
+
+
+def _candidate_source_quotes(entry):
+    """Show nearby source digits without treating them as a suggested number."""
+    source = entry.record.current_version.text or ''
+    quotes = {}
+    urls = tuple(match.span() for match in URL_TOKEN.finditer(source))
+    for match in FORMATTED_ROUTE.finditer(source):
+        if match[0] not in entry.fragments or match.end('arrival') != match.end():
+            continue
+        if any(start <= match.start() < end for start, end in urls):
+            continue
+        tail = SOURCE_TRAILING_DIGITS.match(source, match.end())
+        if tail and not NEXT_CANDIDATE.match(source, tail.start('digits')):
+            quotes[match[0] + tail[0]] = None
+    return tuple(quotes)
 
 
 def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=False):
@@ -40,6 +63,13 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     source_buttons.addWidget(open_button); source_buttons.addWidget(copy_button)
     source_buttons.addWidget(copy_status); source_buttons.addStretch()
     layout.addLayout(source_buttons)
+    if not undo and (quotes := _candidate_source_quotes(entry)):
+        source_quote = QLabel('Из сообщения (рядом с кандидатом): ' + '; '.join(quotes))
+        source_quote.setObjectName('candidateSourceQuote')
+        source_quote.setTextFormat(Qt.TextFormat.PlainText)
+        source_quote.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        source_quote.setWordWrap(True)
+        layout.addWidget(source_quote)
     candidate = None
     if exclude:
         layout.addWidget(QLabel('Номер рейса или распознанный кандидат'))

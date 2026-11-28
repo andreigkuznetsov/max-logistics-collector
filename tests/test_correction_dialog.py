@@ -139,3 +139,41 @@ def test_failure_keeps_values_and_cancel_does_not_write(window,app,monkeypatch):
     assert w.tabs.tabText(0)=='Принятые (5)'
     d.reject()
     assert not session.store.flight_decision_snapshot()['history']
+
+
+@pytest.mark.parametrize(('tail', 'visible'), [
+    (' 2', True),
+    (' 2.', True),
+    (' 2.11', False),
+    (' https://example.invalid?q=0811GOJ.MOI 3', False),
+])
+def test_spaced_suffix_visible_during_correction_and_exclusion(window, tail, visible):
+    from tests.test_flight_corrections import reread
+
+    w, session = window
+    source = '0711GOJMOI1 0811GOJ.MOI' + tail
+    reread(session, 'MULTI', source)
+    w.load_projection(session.projection())
+    row = select(w, 'MULTI')
+    assert row.number_text == '0711GOJMOI1; 0811GOJ.MOI'
+    assert row.fragments == ('0711GOJMOI1', '0811GOJ.MOI')
+    assert 'multiple_flights' in row.reasons
+
+    for exclude in (False, True):
+        dialog = make_dialog(w, row, session, w.load_projection, exclude=exclude)
+        dialog.show()
+        quote = dialog.findChild(QLabel, 'candidateSourceQuote')
+        if visible:
+            assert quote.isVisible() and quote.text().endswith('0811GOJ.MOI 2')
+        else:
+            assert quote is None
+        assert dialog.findChild(QTextEdit, 'originalText').toPlainText() == source
+        if exclude:
+            assert dialog.findChild(QLineEdit, 'candidateNumber').text() == row.number_text
+        else:
+            combo = dialog.findChild(QComboBox, 'flightNumber')
+            assert [combo.itemData(i) for i in range(combo.count())] == ['0711GOJMOI1']
+            assert combo.currentText() == ''
+        dialog.reject()
+    assert not entry(session, 'MULTI').history
+    assert entry(session, 'MULTI').record.current_version.text == source

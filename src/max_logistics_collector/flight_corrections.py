@@ -25,7 +25,7 @@ def project(messages, codes, decisions, *, ui_offset=None, directory=None):
             continue
         if row is None:
             _,day,time = message_clock(record.current_version,ui_offset)
-            row = SavedFlight(record,candidate_fragments(record.current_version.text or ''),(),None,day,time)
+            row = SavedFlight(record,candidate_fragments(record.current_version.text or '', codes),(),None,day,time)
         is_excluded = active['kind']=='exclude'
         compatible = state.get('author_only_revisions', ())
         overlay = dict(correction=None if is_excluded else active['after'],

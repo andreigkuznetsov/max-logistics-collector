@@ -15,7 +15,7 @@ STAMP=datetime(2026,11,13,10,tzinfo=UTC)
 def state(texts=('0711GOJMOI1','0711GOJMOI1','0711gojmoi1',None,'Нет рейса'),*,unknown=False):
     records=[]
     for i,text in enumerate(texts,1):
-        r=record(text,identifier='MESSAGE-'+str(i));r.id=i;r.current_version.revision=1;r.current_version.author_name='Автор '+str(i);records.append(r)
+        r=record(text,identifier='MESSAGE-'+str(i));r.id=i;r.current_version.revision=1;r.current_version.author_name='Автор '+str(i);r.effective_author_name=r.current_version.author_name;records.append(r)
     directory=dict(entries=[],regions=dict(R=dict(code='R',name='Регион',country_ref='RU')),divisions={},countries=())
     for code,name in [('GOJ','Нижний Новгород'),('MOI','Москва')]:
         directory['entries'].append(dict(code=code,name=name,country='Россия',country_code='RU',country_ref='RU',source='import',legacy_basis=None,
@@ -46,6 +46,20 @@ def test_rows_counts_dates_links_duplicate_messages_and_unknown(tmp_path):
             assert ws.freeze_panes and ws.auto_filter.ref and ws.cell(1,1).font.bold
             assert all(c.data_type not in ('f','e') for row in ws for c in row)
     finally:wb.close()
+
+
+def test_departure_detail_uses_effective_author(tmp_path):
+    snapshot = state(('0711GOJMOI1',))
+    snapshot.messages[0].effective_author_name = 'Ручной автор'
+    snapshot.messages[0].current_version.author_name = 'Автоматический автор'
+    wb = load(write_export(book(snapshot), tmp_path/'author.xlsx'))
+    try:
+        for name in ('Принятые', 'Сводка по отправлениям'):
+            rows = list(wb[name].values)
+            assert any('Ручной автор' in row for row in rows)
+            assert all('Автоматический автор' not in row for row in rows)
+    finally:
+        wb.close()
 
 
 def test_empty_sheets_are_valid_and_keep_headers(tmp_path):
@@ -161,11 +175,12 @@ def test_excel_xstring_literals_are_preserved_in_all_text_fields(tmp_path,litera
     snapshot=state(('0711GOJMOI1 '+literal,'0711gojmoi1 '+literal,'0711gojmoi1 '+literal))
     for r in snapshot.messages:
         r.current_version.author_name='Автор '+literal
+        r.effective_author_name=r.current_version.author_name
         if len(literal)<100:r.source_message_id+='_'+literal
     for t in snapshot.directory['entries']:t.update(name='Город '+literal,country='Страна '+literal)
     snapshot.directory['regions']['R']['name']='Регион '+literal
     event=dict(id=1,message_id=3,source_revision=1,kind='exclude',number=None,
-        after=dict(decision_id=1,source_revision=1,kind='exclude'),reason=literal)
+        before=None,after=dict(decision_id=1,source_revision=1,kind='exclude'),reason=literal)
     snapshot.decisions.update(history=[event],states={3:dict(active_id=1)})
     b=book(snapshot);wb=load(write_export(b,tmp_path/'literal.xlsx'))
     try:
