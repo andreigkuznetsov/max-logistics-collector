@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 
-from .managed import bootstrap_store,managed_open,_load as load_registration
+from .managed import ManagedCleanupError,bootstrap_store,managed_open,_load as load_registration
 from .private_files import private_directory,check_private
 from .storage.cases import CaseError
 
@@ -115,6 +115,17 @@ class DesktopSession:
             except BaseException as error:
                 self._close_error=error;raise
             self.closed=True
+
+    def retry_close(self):
+        """Explicitly retry a failed cleanup without reviving the Store."""
+        if not isinstance(self._close_error, ManagedCleanupError):
+            self.close()
+            return
+        pending = self._close_error.pending_close
+        if pending is not None:
+            pending.retry_close()
+        self._close_error = None
+        self.closed = True
 
     def __enter__(self):return self
     def __exit__(self,*args):self.close()

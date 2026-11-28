@@ -98,7 +98,7 @@ def backup_notice(backup_state=None,*,stage=None,reading_complete=False,saved=Tr
     return prefix+text+' Повторите резервное копирование.'
 
 
-def history(runs,scope=None,*,backup_state=None):
+def history(runs,scope=None,*,backup_state=None,limited=False):
     runs=tuple(runs)
     state=summarize(runs,scope,backup_state=backup_state)
     unbacked=set(backup_state.get('unbacked_run_ids',())) if backup_state else set()
@@ -110,7 +110,33 @@ def history(runs,scope=None,*,backup_state=None):
         (info:=receipt(r)) and info['result']=='success' and confirmed(r)),key=lambda r:r.id,reverse=True)
     if len({(r.source_system,r.identity_namespace,r.chat_id,str(r.adapter)) for r in scoped})>1:
         successes=[]
-        return dict(lines=['Сохранены проверки нескольких областей сбора. Общий проверенный период не определяется.'],status='',gaps=(),checked=(),backup_reading_complete=False,last_attempt_id=None)
+        return dict(lines=['Сохранены проверки нескольких областей сбора. Общий проверенный период не определяется.'],status='',gaps=(),checked=(),backup_reading_complete=False,last_attempt_id=None,status_error=False)
+    if limited:
+        attempt=state['last_attempt']
+        info=receipt(attempt) if attempt else None
+        lines=['Сетевых чтений пока нет']
+        if attempt:
+            finished=attempt.finished_at
+            lines=['Последнее чтение: '+finished.astimezone(ZONE).strftime('%d.%m.%Y %H:%M') if finished else 'Предыдущее чтение прервано']
+        status=''
+        error=False
+        if info:
+            kind=info['result']
+            if attempt.id in unbacked:
+                status='Чтение остановлено'
+                error=True
+            elif kind=='cancelled':
+                status='Чтение отменено'
+            elif kind=='incomplete' and info.get('stop_reason')=='coverage_not_confirmed' and not info.get('checked'):
+                status='Чтение завершено'
+            elif kind in ('error','incomplete'):
+                status='Чтение остановлено'
+                error=True
+            elif kind=='running':
+                status='Предыдущее чтение прервано'
+                error=True
+        return dict(lines=lines,status=status,status_error=error,gaps=(),checked=(),
+                    backup_reading_complete=False,last_attempt_id=attempt.id if attempt else None)
     lines=[]
     if successes:
         latest=successes[0]

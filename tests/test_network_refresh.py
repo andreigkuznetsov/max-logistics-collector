@@ -109,8 +109,117 @@ def test_browser_primary_error_survives_cleanup_exception():
     assert 'private' not in str(data)
 
 
+def test_regular_refresh_footer_and_diagnostic_period():
+    from threading import Event
+
+    from PySide6.QtCore import QDate, QPoint, QRect
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QApplication, QDateEdit, QPlainTextEdit, QPushButton, QScrollArea
+
+    from max_logistics_collector.refresh_dialog import request_dialog
+    from max_logistics_collector.network_read.source import NetworkSource
+    from max_logistics_collector.storage import RequestedPeriod
+
+    app = QApplication.instance() or QApplication([])
+    source = object.__new__(NetworkSource)
+    source.scope = 'fixture'
+    cutoff = datetime(2026,11,27,12,15,25,tzinfo=timezone.utc)
+    start = datetime(2026,11,26,21,tzinfo=timezone.utc)
+    picked, reports = [], []
+    dialog = request_dialog(None, (), source, clock=lambda: cutoff, backup_state={'state':'ready'},
+                            on_start=lambda value: picked.append(value.period), on_report=reports.append)
+    try:
+        dialog.show()
+        app.processEvents()
+        assert dialog.findChild(QPushButton, 'repeatNetworkPeriod') is None
+        report, update, cancel = (dialog.findChild(QPushButton, name) for name in
+                                  ('reportRefreshProblem', 'startMessageRefresh', 'cancelMessageRefresh'))
+        scroll = dialog.findChild(QScrollArea)
+        font = QFont(dialog.font())
+        font.setPointSize(18)
+        dialog.setFont(font)
+        group = update.parentWidget()
+        assert report.parentWidget() is dialog and group.parentWidget() is dialog
+        assert cancel.parentWidget() is group
+
+        def geometry(widget):
+            return QRect(widget.mapTo(dialog, QPoint()), widget.size())
+
+        def check_footer(*, wrapped):
+            left, first, last = map(geometry, (report, update, cancel))
+            assert first.top() == last.top()
+            assert left.x() == scroll.x() and last.right() == scroll.geometry().right()
+            assert first.right() < last.x()
+            if wrapped:
+                assert left.bottom() < first.top()
+            else:
+                assert left.top() == first.top() and left.right() < first.x()
+            assert all(dialog.rect().contains(rect) for rect in (left, first, last))
+
+        dialog.resize(report.sizeHint().width() + group.sizeHint().width() + 60, 300)
+        app.processEvents()
+        check_footer(wrapped=False)
+        dialog.resize(max(report.sizeHint().width(), group.sizeHint().width()) + 60, 300)
+        app.processEvents()
+        check_footer(wrapped=True)
+        assert not report.isEnabled()
+
+        dialog.findChild(QDateEdit, 'messageDateFrom').setDate(QDate(2026,11,27))
+        update.click()
+        assert picked == [RequestedPeriod(start, cutoff)]
+        period = picked[0]
+        for status, reason, available in (
+            ('error', 'network_request_unanswered', True),
+            ('incomplete', 'coverage_not_confirmed', False),
+            ('cancelled', None, True),
+        ):
+            dialog.begin(Event())
+            app.processEvents()
+            check_footer(wrapped=True)
+            assert not report.isEnabled()
+            value = RefreshResult(status, period, stop_reason=reason, read_errors=0)
+            dialog.finish(value, (), {'state':'ready'})
+            assert report.isEnabled() == available
+            report.click()
+            assert _result_record(value)['requested_period'] == ['2026-11-27T00:00:00+03:00', '2026-11-27T15:15:25+03:00']
+            assert dialog.findChild(QPlainTextEdit, 'refreshResult').toPlainText().startswith({
+                'error':'Чтение остановлено', 'incomplete':'Чтение завершено', 'cancelled':'Чтение отменено'
+            }[status])
+        assert reports == [dialog, dialog]
+    finally:
+        dialog.close()
+        app.processEvents()
 
 
+def test_manual_close_during_login_is_distinguished_from_driver_failure(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    from threading import Event
+    from max_logistics_collector import desktop_login, max_browser
+
+    class TargetClosedError(Exception):
+        pass
+    class Page:
+        closed=False
+        def is_closed(self):
+            return self.closed
+        def wait_for_timeout(self,_):
+            self.closed=True
+            raise TargetClosedError()
+    @contextmanager
+    def browser(*_):
+        yield Page()
+    class Channel:
+        reports=[]
+        def send(self,value):
+            self.reports.append(value)
+        def close(self):
+            pass
+    monkeypatch.setattr(max_browser,'browser_session',browser)
+    go=Event()
+    go.set()
+    channel=Channel()
+    desktop_login._worker(tmp_path,{'chat_url':'local'},None,go,Event(),Event(),channel)
+    assert channel.reports==['opened','window_closed']
 
 def test_load_network_source_validates_paths_before_browser_start(monkeypatch,tmp_path):
     import json

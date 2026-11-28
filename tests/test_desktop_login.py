@@ -91,6 +91,49 @@ def test_confirm_reuses_observed_chat_and_history_guards(page):
     with pytest.raises(login.LoginError):login.confirm_login(page,cfg,contract)
 
 
+@pytest.mark.parametrize('chat_id', ['SYNTHETIC', 'SYNTHETIC_OTHER'])
+def test_manual_login_shows_heading_check_for_same_title_chats(page, chat_id):
+    from PySide6.QtWidgets import QApplication, QLabel
+    from max_logistics_collector.network_read.help_content import network_help
+
+    page.goto(f'https://max.ru/c/{chat_id}')
+    assert page.url.endswith('/' + chat_id)
+    fixture = Path(__file__).parent / 'fixtures' / 'grouped_author.html'
+    page.set_content(fixture.read_text(encoding='utf8'))
+    title = page.locator('#title').inner_text()
+    contract = SimpleNamespace(chat_title='#title', timeline='.history')
+    login.confirm_login(page, dict(chat_title=title, chat_id='SYNTHETIC'), contract)
+
+    class Finished:
+        done = True
+        status = 'confirmed'
+        stopping = None
+
+        def __init__(self, workspace):
+            pass
+
+        def poll(self):
+            pass
+
+        def request_finish(self):
+            pytest.fail('A finished login must not be restarted')
+
+    app = QApplication.instance() or QApplication([])
+    dialog = login.login_dialog(None, Path('.'), factory=Finished)
+    status = dialog.findChild(QLabel, 'loginStatus').text()
+    assert 'Вход подтверждён, видимый заголовок совпадает' in status
+    assert 'Сетевой сбор проверит ID чата отдельно' in status
+    dialog.close()
+    help_dir = Path(login.__file__).parent / 'data' / 'help'
+    sections = json.loads((help_dir / 'toc.json').read_text(encoding='utf8'))['sections']
+    html = (help_dir / 'guide.html').read_text(encoding='utf8')
+    assert 'У разных чатов может быть одинаковый заголовок' in html
+    _, network_html = network_help(sections, html)
+    login_section = network_html.split('<h1 id="chapter-2"', 1)[1].split('<h1', 1)[0]
+    assert 'У разных чатов может быть одинаковый заголовок' in login_section
+    assert 'Сетевой сбор проверяет ID чата отдельно' in login_section
+
+
 def test_ui_mutual_exclusion_and_profile_forwarding(tmp_path,monkeypatch):
     from PySide6.QtWidgets import QApplication,QPushButton
     from max_logistics_collector.flight_corrections import CorrectionSession,project_snapshot
@@ -101,7 +144,11 @@ def test_ui_mutual_exclusion_and_profile_forwarding(tmp_path,monkeypatch):
     store=prepare_workspace(tmp_path/'ui')
     with CorrectionSession(store,ui_offset='+03:00') as controller:
         w=make_window(project_snapshot(controller.saved_snapshot(),ui_offset='+03:00'),controller)
-        monkeypatch.setattr(login,'login_settings',lambda workspace:(tmp_path,{},None))
+        def settings(workspace, *, source):
+            assert workspace == store and source is w.refresh_source
+            return tmp_path, {}, None
+
+        monkeypatch.setattr(login,'login_settings',settings)
         assert w.can_login()
         w.refresh_busy=True
         d=make_about_dialog(w,open_login=w.open_login,can_login=w.can_login)
@@ -115,7 +162,12 @@ def test_ui_mutual_exclusion_and_profile_forwarding(tmp_path,monkeypatch):
                 w.open_refresh()
                 w.launch_refresh(lambda *a:called.append('unexpected collection'))
                 assert not controller.closed and called==[store]
-        monkeypatch.setattr(login,'login_dialog',lambda parent,workspace:called.append(workspace) or FakeDialog())
+        def dialog(parent, workspace, *, source):
+            assert parent is w and source is w.refresh_source
+            called.append(workspace)
+            return FakeDialog()
+
+        monkeypatch.setattr(login,'login_dialog',dialog)
         w.open_login(w)
         assert called==[store] and not w.login_busy and w.refresh_button.isEnabled()
         w.close();d.close();app.processEvents()
@@ -179,7 +231,8 @@ def test_login_dialog_shows_errors_and_never_closes_with_active_worker(monkeypat
     d.reject();assert not d.isVisible()
 
 
-def test_real_worker_manual_finish_without_console_and_browser_reaped(tmp_path,monkeypatch):
+@pytest.fixture
+def routed_login(tmp_path, monkeypatch):
     from tests.login_worker_fakes import routed_browser
     from max_logistics_collector.max_browser import DomContract
     root=tmp_path/'browser';root.mkdir()
@@ -190,12 +243,39 @@ def test_real_worker_manual_finish_without_console_and_browser_reaped(tmp_path,m
     cfg=dict(chat_url='https://max.ru/c/SYNTHETIC',chat_title='TEST CHAT',_fixture_html=html)
     contract=DomContract('.history','.messageWrapper','.capsule','.text','.time',None,r'https://max.ru/c/(?P<chat>[^/]+)/(?P<message>[^/]+)',chat_title='#title')
     monkeypatch.setattr(login,'login_settings',lambda workspace:(root,cfg,contract))
-    job=login.LoginProcess(tmp_path,worker=routed_browser)
+    return root, cfg, routed_browser
+
+
+def test_real_worker_manual_finish_without_console_and_browser_reaped(tmp_path, routed_login):
+    root, _, worker = routed_login
+    job = login.LoginProcess(tmp_path, worker=worker)
     try:
-        wait(job,lambda:job.status=='opened')
+        try:
+            wait(job, lambda: job.status == 'opened')
+        except AssertionError as error:
+            failure = root / 'login-browser-failure.json'
+            details = failure.read_text(encoding='ascii') if failure.is_file() else 'no fixture exception recorded'
+            raise AssertionError(f'Browser did not open: {details}') from error
         job.request_finish();wait(job,lambda:job.done)
         assert job.result=='confirmed' and job.gate is None
+        assert not (root / 'login-browser-failure.json').exists()
         with session_gate(profile_dir=root,timeout=0):pass
+    finally:
+        if not job.done:job.request_cancel();wait(job,lambda:job.done)
+
+
+def test_failed_worker_navigation_records_sanitized_primary_reason(tmp_path, routed_login):
+    root, cfg, worker = routed_login
+    cfg['_fixture_abort_navigation'] = True
+    job = login.LoginProcess(tmp_path, worker=worker)
+    try:
+        wait(job, lambda: job.done)
+        assert job.result == 'login_error' and job.gate is None
+        details = json.loads((root / 'login-browser-failure.json').read_text(encoding='ascii'))
+        assert details == {'stage': 'navigation', 'exception': 'Error',
+                           'network_code': 'ERR_FAILED', 'winerror': None}
+        with session_gate(profile_dir=root, timeout=0):
+            pass
     finally:
         if not job.done:job.request_cancel();wait(job,lambda:job.done)
 

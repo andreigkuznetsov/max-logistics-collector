@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QLayout,QLabel,QScrollArea,QSizePolicy,QFrame,QLi
 
 class ActionFlow(QLayout):
     """Stable action order, wrapping only where the available width requires it."""
-    def __init__(self,parent=None):
-        super().__init__(parent);self._items=[];self.setContentsMargins(0,0,0,0);self.setSpacing(ACTION_SPACING)
+    def __init__(self,parent=None,*,align_last_right=False):
+        super().__init__(parent);self._items=[];self._align_last_right=align_last_right;self.setContentsMargins(0,0,0,0);self.setSpacing(ACTION_SPACING)
 
     def addItem(self,item):self._items.append(item)
     def count(self):return len(self._items)
@@ -35,6 +35,8 @@ class ActionFlow(QLayout):
             size=item.sizeHint()
             if line_height and x+size.width()>area.right()+1:
                 x=area.x();y+=line_height+self.spacing();line_height=0
+            if self._align_last_right and item is self._items[-1]:
+                x=max(x,area.right()+1-size.width())
             if not test:item.setGeometry(QRect(QPoint(x,y),size))
             x+=size.width()+self.spacing();line_height=max(line_height,size.height())
         return y+line_height-rect.y()+m.bottom()

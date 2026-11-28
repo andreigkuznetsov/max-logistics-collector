@@ -2,7 +2,7 @@
 from .app_identity import PRODUCT_NAME,AUTHOR,TELEGRAM,TELEGRAM_URL,DESCRIPTION,load_identity
 
 
-def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None,open_login=None,can_login=lambda:False):
+def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None,open_login=None,can_login=lambda:False,can_backups=lambda:True):
     from PySide6.QtCore import Qt,QSize,QEvent,QUrl
     from PySide6.QtGui import QDesktopServices,QFont
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QFrame,QPushButton
@@ -49,6 +49,7 @@ def make_about_dialog(parent,*,identity=None,open_backups=None,open_support=None
     footer=QHBoxLayout();footer.setSpacing(ACTION_SPACING)
     if open_backups is not None:
         backups=QPushButton('Резервные копии');backups.setObjectName('openBackups')
+        backups.setEnabled(can_backups())
         def show_backups():
             if open_backups(d):
                 d.accept()

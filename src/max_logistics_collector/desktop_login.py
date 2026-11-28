@@ -14,11 +14,13 @@ class LoginError(RuntimeError):
     pass
 
 
-def login_settings(workspace):
+def login_settings(workspace, *, source=None):
     from .refresh_sources import load_source, MaxSource
+    from .network_read.source import NetworkSource
     from .history_probe import workspace_path, load_probe_config
-    source=load_source(workspace)
-    if not isinstance(source,MaxSource):raise LoginError('login_source_not_max')
+    if source is None:
+        source=load_source(workspace)
+    if not isinstance(source,(MaxSource,NetworkSource)):raise LoginError('login_source_not_max')
     root=workspace_path(source.root)
     cfg,contract,scope,offset=load_probe_config(root)
     if scope != source.scope:raise LoginError('login_profile_scope_changed')
@@ -61,7 +63,13 @@ def _worker(root,cfg,contract,go,finish,cancel,channel):
                         channel.send('not_confirmed')
                     else:
                         result='confirmed';break
-                page.wait_for_timeout(100)
+                try:
+                    page.wait_for_timeout(100)
+                except Exception:
+                    if not page.is_closed():
+                        raise
+                    result='window_closed'
+                    break
             else:result='cancelled'
         # Completion is sent only AFTER persistent context / driver cleanup.
         channel.send(result)
@@ -86,13 +94,14 @@ def _active(k,handle):
 
 class LoginProcess:
     """GUI-thread polling supervisor. Failure to prove cleanup retains the gate."""
-    def __init__(self,workspace,*,worker=_worker,clock=time.monotonic):
+    def __init__(self,workspace,*,worker=_worker,clock=time.monotonic,source=None):
         from .access import session_gate
         from .refresh_diagnostic import _job
         self.clock=clock;self.started=clock();self.stopping=None
         self.status='starting';self.result=None;self.done=False;self.admitted=False;self.checking=None
         self.process=None;self.job=None;self.pipe=None;self.gate=None
-        root,cfg,contract=login_settings(workspace)
+        root,cfg,contract=(login_settings(workspace,source=source) if source is not None
+                           else login_settings(workspace))
         gate=session_gate(profile_dir=root,mode='maintenance',timeout=0)
         gate.__enter__();self.gate=gate
         try:
@@ -167,9 +176,9 @@ class LoginProcess:
 TEXT={
  'starting':'Открывается браузер профиля этого хранилища…',
  'opened':'Войдите вручную в открытом браузере и откройте настроенный чат. Затем нажмите «Проверить и завершить вход».',
- 'checking':'Проверяется авторизация и настроенный чат…',
- 'not_confirmed':'Вход или настроенный чат не подтверждён. Завершите вход и откройте нужный чат, затем повторите проверку.',
- 'confirmed':'Вход и открытый настроенный чат подтверждены. Браузер закрыт. Можно обновить сообщения.',
+ 'checking':'Проверяются авторизация и видимый заголовок…',
+ 'not_confirmed':'Не удалось подтвердить вход и совпадение видимого заголовка. Завершите вход, откройте нужный чат и повторите проверку.',
+ 'confirmed':'Вход подтверждён, видимый заголовок совпадает с настройкой. Браузер закрыт. Сетевой сбор проверит ID чата отдельно.',
  'cancelled':'Вход отменён. Браузер закрыт.',
  'window_closed':'Окно браузера закрыто. Вход не подтверждён; при необходимости повторите вход.',
  'login_error':'Не удалось завершить вход. Браузер закрыт. Проверьте доступность MAX и установленного браузера.',
@@ -178,7 +187,7 @@ TEXT={
 }
 
 
-def login_dialog(parent,workspace,*,factory=LoginProcess):
+def login_dialog(parent,workspace,*,factory=LoginProcess,source=None):
     from PySide6.QtCore import QTimer,Qt
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QPushButton
     class Dialog(QDialog):
@@ -194,7 +203,7 @@ def login_dialog(parent,workspace,*,factory=LoginProcess):
     status.setWordWrap(True);layout.addWidget(status)
     finish=QPushButton('Проверить и завершить вход');finish.setObjectName('finishMaxLogin');layout.addWidget(finish)
     cancel=QPushButton('Отменить вход');cancel.setObjectName('cancelMaxLogin');layout.addWidget(cancel)
-    try:d.job=factory(workspace)
+    try:d.job=factory(workspace,source=source) if source is not None else factory(workspace)
     except Exception:
         status.setText('Не удалось открыть вход: профиль занят или его настройки недоступны. Сбор не запускался.')
         finish.setEnabled(False);cancel.setText('Закрыть');cancel.clicked.connect(d.reject);return d

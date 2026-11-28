@@ -83,7 +83,7 @@ def test_native_partial_read_remains_partial_even_with_backup_debt(app):
     output=result(d)
     assert 'Обновление выполнено частично' in output and 'Проверены не все сообщения' in output
     assert 'Не проверены сообщения за' not in output
-    assert 'Сообщений с ошибкой чтения: 1' in output and 'Проверенный период:' not in output
+    assert 'Не удалось прочитать сообщений: 1' in output and 'Проверенный период:' not in output
     assert output.count('создание резервной копии')==1
     assert not d.findChild(QLabel,'refreshRequestError').isVisible()
     d.reject()
