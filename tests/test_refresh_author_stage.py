@@ -102,13 +102,21 @@ def test_separator_must_be_single_before_first_card(page,tmp_path,position):
     assert all(o.author is None for o in values if o.key.source_message_id in ('GROUP-A2','GROUP-A3'))
 
 
-def test_real_spawned_max_source_runs_shared_author_stage_and_keeps_unique_counts(tmp_path,monkeypatch):
+@pytest.mark.parametrize('leaf_day', [False, True])
+def test_real_spawned_max_source_runs_shared_author_stage_and_keeps_unique_counts(tmp_path,monkeypatch,leaf_day):
     from tests.test_refresh_process import source
     from max_logistics_collector.synthetic_demo import prepare_workspace
     monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH','D:/git/max-logistics-collector/.playwright/browsers')
     html=HTML.replace('</div></div>\n<div data-testid="composer">',
         '<div class="item" data-index="104"><div class="capsuleSeparator"><div class="capsule">2026-11-14</div></div></div></div></div>\n<div data-testid="composer">')
-    html+='<script>'+SCRIPT+'</script>'
+    variant = '''
+        const header = day.firstElementChild;
+        const leaf = document.createElement('span');
+        leaf.textContent = header.textContent;
+        header.replaceWith(leaf);
+        first.querySelector(':scope > .block').setAttribute('role', 'listitem');
+    ''' if leaf_day else ''
+    html+='<script>'+SCRIPT+variant+'</script>'
     s=source(tmp_path,dict(_fixture_html=html,seconds=120,transition_ms=100))
     workspace=prepare_workspace(tmp_path/'data')
     result=execute(workspace,s,PERIOD)

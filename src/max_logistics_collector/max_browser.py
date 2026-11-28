@@ -874,17 +874,27 @@ class BrowserAdapter:
                 else:raise cleanup_errors[0][1]
 
     def _day_for(self, node):
+        from .observed_day import VALID_LEAF_DAY_JS, leaf_day_selector
         raw = node.evaluate('''(node, c) => {
+            const validLeafDay=(''' + VALID_LEAF_DAY_JS + ''');
             const root = document.querySelector(c.timeline);
             if (!node.isConnected || !root?.contains(node)) return null;
             let day = null;
-            for (const item of root.querySelectorAll(c.day + ', ' + c.message)) {
+            const wrapper=c.leafDay?'.capsuleSeparator':null;
+            const selector=[c.day,c.message,wrapper].filter(Boolean).join(', ');
+            for (const item of root.querySelectorAll(selector)) {
                 if (item === node) return day;
-                if (item.matches(c.day)) day = item.innerText;
+                // An unconfirmed heading must not let the previous date
+                // carry over to the cards below it during an addressed read.
+                if (wrapper&&item.closest('.messageWrapper')) continue;
+                if (wrapper&&item.matches(wrapper)) day = null;
+                if (item.matches(c.day)) {
+                    day = c.leafDay&&item.matches(c.leafDay)&&!validLeafDay(item,c.message)?null:item.innerText;
+                }
             }
             return null;
         }''', {'timeline': self.contract.timeline, 'day': self.contract.day,
-              'message': self.contract.message})
+              'message': self.contract.message, 'leafDay': leaf_day_selector(self.contract)})
         if raw is None:
             raise ExperimentError('message_day_context_changed')
         return parse_day(raw, self.clock().astimezone(self.offset), self.contract.calendar_year)
@@ -969,6 +979,13 @@ class BrowserAdapter:
         seen = {}; seen_fields = {}; author_evidence = {}
         card_failures=getattr(self,'card_failures',None)
         quiet=0;unconfirmed_rescans=0
+        identity_changed=getattr(self,'window_identity_changed',None)
+
+        def note_card_identity_change():
+            nonlocal unconfirmed_rescans
+            unconfirmed_rescans+=1
+            if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading')
+            self._event('read_window_rescan',reason='card_identity_changed',number=unconfirmed_rescans)
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
             previous_count=len(seen)
@@ -1119,6 +1136,9 @@ class BrowserAdapter:
                             rescan=True
                         elif resolver is not None:
                             resolver.record(key,'message_header')
+                        if identity_changed is not None and identity_changed(timeline):
+                            note_card_identity_change()
+                            rescan=True;break
                         observation=MessageObservation(key,self.clock(),fields[0],author,reading)
                         if key in seen:
                             if seen[key]==observation.payload():continue
@@ -1143,6 +1163,9 @@ class BrowserAdapter:
                                 return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i])&&root.innerText===v.text;
                             }''',{'selector':f'{c.day}, {c.message}','nodes':nodes,'text':batch_text})
                         window_stable=stable()
+                        if window_stable and identity_changed is not None and identity_changed(timeline):
+                            note_card_identity_change()
+                            rescan=True;continue
                         window_value={'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable,
                             'entries':window_entries,'facts_before':facts_before,'facts_after':facts_reader(timeline) if facts_reader else None}
                         stop=self.window_observer(window_value)
@@ -1151,6 +1174,7 @@ class BrowserAdapter:
                         if window_stable and validator is not None:
                             final=validator(timeline,nodes,batch_text,window_value['facts_after'])
                             window_stable=bool(final['valid'])
+                            if final.get('identity_changed'):note_card_identity_change()
                             if window_stable:stop=self.window_committer(window_value,final)
                         else:window_stable=window_stable and stable()
                 finally:
