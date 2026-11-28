@@ -176,6 +176,39 @@ def test_rejected_window_cannot_publish_durable_coverage(page,tmp_path,monkeypat
     assert dict(prepare_export(snap,ui_offset='+03:00').sheets['О выгрузке'])['Последнее успешное обновление']=='Нет подтверждённого успешного обновления'
 
 
+@pytest.mark.parametrize('transition', ['identity', 'class', 'remount'])
+def test_recycled_card_requires_fresh_identity_before_coverage(page, tmp_path, monkeypatch, transition):
+    import time
+    from max_logistics_collector import refresh_diagnostic
+
+    adapter, budget = prepare(page, tmp_path)
+    adapter.deadline = budget.deadline = time.monotonic() + 180
+    page.set_content(full_html())
+    original_shape = refresh_diagnostic.history_window_shape
+    states = []
+
+    def recycled_window(*args):
+        shape = original_shape(*args)
+        original = page.locator('[data-id="GROUP-B1"]')
+        if original.count():
+            original.evaluate('''async (node, transition) => {
+                const parent = node.parentNode, next = node.nextSibling, classes = node.className;
+                if (transition === 'class') node.className = '';
+                if (transition === 'remount') node.remove();
+                node.dataset.id = 'GROUP-REPLACEMENT';
+                await new Promise(resolve => queueMicrotask(resolve));
+                if (transition === 'class') node.className = classes;
+                if (transition === 'remount') parent.insertBefore(node, next);
+            }''', transition)
+        return shape
+
+    monkeypatch.setattr(refresh_diagnostic, 'history_window_shape', recycled_window)
+    batches = list(read_observed(adapter, budget, record=states.append))
+    complete = [state['proof']['chain'] for state in states if state.get('complete')]
+    assert complete and all('GROUP-B1' not in chain and 'GROUP-REPLACEMENT' in chain for chain in complete)
+    assert any(batch.checked for batch in batches)
+
+
 def test_compound_item_day_card_and_observed_auxiliary_branches(page,tmp_path):
     a,b=prepare(page,tmp_path);page.set_content(full_html())
     page.locator('[data-index="100"]').evaluate('''n=>{
