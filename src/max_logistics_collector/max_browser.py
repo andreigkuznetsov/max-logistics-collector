@@ -979,6 +979,13 @@ class BrowserAdapter:
         seen = {}; seen_fields = {}; author_evidence = {}
         card_failures=getattr(self,'card_failures',None)
         quiet=0;unconfirmed_rescans=0
+        identity_changed=getattr(self,'window_identity_changed',None)
+
+        def note_card_identity_change():
+            nonlocal unconfirmed_rescans
+            unconfirmed_rescans+=1
+            if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading')
+            self._event('read_window_rescan',reason='card_identity_changed',number=unconfirmed_rescans)
         resolver=AuthorResolver(self,self.author_contract,number,known_authors=author_evidence) if self.author_contract else None
         for step in range(c.max_scrolls):
             previous_count=len(seen)
@@ -1129,11 +1136,8 @@ class BrowserAdapter:
                             rescan=True
                         elif resolver is not None:
                             resolver.record(key,'message_header')
-                        identity_changed=getattr(self,'window_identity_changed',None)
                         if identity_changed is not None and identity_changed(timeline):
-                            unconfirmed_rescans+=1
-                            if unconfirmed_rescans>3:raise ExperimentError('window_changed_during_reading')
-                            self._event('read_window_rescan',reason='card_identity_changed',number=unconfirmed_rescans)
+                            note_card_identity_change()
                             rescan=True;break
                         observation=MessageObservation(key,self.clock(),fields[0],author,reading)
                         if key in seen:
@@ -1159,6 +1163,9 @@ class BrowserAdapter:
                                 return current.length===v.nodes.length&&current.every((n,i)=>n===v.nodes[i])&&root.innerText===v.text;
                             }''',{'selector':f'{c.day}, {c.message}','nodes':nodes,'text':batch_text})
                         window_stable=stable()
+                        if window_stable and identity_changed is not None and identity_changed(timeline):
+                            note_card_identity_change()
+                            rescan=True;continue
                         window_value={'pass_number':number,'number':step,'keys':tuple(window_keys),'cards':card_count,'outside_period':outside,'stable':window_stable,
                             'entries':window_entries,'facts_before':facts_before,'facts_after':facts_reader(timeline) if facts_reader else None}
                         stop=self.window_observer(window_value)
@@ -1167,6 +1174,7 @@ class BrowserAdapter:
                         if window_stable and validator is not None:
                             final=validator(timeline,nodes,batch_text,window_value['facts_after'])
                             window_stable=bool(final['valid'])
+                            if final.get('identity_changed'):note_card_identity_change()
                             if window_stable:stop=self.window_committer(window_value,final)
                         else:window_stable=window_stable and stable()
                 finally:

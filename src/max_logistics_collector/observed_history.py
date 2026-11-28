@@ -103,7 +103,8 @@ def window_facts(timeline, contract, *, nodes=None, text=None, expected=None, id
       if(c.check){
         const current=[...root.querySelectorAll(c.day+','+c.message)];
         const structure=Object.fromEntries(c.keys.map(k=>[k,facts[k]]));
-        facts.valid=(!c.identityGuard||!c.identityGuard.changed(root))&&current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
+        facts.identity_changed=!!c.identityGuard&&c.identityGuard.changed(root);
+        facts.valid=!facts.identity_changed&&current.length===c.nodes.length&&current.every((n,i)=>n===c.nodes[i])&&
           root.innerText===c.text&&JSON.stringify(structure)===JSON.stringify(c.expected)&&
           JSON.stringify(facts.control_markup)===JSON.stringify(c.markup);
       }
