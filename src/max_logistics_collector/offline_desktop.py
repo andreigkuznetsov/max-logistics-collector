@@ -103,6 +103,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.summary = QLabel(f'Сохранённый набор: {len(projection.accepted) + len(projection.clarification) + len(projection.excluded) + projection.not_included} · '
                 f'Принятые: {len(projection.accepted)} · Требуют уточнения: {len(projection.clarification)} · Исключённые вручную: {len(projection.excluded)} · Не включены автоматически: {projection.not_included} · '
                 f'Историческая структура подтверждена: {sum(r.organization_confirmed for r in projection.accepted)} из {len(projection.accepted)} принятых')
+            self.summary.setObjectName('savedSummary')
             self.summary.setWordWrap(True)
             layout.addWidget(self.summary)
             self.search = QLineEdit()
@@ -168,6 +169,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 for table in self.tables:
                     table.itemSelectionChanged.connect(self.update_actions)
             self.visible_count = QLabel()
+            self.visible_count.setObjectName('visibleCount')
             layout.addWidget(self.visible_count)
             footer = QLabel(('Ручные решения сохраняются в копии. ' if controller else 'Только чтение копии. ') +
                 'Счётчики не доказывают полноту чата. Enter или двойной щелчок - подробности.')
@@ -178,11 +180,21 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
             self.render_freshness()
             self.search.textChanged.connect(self.search_changed)
             self.tabs.currentChanged.connect(self.tab_changed)
-            self.setStyleSheet('QMainWindow{background:#f4f7f8;color:#183541} QLabel#title{font-size:25px;font-weight:600} '
-                'QTableWidget,QTextEdit{background:white;border:1px solid #d6e0e5;selection-background-color:#d2e9e5;selection-color:#183a37} '
-                'QHeaderView::section{background:#e6eef1;border:0;padding:8px} '
-                'QTabBar::tab{padding:10px 20px} QTabBar::tab:selected{background:#d2e9e5} '
-                'QLabel#footer{color:#526a76} '+CONTROL_STYLE)
+            self.setStyleSheet(
+                'QMainWindow#offlineFlights{background:#f4f7f8} '
+                'QLabel#title{font-size:25px;font-weight:600;color:#183541} '
+                'QLabel#savedSummary,QLabel#visibleCount{color:#183541} '
+                'QTableWidget,QTextEdit{background:white;color:#183541;border:1px solid #d6e0e5;'
+                'alternate-background-color:#f4f7f8;selection-background-color:#d2e9e5;selection-color:#183a37} '
+                'QTableWidget{gridline-color:#d6e0e5} '
+                'QHeaderView::section{background:#e6eef1;color:#183541;border:0;padding:8px} '
+                'QTabWidget#flightTabs::pane{border:1px solid #d6e0e5} '
+                'QTabWidget#flightTabs QTabBar::tab{background:#e6eef1;color:#183541;'
+                'border-top:3px solid transparent;padding:10px 20px} '
+                'QTabWidget#flightTabs QTabBar::tab:selected{background:#d2e9e5;color:#183a37;'
+                'border-top-color:#307d73} '
+                'QLabel#footer{color:#526a76} ' + CONTROL_STYLE
+            )
             for index in range(3):
                 self.render(index)
             self.update_visible()
