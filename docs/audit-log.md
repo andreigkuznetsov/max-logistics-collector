@@ -1,3 +1,41 @@
+# Подтверждение общего аудита main — 28.11.2026
+
+Проверенная точка отсчёта **1081ca82ebe4bca58136fa80d9763a4e4f961886**,
+tree 2b20ef3c608e4562b8c337a15e531f128f3491e3. Новый интервал **0/5**.
+Локальная main и origin/main совпадают. Дерево идентично объединению
+61bca19aadefc52d4b4d6a59622703ddfce7e5f3, включая документацию.
+
+Перед подтверждением интервал содержал девять рабочих PR от
+f32c412606099ff47915b3c20a8987f4300923fd. Исходные пять — #156, #164, #166, #168, #170.
+#161 документационный. Четыре исправления учитывались до завершения проверки.
+
+| Исправление | Merge SHA | Issue |
+| --- | --- | --- |
+| [#174](https://github.com/andreigkuznetsov/max-logistics-collector/pull/174) | 6176ac8c31231d43a154824dfaee37f7fde19ef9 | [#173](https://github.com/andreigkuznetsov/max-logistics-collector/issues/173) открыта |
+| [#176](https://github.com/andreigkuznetsov/max-logistics-collector/pull/176) | 37bf3c2025ba20b9bf6cbc61e95fa19ebac3cd67 | [#175](https://github.com/andreigkuznetsov/max-logistics-collector/issues/175) открыта |
+| [#178](https://github.com/andreigkuznetsov/max-logistics-collector/pull/178) | 7e851a1198de35885d3fa6001940bd1f24757699 | [#177](https://github.com/andreigkuznetsov/max-logistics-collector/issues/177) открыта |
+| [#180](https://github.com/andreigkuznetsov/max-logistics-collector/pull/180) | 1081ca82ebe4bca58136fa80d9763a4e4f961886 | [#179](https://github.com/andreigkuznetsov/max-logistics-collector/issues/179) открыта |
+
+Независимые контуры Reader, Store и Delivery закрыли четыре исходных
+блокера. Новых блокеров рабочего кода не обнаружено. Авторская проверка
+объединённого дерева — 78 passed. Первичные неуспехи, адресные повторы и
+известные #134 и #144 сохранены в отчётах. Два дополнительных P2 касаются
+счётчика импорта и состояния окна при первичном отказе закрытия SQLite.
+Сетевой источник и комплект 0.2.0 в эту проверку не входят.
+
+Широкий вспомогательный прогон Reader исключён. Устаревший тест запустил
+дочерний браузер с пустым тестовым профилем, который загрузил тестовый
+маршрут веб-службы и остановился на запросе авторизации. Пользовательская
+авторизация, чтение сообщений и изменения MAX не выполнялись. Процессы
+подтверждённо завершены. Правка изоляции f3d2f2e9a3d3acbb061fe0a3967eec25909a2683 вне main.
+
+Файлы отчётов и контрольные суммы:
+
+- AUDIT-READER.md — SHA-256 c073824b125bdaac3df92a98626ec2d6e6bdc7c83aeb13dc889d0a362ddabefc.
+- AUDIT-STORE.md — SHA-256 738b5332d5bac638c507677fc61dd917ceaebb308a5fc2b1b492e5f410806795.
+- AUDIT-DELIVERY.md — SHA-256 4eed14bcfd581f23b695939be5206b2012e634de815d4e15e5b169370d3f2180.
+- AUDIT-FINAL.md — SHA-256 5582b4d40962745507654a449bd1c4d8cbf39c315c2c9550cf64f79e5da12915.
+
 # Merge PR #156 и завершение досрочного общего аудита — 24.11.2026
 
 PR #156 слит обычным merge в 18:11:18 МСК. Merge и локальная main
