@@ -17,6 +17,23 @@ END=datetime(2026,11,26,5,18,tzinfo=ZONE)
 START_MS=int(BEGIN.timestamp())*1000
 END_MS=int(END.timestamp())*1000
 HOST='https://web.max.ru'
+# Confirmed manually in the web client while loading older chat history.
+TRUSTED_WSS_ORIGINS = frozenset({('api.oneme.ru', 443)})
+ORIGIN_REFUSALS = frozenset({
+    'network_page_origin_unconfirmed', 'network_wss_origin_unconfirmed',
+    'network_wss_origin_unconfigured',
+})
+
+
+def origin(url, scheme):
+    try:
+        parts = urlsplit(url)
+        if parts.scheme == scheme and parts.hostname and parts.username is None and parts.password is None:
+            return parts.hostname, 443 if parts.port is None else parts.port
+    except ValueError:
+        return None
+    return None
+
 TIMELINE='.scrollListScrollable:has(.messageWrapper)'
 LIMIT=240
 MAX_STEPS=30
@@ -260,17 +277,37 @@ class PassiveFrames:
         self.chat_metadata_conflicts=set()
         self.chat_metadata_limited=set()
         self.cache_error=False
+        self.origin_fault = None
 
-    def attach(self,page):
+    def confirm_page(self, url, trusted_page):
+        if trusted_page is None or origin(url, 'https') != trusted_page:
+            self.origin_fault = self.origin_fault or 'network_page_origin_unconfirmed'
+        return self.origin_fault is None
+
+    def attach(self, page, trusted_page, trusted_wss):
+        def navigated(frame):
+            if frame == page.main_frame:
+                self.confirm_page(frame.url, trusted_page)
+
         def socket(ws):
-            if urlsplit(ws.url).scheme!='wss':
+            if not self.confirm_page(page.url, trusted_page):
+                return
+            if origin(ws.url, 'wss') not in trusted_wss:
+                self.origin_fault = 'network_wss_origin_unconfirmed'
                 return
             self.socket_count+=1
             socket_id=self.socket_count
+
+            def receive(side, data):
+                if self.confirm_page(page.url, trusted_page):
+                    self.receive(socket_id, side, data)
+
             ws.on('close',lambda *_:self.closed.add(socket_id))
-            ws.on('framesent',lambda data:self.receive(socket_id,'out',data))
-            ws.on('framereceived',lambda data:self.receive(socket_id,'in',data))
-        page.on('websocket',socket)
+            ws.on('framesent',lambda data:receive('out',data))
+            ws.on('framereceived',lambda data:receive('in',data))
+
+        page.on('framenavigated', navigated)
+        page.on('websocket', socket)
 
     def receive(self,socket,side,data):
         if not isinstance(data,bytes) or len(data)<10:
@@ -508,10 +545,11 @@ def close_context(net, context, run):
     except Exception as error:
         fault = net.fault or 'network_browser_interrupted'
         primary = error
-    fault = finish_observation(net, fault)
+    fault = net.origin_fault or finish_observation(net, fault)
     net.active = False
-    net.contacts.enrich(net.target_socket,net.pages)
-    details=network_details(net)
+    if not net.origin_fault:
+        net.contacts.enrich(net.target_socket,net.pages)
+    details = {} if net.origin_fault else network_details(net)
     try:
         context.close()
     except Exception as error:
@@ -520,11 +558,16 @@ def close_context(net, context, run):
         else:
             fault = 'network_context_close_failed'
             primary = error
+    if net.origin_fault:
+        return (), net.origin_fault, net.steps, BrowserFailures(primary, cleanup), {}
     issues=BrowserFailures(primary,cleanup,quarantined_ids=net.quarantined_ids)
     return net.pages, fault, net.steps, issues, details
 
 
-def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step_limit=MAX_STEPS):
+def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step_limit=MAX_STEPS,
+          trusted_page=origin(HOST, 'https'), trusted_wss=TRUSTED_WSS_ORIGINS):
+    if not trusted_wss:
+        return (), 'network_wss_origin_unconfigured', 0
     from playwright.sync_api import sync_playwright
     from max_logistics_collector.private_diagnostics import _AUTH_UI_JS
     import os
@@ -537,36 +580,51 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
 
     def browse(ctx):
         page=ctx.pages[0] if ctx.pages else ctx.new_page()
-        net.attach(page)
+        net.attach(page, trusted_page, trusted_wss)
         page.set_default_timeout(2100)
         page.goto(url,wait_until='domcontentloaded',timeout=14000)
+        def confirmed():
+            return net.confirm_page(page.url, trusted_page)
+
+        if not confirmed():
+            return net.origin_fault
         rows=page.locator('.scrollListScrollable button.cell:has(h3.title)')
         headings=page.locator('span.title .name .text,span.title .name > .text')
         def target():
-            return [x.strip() for x in headings.all_inner_texts()].count(title)==1 and page.locator(TIMELINE).count()==1
+            if not confirmed():
+                return False
+            titles = [text.strip() for text in headings.all_inner_texts()]
+            return confirmed() and titles.count(title) == 1 and page.locator(TIMELINE).count() == 1 and confirmed()
+
+        def authorization_required():
+            return confirmed() and page.evaluate(_AUTH_UI_JS)
         net.active=target()
         chosen=net.active
-        while not cancel.is_set() and time.monotonic()<deadline-15 and not target():
-            if page.evaluate(_AUTH_UI_JS):
+        while not net.origin_fault and not cancel.is_set() and time.monotonic()<deadline-15 and not target():
+            if authorization_required():
                 return 'authorization_required'
+            if not confirmed():
+                return net.origin_fault
             exact=[i for i,x in enumerate(rows.locator('h3.title').all_inner_texts()) if x==title]
             if len(exact)==1 and not chosen:
                 row=rows.nth(exact[0])
-                if (row.is_visible() and row.locator('h3.title').inner_text()==title
-                        and not cancel.is_set() and time.monotonic()<deadline-15):
+                if (row.is_visible() and confirmed() and row.locator('h3.title').inner_text()==title
+                        and not cancel.is_set() and time.monotonic()<deadline-15 and confirmed()):
                     net.active=True
                     row.click()
                     chosen=True
+            if net.origin_fault:
+                return net.origin_fault
             page.wait_for_timeout(300)
-        if cancel.is_set():
-            return None
+        if net.origin_fault or cancel.is_set():
+            return net.origin_fault
         if not target() or not net.active:
             return 'network_chat_not_confirmed'
         # Let the initial request settle before asking the UI for older history.
         page.wait_for_timeout(600)
-        while not cancel.is_set() and time.monotonic()<deadline and not net.fault:
+        while not net.origin_fault and not cancel.is_set() and time.monotonic()<deadline and not net.fault:
             if not target():
-                return 'authorization_required' if page.evaluate(_AUTH_UI_JS) else 'network_chat_lost'
+                return 'authorization_required' if authorization_required() else 'network_chat_lost'
             pending=[entry for entry in net.pending.values() if entry[0]==net.chat]
             if pending:
                 if time.monotonic()-min(entry[2] for entry in pending)>=15:
@@ -581,41 +639,47 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
             if not box:
                 return 'network_timeline_missing'
             progress({'stage':f'Сетевое наблюдение · порций {len(net.pages)} · прокруток {net.steps+1}'})
+            if not confirmed():
+                return net.origin_fault
             page.mouse.move(box['x']+box['width']*.50,box['y']+box['height']*.40)
-            if cancel.is_set() or time.monotonic()>=deadline:
+            if cancel.is_set() or time.monotonic()>=deadline or not confirmed():
                 break
             net.steps+=1
             page.mouse.wheel(0,-max(1250,int(box['height']*2.0)))
             for _ in range(8):
-                if cancel.is_set() or time.monotonic()>=deadline:
+                if net.origin_fault or cancel.is_set() or time.monotonic()>=deadline:
                     break
                 page.wait_for_timeout(150)
+        if net.origin_fault:
+            return net.origin_fault
         socket=net.target_socket
         def unresolved():
             return net.contacts.unresolved(socket,net.pages,net.start_ms,net.end_ms)
         if not cancel.is_set() and unresolved() and not net.fault:
             stop=min(deadline,time.monotonic()+CONTACT_WINDOW_MS/1000)
-            while not cancel.is_set() and unresolved() and socket not in net.closed and socket not in net.contacts.relogged:
+            while not net.origin_fault and not cancel.is_set() and unresolved() and socket not in net.closed and socket not in net.contacts.relogged:
                 wait_ms=min(125,int((stop-time.monotonic())*1000))
                 if wait_ms<=0:
                     break
                 page.wait_for_timeout(wait_ms)
             many=unresolved()
             viewer=net.contacts.login.get(socket)
-            if viewer and many and not cancel.is_set() and target() and socket not in net.closed:
+            if not net.origin_fault and viewer and many and not cancel.is_set() and target() and socket not in net.closed:
                 available_ms=min(1000,int((deadline-time.monotonic())*1000))
                 if available_ms>0:
                     try:
                         order=sorted(many)[:256]
                         raw=read_cached_names(page,viewer,order,timeout_ms=available_ms)
-                        if (not cancel.is_set() and socket not in net.closed and target()
+                        if (not net.origin_fault and not cancel.is_set() and socket not in net.closed and target()
                                 and net.contacts.login.get(socket)==viewer and time.monotonic()<deadline):
                             net.contacts.add_cached(socket,raw,set(order))
                     except Exception:
                         # Optional enrichment fails closed.
                         net.cache_error=True
+        if not confirmed():
+            return net.origin_fault
         if not cancel.is_set() and not target():
-            return 'authorization_required' if page.evaluate(_AUTH_UI_JS) else 'network_chat_lost'
+            return 'authorization_required' if authorization_required() else 'network_chat_lost'
         return None
 
     outcome=None

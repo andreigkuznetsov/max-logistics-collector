@@ -2,6 +2,9 @@
 from .observer import ZONE
 
 REASONS = {
+    'network_page_origin_unconfirmed':'Не подтверждён адрес веб-клиента MAX.',
+    'network_wss_origin_unconfirmed':'Не подтверждён источник сетевых данных MAX.',
+    'network_wss_origin_unconfigured':'Для сетевого чтения ещё не подтверждён адрес транспорта MAX.',
     'authorization_required':'Сеанс MAX завершён. Откройте «Войти в MAX», затем повторите наблюдение.',
     'network_upper_boundary_not_observed':'Не удалось подтвердить загрузку актуального конца чата.',
     'network_lower_boundary_not_observed':'История не дошла до начала выбранного периода.',

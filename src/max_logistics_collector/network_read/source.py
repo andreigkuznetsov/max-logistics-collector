@@ -13,7 +13,7 @@ from max_logistics_collector.message_refresh import Batch, RefreshCancelled
 from max_logistics_collector.storage import (AuthorReading, MessageKey, MessageObservation, MessageTimeReading,
                                             RequestedPeriod, RunScope, TextReading)
 from .presentation import show_result
-from .observer import BEGIN,END,ZONE,START_MS,END_MS,token,record_identity
+from .observer import BEGIN,END,ZONE,START_MS,END_MS,token,record_identity,ORIGIN_REFUSALS
 PERIOD=RequestedPeriod(BEGIN,END)
 CAPTION=f"{BEGIN:%d.%m.%Y %H:%M}–{END:%d.%m.%Y %H:%M} МСК, конец исключён"
 
@@ -65,13 +65,13 @@ class PassiveSource:
         yield self.batches(period,cancel,progress)
 
     @contextmanager
-    def open_with_history(self, period, cancel, progress, get_message, *, storage_identity=None):
+    def open_with_history(self, period, cancel, progress, get_message, *, storage_identity=None, outcome=None):
         if not self.selectable and period != PERIOD:
             raise ValueError('fixed_experiment_period_required')
         yield self.batches(period, cancel, progress, get_message=get_message,
-                           storage_identity=storage_identity)
+                           storage_identity=storage_identity, outcome=outcome)
 
-    def batches(self,period,cancel,progress,*,get_message=None,storage_identity=None):
+    def batches(self,period,cancel,progress,*,get_message=None,storage_identity=None,outcome=None):
         self.details=None
         path=self.workspace/'passive-network-private.json'
         database = None
@@ -87,13 +87,16 @@ class PassiveSource:
                 metadata = json.loads(path.read_bytes())
                 if isinstance(metadata, dict) and metadata.get('database') == database:
                     saved = metadata['messages']
-        reader=self.collect(period,cancel,progress) if self.selectable else self.collect(cancel,progress)
-        pages,fault,steps,*failures=reader
-        lower=period.requested_from.timestamp()*1000
-        upper=period.requested_to.timestamp()*1000
+        if outcome is None:
+            outcome = self.collect(period,cancel,progress) if self.selectable else self.collect(cancel,progress)
+        pages,fault,steps,*failures=outcome
         issues = failures[0] if failures else ()
         primary = getattr(issues,'primary',None)
         secondary = getattr(issues,'cleanup',issues)
+        if fault in ORIGIN_REFUSALS:
+            raise network_failure(fault, primary, secondary)
+        lower=period.requested_from.timestamp()*1000
+        upper=period.requested_to.timestamp()*1000
         self.details={**(failures[1] if len(failures)>1 else {}), 'pages':len(pages), 'scrolls':steps}
         if cancel.is_set():
             raise RefreshCancelled()
@@ -210,3 +213,12 @@ class NetworkSource(PassiveSource):
                 return watch(self.runtime, profile, scope.chat_id, cfg['chat_title'], cancel, progress, period=period)
 
         super().__init__(workspace, config['chat_id'], collect, selectable=True)
+
+    def prepare_with_history(self, period, cancel, progress, get_message, *, storage_identity):
+        self.details = None
+        outcome = self.collect(period, cancel, progress)
+        if outcome[1] in ORIGIN_REFUSALS:
+            issues = outcome[3] if len(outcome) > 3 else ()
+            raise network_failure(outcome[1], getattr(issues, 'primary', None), getattr(issues, 'cleanup', issues))
+        return self.open_with_history(period, cancel, progress, get_message,
+                                      storage_identity=storage_identity, outcome=outcome)
