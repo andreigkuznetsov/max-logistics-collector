@@ -17,8 +17,8 @@ END=datetime(2026,11,26,5,18,tzinfo=ZONE)
 START_MS=int(BEGIN.timestamp())*1000
 END_MS=int(END.timestamp())*1000
 HOST='https://web.max.ru'
-# Historical captures retained pseudonyms for transport hosts, not a verified authority.
-TRUSTED_WSS_ORIGINS = frozenset()
+# Confirmed manually in the web client while loading older chat history.
+TRUSTED_WSS_ORIGINS = frozenset({('api.oneme.ru', 443)})
 ORIGIN_REFUSALS = frozenset({
     'network_page_origin_unconfirmed', 'network_wss_origin_unconfirmed',
     'network_wss_origin_unconfigured',

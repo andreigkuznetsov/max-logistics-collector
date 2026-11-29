@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 from threading import Event
+from time import sleep
 
 import pytest
 
@@ -123,15 +124,15 @@ def test_network_origin_refusal_leaves_store_and_sidecar_untouched(tmp_path, fau
     assert sidecar.read_bytes() == b'{}'
 
 
-def test_missing_production_transport_stops_without_browser(monkeypatch):
+def test_empty_transport_policy_stops_without_browser(monkeypatch):
     from playwright import sync_api
 
     def unexpected():
         pytest.fail('An unconfirmed production transport must not launch a browser.')
 
     monkeypatch.setattr(sync_api, 'sync_playwright', unexpected)
-    assert observer.watch(Path('runtime'), Path('profile'), '42', 'Synthetic', Event(), lambda _: None) == (
-        (), 'network_wss_origin_unconfigured', 0)
+    assert observer.watch(Path('runtime'), Path('profile'), '42', 'Synthetic', Event(), lambda _: None,
+                          trusted_wss=frozenset()) == ((), 'network_wss_origin_unconfigured', 0)
 
 
 @pytest.mark.parametrize('action', ['click', 'wheel'])
@@ -174,3 +175,77 @@ def test_late_redirect_prevents_browser_input(monkeypatch, action):
                                      trusted_wss=TRANSPORT)
     assert not pages and fault == 'network_page_origin_unconfirmed'
     assert inputs == []
+
+
+@pytest.mark.parametrize(('socket_url', 'accepted'), [
+    ('wss://api.oneme.ru/websocket', True),
+    ('wss://api.oneme.ru:443/websocket', True),
+    ('wss://oneme.ru/websocket', False),
+    ('wss://other.api.oneme.ru/websocket', False),
+    ('wss://api.oneme.ru:444/websocket', False),
+], ids=['default-443', 'explicit-443', 'other-host', 'subdomain', 'other-port'])
+def test_default_wss_policy_before_sqlite(tmp_path, monkeypatch, socket_url, accepted):
+    from contextlib import nullcontext
+    from playwright import sync_api
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.storage import MessageKey
+
+    workspace = prepare_workspace(tmp_path / 'workspace')
+    database = workspace / 'messages.sqlite3'
+    sidecar = workspace / 'passive-network-private.json'
+    sidecar.write_bytes(b'{}')
+    before = database.read_bytes()
+    page = Page('about:blank')
+    socket = Events()
+    socket.url = socket_url
+
+    def goto(url, **_options):
+        assert url == 'https://web.max.ru'
+        page.navigate(url)
+
+    delivered = False
+
+    def deliver(milliseconds):
+        nonlocal delivered
+        if delivered:
+            sleep(milliseconds / 1000)
+            return
+        delivered = True
+        page.emit('websocket', socket)
+        start, end = (int(value.timestamp() * 1000)
+                      for value in (PERIOD.requested_from, PERIOD.requested_to))
+        rows = [dict(id=mid, time=ts, sender=11, text='synthetic', attaches=[])
+                for mid, ts in ((22, start-1000), (23, start+1000), (24, end))]
+        socket.emit('framesent', packet(49, 1, {'chatId': 42, 'from': end}))
+        socket.emit('framereceived', packet(49, 1, {'chatId': 42, 'messages': rows}))
+
+    page.goto = goto
+    page.set_default_timeout = lambda _: None
+    page.wait_for_timeout = deliver
+    page.locator = lambda _: SimpleNamespace(all_inner_texts=lambda: ['Synthetic'], count=lambda: 1)
+    context = Context()
+    context.pages = [page]
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *_a, **_k: context))
+    monkeypatch.setattr(sync_api, 'sync_playwright', lambda: nullcontext(engine))
+    monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH', 'synthetic')
+
+    def collect(period, cancel, progress):
+        return observer.watch(tmp_path, tmp_path, '42', 'Synthetic', cancel, progress, period=period)
+
+    source = object.__new__(NetworkSource)
+    PassiveSource.__init__(source, workspace, '42', collect, selectable=True)
+    result = execute(workspace, source, PERIOD)
+    assert not result.checked
+    if accepted:
+        assert result.stop_reason == 'coverage_not_confirmed'
+        assert result.message_counts == {'inserted': 1}
+        assert sidecar.read_bytes() != b'{}'
+        with DesktopSession(workspace) as session:
+            key = MessageKey('max', 'max_link', '42', observer.token(23))
+            assert session.store.get_message(key).current_version.text == 'synthetic'
+    else:
+        assert result.stop_reason == 'network_wss_origin_unconfirmed'
+        assert not socket.callbacks and not result.message_counts
+        assert result.run_id is None and result.backup is None
+        assert database.read_bytes() == before
+        assert sidecar.read_bytes() == b'{}'
