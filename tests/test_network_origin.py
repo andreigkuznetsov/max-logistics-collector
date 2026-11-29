@@ -249,3 +249,32 @@ def test_default_wss_policy_before_sqlite(tmp_path, monkeypatch, socket_url, acc
         assert result.run_id is None and result.backup is None
         assert database.read_bytes() == before
         assert sidecar.read_bytes() == b'{}'
+
+
+@pytest.mark.parametrize(('fault', 'status', 'stage', 'reason'), [
+    ('network_wss_origin_unconfirmed', 'error', 'period_reading', 'network_wss_origin_unconfirmed'),
+    ('network_frame_decode_error', 'error', 'period_reading', 'network_frame_decode_error'),
+    ('network_no_history_pages', 'error', 'period_reading', 'network_no_history_pages'),
+    (None, 'incomplete', 'verify_coverage', 'coverage_not_confirmed'),
+])
+def test_network_support_zip_identifies_source_and_stop(tmp_path, fault, status, stage, reason):
+    from io import BytesIO
+    import json
+    from zipfile import ZipFile
+
+    from max_logistics_collector.support_export import export_bytes
+
+    workspace = prepare_workspace(tmp_path / 'saved')
+    rows = () if fault else [[observer.parse(dict(
+        id=23, time=observer.START_MS + 1000, sender=11, text='fixture-private-text', attaches=[]))]]
+    source = object.__new__(NetworkSource)
+    PassiveSource.__init__(source, workspace, '42', lambda *_: (rows, fault, 0), selectable=True)
+    result = execute(workspace, source, PERIOD)
+    assert result.technical_journal_saved
+    with ZipFile(BytesIO(export_bytes(workspace))) as archive:
+        raw = archive.read('operations.jsonl')
+        assert b'fixture-private-text' not in raw
+        row = json.loads(raw)
+    assert (row['source_mode'], row['status'], row['stop_stage'], row['stop_reason']) == (
+        'max_network', status, stage, reason)
+    assert row['confirmed_bounds'] == [] and row['checked_intervals'] == 0

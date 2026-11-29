@@ -155,7 +155,7 @@ def _slot(path, index, owner):
     return header, [_record(json.loads(line)) for line in lines[1:]], info
 
 
-def _result_record(result, attempts=None, *, ui_offset='+03:00'):
+def _result_record(result, attempts=None, *, ui_offset='+03:00', source_mode=None):
     from .storage import RequestedPeriod
     from .refresh_state import ZONE
     period = result.requested
@@ -171,7 +171,7 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00'):
                           card_problems=getattr(result,'card_problems',()), skipped_cards=getattr(result,'skipped_cards',False),
                           read_errors=getattr(result,'read_errors',None),
                           checked_intervals=len(result.checked), stop_reason=result.stop_reason,
-                          diagnostic_version=3, source_details=result.source_details,
+                          diagnostic_version=3, source_mode=source_mode, source_details=result.source_details,
                           requested_period=bounds(period.requested_from, period.requested_to) if valid_period else None,
                           requested_timezone={'+03:00': 'Europe/Moscow', '+00:00': 'UTC'}.get(ui_offset) if valid_period else None,
                           confirmed_bounds=[bounds(a,b) for a,b in result.checked[:64]],
@@ -305,13 +305,14 @@ def save(workspace, destination, *, identity=None):
 
 
 
-def append_bounded(workspace, result, *, timeout=2, attempts=None, ui_offset='+03:00'):
+def append_bounded(workspace, result, *, timeout=2, attempts=None, ui_offset='+03:00', source_mode=None):
     """Isolated writer does not reexecute the GUI host's __main__ on Windows."""
     import subprocess
     import sys
     import time
     deadline = time.monotonic() + timeout
-    payload = json.dumps(_result_record(result, attempts, ui_offset=ui_offset), ensure_ascii=True,
+    payload = json.dumps(_result_record(result, attempts, ui_offset=ui_offset, source_mode=source_mode),
+                         ensure_ascii=True,
                          separators=(',', ':')).encode('ascii')
     if len(payload) > RECORD_BYTES:
         raise ValueError('technical_record_too_large')
