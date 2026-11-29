@@ -33,6 +33,7 @@ def load_source(workspace, *, program_runtime=None):
 
 
 class SyntheticSource:
+    source_mode = 'synthetic'
     label = 'Синтетический источник - MAX не запускается'
     def __init__(self, config):
         self.config = deepcopy(config)
@@ -121,6 +122,7 @@ def make_max_adapter(page,contract,scope,period,offset,*,cancel,**kwargs):
 
 
 class MaxSource:
+    source_mode = 'max'
     label = 'MAX - проверяется доступная через интерфейс история'
     coverage_basis = 'available_ui_history'
     def __init__(self, config):

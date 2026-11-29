@@ -519,3 +519,14 @@ def test_source_stand_build_and_sha_in_support_zip(build, expected, tmp_path):
     assert metadata['build'] == expected
     assert metadata['source_sha'] == sha
     assert metadata['artifact_kind'] == 'source_stand'
+
+
+def test_source_mode_is_allowlisted_at_both_journal_boundaries():
+    result = RefreshResult('error', P)
+    for mode in ('max_network', 'max', 'synthetic'):
+        row = support._result_record(result, source_mode=mode)
+        assert support._record(row)['source_mode'] == mode
+    legacy = support._result_record(result)
+    assert support._record(legacy)['source_mode'] is None
+    forged = dict(legacy, source_mode='wss://private.invalid/path?key=secret')
+    assert support._record(forged)['source_mode'] is None

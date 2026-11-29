@@ -201,6 +201,7 @@ def project(value, result):
     legacy = 'diagnostic_version' not in value
     missing = 'legacy_record' if legacy else 'not_recorded'
     result['diagnostic_version'] = 3
+    result['source_mode'] = enum(value.get('source_mode'), {'max_network', 'max', 'synthetic'})
     bounds = interval(value.get('requested_period'))
     result['requested_period'] = bounds
     zone = value.get('requested_timezone')

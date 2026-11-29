@@ -319,7 +319,8 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     result = replace(result, stop_stage=phase, exception=exception)
     try:
         from .support_export import append_bounded
-        journal_saved = append_bounded(workspace, result, attempts=attempts, ui_offset=ui_offset)
+        journal_saved = append_bounded(workspace, result, attempts=attempts, ui_offset=ui_offset,
+                                       source_mode=getattr(source, 'source_mode', None))
     except Exception:
         # Failure of technical journaling cannot turn a partial collection into success,
         # change stored coverage or mask the actual collection outcome.

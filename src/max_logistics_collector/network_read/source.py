@@ -182,6 +182,7 @@ class PassiveSource:
 
 class NetworkSource(PassiveSource):
     """The regular refresh workflow over a confirmed existing MAX profile."""
+    source_mode = 'max_network'
     label = "MAX \u00b7 \u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u044f \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u043e\u0433\u043e \u043f\u0435\u0440\u0438\u043e\u0434\u0430"
 
     def __init__(self, workspace, config):
