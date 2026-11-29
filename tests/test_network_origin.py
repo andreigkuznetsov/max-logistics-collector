@@ -252,9 +252,9 @@ def test_default_wss_policy_before_sqlite(tmp_path, monkeypatch, socket_url, acc
 
 
 @pytest.mark.parametrize(('fault', 'status', 'stage', 'reason'), [
-    ('network_wss_origin_unconfirmed', 'error', 'read', 'network_wss_origin_unconfirmed'),
-    ('network_frame_decode_error', 'error', 'read', 'network_frame_decode_error'),
-    ('network_no_history_pages', 'error', 'read', 'network_no_history_pages'),
+    ('network_wss_origin_unconfirmed', 'error', 'period_reading', 'network_wss_origin_unconfirmed'),
+    ('network_frame_decode_error', 'error', 'period_reading', 'network_frame_decode_error'),
+    ('network_no_history_pages', 'error', 'period_reading', 'network_no_history_pages'),
     (None, 'incomplete', 'verify_coverage', 'coverage_not_confirmed'),
 ])
 def test_network_support_zip_identifies_source_and_stop(tmp_path, fault, status, stage, reason):
