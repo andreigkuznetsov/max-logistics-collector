@@ -171,6 +171,7 @@ def test_regular_refresh_footer_and_diagnostic_period():
         for status, reason, available in (
             ('error', 'network_request_unanswered', True),
             ('incomplete', 'coverage_not_confirmed', False),
+            ('incomplete', 'network_upper_boundary_not_observed', False),
             ('cancelled', None, True),
         ):
             dialog.begin(Event())
@@ -180,6 +181,8 @@ def test_regular_refresh_footer_and_diagnostic_period():
             value = RefreshResult(status, period, stop_reason=reason, read_errors=0)
             dialog.finish(value, (), {'state':'ready'})
             assert report.isEnabled() == available
+            assert report.isVisible() == (reason != 'network_upper_boundary_not_observed')
+            assert bool(dialog.findChild(QPlainTextEdit, 'refreshResult').styleSheet()) == (status == 'error')
             report.click()
             assert _result_record(value)['requested_period'] == ['2026-11-27T00:00:00+03:00', '2026-11-27T15:15:25+03:00']
             assert dialog.findChild(QPlainTextEdit, 'refreshResult').toPlainText().startswith({
@@ -459,3 +462,83 @@ def test_network_existing_verified_sender_allows_name_but_quarantines_changed_se
     assert result.stop_reason == 'network_version_conflict' and result.source_details['quarantined'] == 1
     with DesktopSession(workspace) as session:
         assert session.store.get_message(key).effective_author_name == 'Same synthetic author'
+
+
+@pytest.mark.parametrize('fault', ['upper', 'read', 'lower_missing', 'cleanup', 'write', 'backup', 'final_backup'])
+def test_network_upper_boundary_with_saved_messages(tmp_path, monkeypatch, fault):
+    from max_logistics_collector.collection_workflow import CollectionSession
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.managed import _ManagedStore
+    from max_logistics_collector.message_refresh import UPPER_BOUNDARY_UNCONFIRMED, execute
+    from max_logistics_collector.network_read.presentation import show_result
+    from max_logistics_collector.network_read.source import PERIOD, PassiveSource
+    from max_logistics_collector.refresh_presentation import history
+    from max_logistics_collector.storage import StorageError
+    from max_logistics_collector.support_export import read
+    from max_logistics_collector.synthetic_demo import prepare_workspace
+
+    workspace = prepare_workspace(tmp_path / 'workspace')
+    lower = int(PERIOD.requested_from.timestamp() * 1000)
+    rows = [observer.parse(dict(id=100+i, time=lower+i*1000, sender=11,
+                                text=f'synthetic message {i}', attaches=[])) for i in range(11)]
+
+    def source(outcome):
+        return PassiveSource(workspace, '42', lambda *_: outcome, selectable=True)
+
+    if fault == 'upper':
+        assert execute(workspace, source(([[rows[1]]], None, 0)), PERIOD).message_counts == {'inserted': 1}
+    reason = 'network_request_unanswered' if fault == 'read' else UPPER_BOUNDARY_UNCONFIRMED
+    issues = observer.BrowserFailures(cleanup=(OSError('synthetic browser close failure'),)) if fault == 'cleanup' else ()
+    page = rows[1:] if fault == 'lower_missing' else rows
+    if fault != 'lower_missing':
+        from dataclasses import replace
+        page = [replace(rows[0], stamp=lower-1000), *rows[1:]]
+
+    def fail(*args, **kwargs):
+        raise StorageError('synthetic storage failure')
+
+    if fault == 'write':
+        monkeypatch.setattr(CollectionSession, 'observe', fail)
+    if fault == 'backup':
+        monkeypatch.setattr(_ManagedStore, 'backup_to', fail)
+    if fault == 'final_backup':
+        monkeypatch.setattr(_ManagedStore, 'publish_backup', fail)
+
+    adapter = source(([page], reason, 0, issues))
+    result = execute(workspace, adapter, PERIOD)
+    text, attention, share = show_result(result)
+    assert not result.checked and result.technical_journal_saved
+    journal, missing = read(workspace)
+    assert not missing
+    row = max(journal, key=lambda record: record['time'])
+    assert row['confirmed_bounds'] == [] and row['stop_reason'] == result.stop_reason
+    assert row['status'] == result.status
+
+    if result.run_id is not None:
+        with DesktopSession(workspace) as session:
+            run = session.store._fetch_run(result.run_id)
+        unbacked = {'unbacked_run_ids': [run.id]} if fault == 'final_backup' else None
+        shown = history((run,), adapter.scope, backup_state=unbacked, limited=True)
+        assert not shown['checked'] and shown['status_error'] == (fault != 'upper')
+        assert shown['status'] == ('Чтение завершено' if fault == 'upper' else 'Чтение остановлено')
+
+    if fault == 'upper':
+        assert result.status == 'incomplete' and result.stop_reason == UPPER_BOUNDARY_UNCONFIRMED
+        assert result.stop_stage == 'period_reading' and result.exception is None
+        assert result.read_errors == 0 and result.messages_read == 10
+        assert result.message_counts == {'inserted': 9, 'no_change': 1}
+        assert text.startswith('Чтение завершено') and not attention and not share
+        for line in ('Прочитано сообщений: 10', 'Новых сообщений: 9', 'Сообщений без изменений: 1'):
+            assert line in text
+        assert run.status == 'succeeded' and run.coverage_status == 'unknown'
+        return
+
+    assert text.startswith('Чтение остановлено') and attention and share
+    if fault == 'final_backup':
+        assert result.stop_reason == 'final_backup_failed' and result.stop_stage == 'backup'
+    else:
+        assert result.status == 'error'
+        if fault == 'backup':
+            assert result.backup_failure == 'creation' and result.stop_stage == 'backup'
+        elif fault == 'write':
+            assert result.stop_stage == 'save_messages'

@@ -12,6 +12,9 @@ from .storage import RequestedPeriod
 from .refresh_state import MARKER, ZONE_NAME, union, gaps, summarize
 
 
+UPPER_BOUNDARY_UNCONFIRMED = 'network_upper_boundary_not_observed'
+
+
 class RefreshCancelled(Exception):
     pass
 
@@ -23,6 +26,7 @@ class Batch:
     errors: tuple[str, ...] = ()
     checkpoint: dict | None = None
     card_problems: tuple = ()
+    incomplete_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +191,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                     reading = (open_with_history(period, cancel, source_progress, collection.get_message,
                                                  storage_identity=store.storage_identity())
                                if open_with_history else source.open(period, cancel, source_progress))
+                incomplete_reason = None
                 with reading as batches:
                     for batch in batches:
                         cancelled()
@@ -217,6 +222,8 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                             totals.observe(observation.key,result.result,observation.text.state=='complete' and observation.availability.state=='present')
                             counts[result.result] = counts.get(result.result, 0) + 1
                             report('Сохранение сообщений')
+                        if batch.incomplete_reason is not None:
+                            incomplete_reason = batch.incomplete_reason
                         errors.extend(batch.errors)
                         if batch.errors:read_errors_known=False
                         readable=all(o.text.state=='complete' and o.availability.state=='present' for o in batch.observations)
@@ -235,6 +242,10 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 status = 'success' if not skipped_cards and not errors and not gaps(period, (*checked, *terminal_checked)) else 'incomplete'
                 if skipped_cards:
                     stop_reason='unreadable_cards'
+                elif incomplete_reason == UPPER_BOUNDARY_UNCONFIRMED and not errors and totals.read():
+                    status = 'incomplete'
+                    stop_reason = incomplete_reason
+                    checked.clear()
                 elif status == 'incomplete' and not errors:
                     stop_reason='coverage_not_confirmed'
                     errors.append('Источник не подтвердил исчерпывающее чтение запрошенного интервала.')
@@ -251,7 +262,10 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
             # Cancellation or a storage failure must not inherit that old code.
             if status == 'incomplete':
                 stop_reason = getattr(source, 'stop_reason', None) or stop_reason or 'source_reported_read_errors'
-                stop_stage = 'verify_coverage' if stop_reason == 'coverage_not_confirmed' else 'read'
+                if stop_reason == UPPER_BOUNDARY_UNCONFIRMED:
+                    stop_stage = 'period_reading'
+                else:
+                    stop_stage = 'verify_coverage' if stop_reason == 'coverage_not_confirmed' else 'read'
             if run_id is not None:
                 # Only durable public observations count. An unresolved transaction is refused by B5.
                 stage='summarize'
@@ -288,7 +302,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                     coverage, reason, None if status in ('success', 'incomplete') else 'refresh_' + status)
                 if finished.backup_state == 'failed':
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
-                    if status == 'success' or stop_reason == 'coverage_not_confirmed':
+                    if status == 'success' or stop_reason in ('coverage_not_confirmed', UPPER_BOUNDARY_UNCONFIRMED):
                         stop_stage, stop_reason = 'backup', 'final_backup_failed'
                     status = 'incomplete'
             stage='close_store'
