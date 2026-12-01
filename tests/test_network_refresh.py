@@ -502,7 +502,14 @@ def test_network_upper_boundary_with_saved_messages(tmp_path, monkeypatch, fault
     if fault == 'backup':
         monkeypatch.setattr(_ManagedStore, 'backup_to', fail)
     if fault == 'final_backup':
-        monkeypatch.setattr(_ManagedStore, 'publish_backup', fail)
+        publish = _ManagedStore.publish_backup
+
+        def fail_final(store, *args, **kwargs):
+            if kwargs.get('trigger') == 'run':
+                fail()
+            return publish(store, *args, **kwargs)
+
+        monkeypatch.setattr(_ManagedStore, 'publish_backup', fail_final)
 
     adapter = source(([page], reason, 0, issues))
     result = execute(workspace, adapter, PERIOD)
