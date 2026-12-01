@@ -45,6 +45,9 @@ def program_files(root):
 def build(target, sources, destination):
     target = target.resolve(strict=True)
     sources = [(label, root.resolve(strict=True)) for label, root in sources]
+    startup = (target / "start-w11.py").read_text(encoding="utf-8")
+    update.require('if state not in {"committed", "rolled_back", "ready_to_open"}:' in startup
+                   and 'ROOT / ".mlc-update" / "active.json"' in startup, "В целевом запускателе нет защиты незавершённого обновления.")
     target_names = program_files(target)
     for _, source in sources:
         update.require(program_files(source) == target_names, "Формат 1 поддерживает замену существующих файлов.")

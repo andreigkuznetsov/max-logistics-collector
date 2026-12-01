@@ -233,7 +233,6 @@ def apply(kit, state_root, bundle, manifest, source, *, probe, progress, replace
             progress(step, "running")
             launch()
             launched = True
-        progress("complete", "succeeded")
         write_json(journal, dict(pending, state="committed"))
     except Exception:
         try:
@@ -245,6 +244,10 @@ def apply(kit, state_root, bundle, manifest, source, *, probe, progress, replace
             raise
         progress(step, "rolled_back")
         raise
+    try:
+        progress("complete", "succeeded")
+    except OSError:
+        print("Обновление установлено. Последнюю запись журнала сохранить не удалось.", flush=True)
 
 
 @contextmanager
@@ -495,6 +498,39 @@ def run(kit, package, *, confirm=input, wait=wait_closed, probe=subprocess_probe
             raise
 
 
+def prepare_runner(kit, package):
+    """Retain an independent interpreter only before an in-place Python replacement."""
+    from zipfile import BadZipFile
+    try:
+        with ZipFile(package) as bundle:
+            manifest = read_manifest(bundle)
+    except (OSError, BadZipFile, ValueError, KeyError, TypeError, UpdateError):
+        return 0  # The normal entry records the refusal, or recovers a pending update.
+    if not any(row["path"].startswith("app/python/") for row in manifest["files"]):
+        return 0
+    state = safe_path(kit, ".mlc-update")
+    state.mkdir(exist_ok=True)
+    saved = safe_path(state, "update-python")
+    with update_lock(state):
+        if saved.exists():
+            require(safe_path(saved, "python.exe").is_file(), "Не подтверждён отдельный Python для восстановления.")
+            return 0
+        source = source_for(kit, manifest)
+        with ZipFile(package) as bundle:
+            verify_payload(bundle, manifest)
+        free, peak = disk_budget(kit, source, manifest["files"])
+        python = safe_path(kit, "app/python")
+        files = [p for p in python.rglob("*") if p.is_file()]
+        require(free >= peak + sum(p.stat().st_size for p in files),
+                "Недостаточно места для отдельной копии Python обновлятора.")
+        temporary = state / ("runner-" + uuid4().hex)
+        shutil.copytree(python, temporary)
+        require(digest(temporary / "python.exe") == digest(python / "python.exe"),
+                "Не подтверждена отдельная копия Python обновлятора.")
+        os.rename(temporary, saved)
+    return 0
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--probe":
         print(json.dumps(probe_state(Path(sys.argv[2])), ensure_ascii=True), flush=True)
@@ -503,6 +539,8 @@ def main():
     kit = location.parent
     if not (kit / LAUNCHER).is_file() or not (kit / "customer_delivery.py").is_file():
         raise UpdateError("Распакуйте папку обновления рядом со штатным запускателем коллектора.")
+    if sys.argv[1:] == ["--prepare-runner"]:
+        return prepare_runner(kit, location / "update.zip")
     return run(kit, location / "update.zip", launch=open_collector)
 
 

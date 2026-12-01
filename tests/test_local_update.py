@@ -215,3 +215,50 @@ def test_launcher_is_exclusively_closed_during_replacement(tmp_path):
         with pytest.raises(PermissionError):
             launcher.read_bytes()
     assert launcher.read_bytes() == raw
+
+
+def test_success_log_error_after_commit_keeps_opened_target(tmp_path):
+    location = tmp_path / "collector"
+    original = program(location, b"original")
+    payload, target = package([("original", original)])
+    transaction = location / ".mlc-update"
+    transaction.mkdir()
+
+    def lost_log(stage, result):
+        if result == "succeeded":
+            assert json.loads((transaction / "active.json").read_bytes())["state"] == "committed"
+            raise OSError("synthetic log I/O failure")
+
+    with ZipFile(BytesIO(payload)) as bundle:
+        manifest = update["read_manifest"](bundle)
+        update["apply"](location, transaction, bundle, manifest, update["source_for"](location, manifest),
+                        probe=lambda: {"database": "same"}, progress=lost_log, launch=lambda: None)
+    assert all((location / name).read_bytes() == data for name, data in target.items())
+
+
+def test_changed_python_is_staged_only_when_needed(tmp_path):
+    location = tmp_path / "collector"
+    original = program(location, b"original")
+    path = "app/python/python.exe"
+    executable = location / path
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(b"old-python")
+    payload, _ = package([("original", original)])
+    zip_path = tmp_path / "update.zip"
+    zip_path.write_bytes(payload)
+    assert update["prepare_runner"](location, zip_path) == 0
+    state = location / ".mlc-update"
+    assert not state.exists()
+    ready = tmp_path / "with-python.zip"
+    with ZipFile(BytesIO(payload)) as archive, ZipFile(ready, "w") as revised:
+        manifest = json.loads(archive.read("update-manifest.json"))
+        manifest["sources"][0]["before"][path] = hash_bytes(b"old-python")
+        manifest["files"].append({"path": path, "sha256": hash_bytes(b"new-python"), "bytes": 10})
+        revised.writestr("update-manifest.json", json.dumps(manifest))
+        for member in archive.namelist():
+            if member != "update-manifest.json":
+                revised.writestr(member, archive.read(member))
+        revised.writestr("program/" + path, b"new-python")
+    assert update["prepare_runner"](location, ready) == 0
+    assert (state / "update-python/python.exe").read_bytes() == b"old-python"
+    assert executable.read_bytes() == b"old-python"
