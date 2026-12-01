@@ -4,10 +4,12 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 from threading import Event
+import time
 from uuid import uuid4
 
 from .desktop_workspace import DesktopSession
 from .collection_workflow import CollectionSession
+from .backup import failure_details
 from .storage import RequestedPeriod
 from .refresh_state import MARKER, ZONE_NAME, union, gaps, summarize
 
@@ -50,6 +52,7 @@ class RefreshResult:
     card_problems: tuple = ()
     skipped_cards: bool = False
     source_details: dict | None = None
+    backup_diagnostic: dict | None = None
 
 
 class MessageTotals:
@@ -116,6 +119,8 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
     run_id = None
     backup = None
     backup_failure=None
+    backup_diagnostic = None
+    backup_started = None
     status = 'error'
     last_stage='Подготовка'
     stage='open_store'
@@ -173,6 +178,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 report('Создание проверенной резервной копии')
                 target = Path(workspace) / ('before-refresh-' + str(uuid4()) + '.sqlite3')
                 backup_failure='creation'
+                backup_started = time.monotonic()
                 store.backup_to(target, timeout=30)
                 backup_failure=None
                 backup = str(target)
@@ -245,6 +251,8 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
             except Exception as error:
                 stop_stage, stop_reason = failure(error)
                 exception = exception_record(error)
+                if stage == 'backup':
+                    backup_diagnostic = failure_details(error, stage='prepare', started=backup_started)
                 status = 'error'
                 errors.append(last_stage+': ошибка ('+type(error).__name__+'). Проверьте доступ, авторизацию и состояние хранилища. Автоматического повтора нет.')
             # A recoverable attempt's code is not the final operation outcome.
@@ -287,6 +295,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 finished = collection.finish_run(run_id, 'succeeded' if status in ('success', 'incomplete') else 'failed',
                     coverage, reason, None if status in ('success', 'incomplete') else 'refresh_' + status)
                 if finished.backup_state == 'failed':
+                    backup_diagnostic = getattr(finished, 'backup_diagnostic', None)
                     errors.append('Результат сохранён, но итоговая резервная копия не опубликована. Перед следующим сбором повторите резервное копирование.')
                     if status == 'success' or stop_reason == 'coverage_not_confirmed':
                         stop_stage, stop_reason = 'backup', 'final_backup_failed'
@@ -298,14 +307,15 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                                  getattr(source,'diagnostics_saved',None),stop_reason,
                                  stop_stage=stop_stage or 'completed',exception=exception,
                                  card_problems=tuple(card_problems.values()),skipped_cards=skipped_cards,
-                                 source_details=getattr(source,'details',None))
+                                 source_details=getattr(source,'details',None), backup_diagnostic=backup_diagnostic)
     except RefreshCancelled:
         return RefreshResult('cancelled', period, backup=backup, stop_stage=stage, stop_reason='cancelled')
     except Exception as error:
         # Includes gate contention and uncertain write/finish/close outcomes. Never invent confirmed counters/coverage.
         stop_stage, stop_reason = failure(error)
         return RefreshResult('error', period, errors=('Обновление не завершено. Закройте конфликтующую операцию или явно восстановите незавершённый запуск. Проверьте сохранённое состояние перед повтором.',), run_id=run_id, backup=backup,
-                             stop_stage=stop_stage, stop_reason=stop_reason,exception=exception_record(error))
+                             stop_stage=stop_stage, stop_reason=stop_reason,exception=exception_record(error),
+                             backup_diagnostic=failure_details(error))
 
 
 

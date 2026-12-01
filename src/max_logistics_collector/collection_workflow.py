@@ -7,6 +7,7 @@ from uuid import uuid4
 import os
 import sqlite3
 import math
+import time
 import re
 
 from .private_files import private_directory, check_private, PrivateDirectoryError
@@ -45,6 +46,7 @@ class CollectionFinish:
     run: RunRecord = field(repr=False)
     backup_state: str
     publication: catalog.BackupPublication | None = None
+    backup_diagnostic: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -280,6 +282,7 @@ class CollectionSession:
             # SQL COMMIT is complete. A backup failure never rewrites succeeded.
             with self._store._read():
                 row = self._store._connection.execute('SELECT * FROM runs WHERE id=?', (run_id,)).fetchone()
+            started = time.monotonic()
             try:
                 state, index, covered = self._inspect(timeout)
                 if row in covered:
@@ -291,7 +294,8 @@ class CollectionSession:
                 return CollectionFinish(saved, 'published', publication)
             except managed.ManagedCleanupError:
                 raise
-            except (CollectionError, StorageError):
+            except (CollectionError, StorageError) as error:
+                error.backup_diagnostic = backup.failure_details(error, stage='publish', started=started)
                 # A publication may have committed before the caller saw an error.
                 # Resolve it from the checked snapshot; inability to inspect is an
                 # exception/unknown outcome, never a false claim that no copy exists.
@@ -299,7 +303,7 @@ class CollectionSession:
                 if row in covered:
                     return CollectionFinish(saved, 'published',
                         catalog._result(index, state.latest_backup_id))
-                return CollectionFinish(saved, 'failed')
+                return CollectionFinish(saved, 'failed', backup_diagnostic=error.backup_diagnostic)
         return _safe(operation)
 
     def observe(self, *args, **kwargs):
