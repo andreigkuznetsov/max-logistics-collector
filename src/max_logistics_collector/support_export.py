@@ -291,7 +291,7 @@ def saved_update_log():
             return []
     except (OSError, ValueError, TypeError, AttributeError):
         return []
-    stages = {'package', 'space', 'confirmation', 'close', 'stage', 'replace', 'verify', 'complete', 'recovery'}
+    stages = {'package', 'space', 'confirmation', 'close', 'stage', 'replace', 'verify', 'launch', 'complete', 'recovery'}
     results = {'running', 'succeeded', 'failed', 'cancelled', 'rolled_back', 'rollback_failed'}
     records = []
     for item in value['records'][-16:]:

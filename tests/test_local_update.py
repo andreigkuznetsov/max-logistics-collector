@@ -25,6 +25,7 @@ def program(root, variant):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(value)
+    (root / update["LAUNCHER"]).write_bytes(b"@echo off\n")
     return files
 
 
@@ -103,7 +104,7 @@ def test_interruption_recovers_with_zip_absent(tmp_path, monkeypatch):
                         probe=lambda: database.read_bytes(), progress=lambda *_: None, replace_file=interrupted)
     assert (location / APP).read_bytes() == target[APP]
     assert (location / RUN).read_bytes() == original[RUN]
-    assert update["run"](location, tmp_path / "missing.zip", wait=lambda _: None) == 0
+    assert update["run"](location, tmp_path / "missing.zip", wait=lambda _: None, running=lambda _: False) == 0
     assert all((location / name).read_bytes() == data for name, data in original.items())
     assert database.read_bytes() == b"recent decisions"
     recovery = json.loads((tmp_path / update["LOG_FOLDER"] / update["LOG_FILE"]).read_bytes())["records"][-1]
@@ -179,3 +180,38 @@ def test_support_exports_saved_statuses_without_rechecking(tmp_path, monkeypatch
         assert details["stage"] == "validate_reopened" and details["elapsed_s"] >= 30
         assert details["sqlite_errorcode"] == 9 and details["winerror"] is None
         assert b"must-not-leave" not in b"".join(archive.read(name) for name in archive.namelist())
+
+
+def test_main_window_failure_rolls_back_before_success(tmp_path):
+    location = tmp_path / "collector"
+    original = program(location, b"original")
+    payload, _ = package([("original", original)])
+    transaction = location / ".mlc-update"
+    transaction.mkdir()
+
+    def fail_to_open():
+        record = json.loads((transaction / "active.json").read_bytes())
+        assert record["state"] == "ready_to_open" and record["stage"] == "launch"
+        raise RuntimeError("simulated window startup failure")
+
+    events = []
+    with ZipFile(BytesIO(payload)) as bundle, pytest.raises(RuntimeError, match="simulated window"):
+        manifest = update["read_manifest"](bundle)
+        update["apply"](location, transaction, bundle, manifest, update["source_for"](location, manifest),
+                        probe=lambda: {"database": "same"}, progress=lambda *event: events.append(event),
+                        launch=fail_to_open)
+    assert events[-1] == ("launch", "rolled_back")
+    assert not any(event == ("complete", "succeeded") for event in events)
+    assert all((location / name).read_bytes() == data for name, data in original.items())
+    assert json.loads((transaction / "active.json").read_bytes())["state"] == "rolled_back"
+
+
+def test_launcher_is_exclusively_closed_during_replacement(tmp_path):
+    location = tmp_path / "collector"
+    program(location, b"stock")
+    launcher = location / update["LAUNCHER"]
+    raw = launcher.read_bytes()
+    with update["block_launcher"](location):
+        with pytest.raises(PermissionError):
+            launcher.read_bytes()
+    assert launcher.read_bytes() == raw

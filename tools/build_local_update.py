@@ -7,6 +7,30 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import local_update as update
 
 
+
+def stamp_private_launcher(text, build, source_commit):
+    """Give the private kit a durable guard when program files are inconsistent."""
+    import re
+
+    header = f'BUILD = ("0.2.0", "{build}", "{source_commit}")'
+    text, count = re.subn(r"^BUILD = \(.+\)$", header, text, flags=re.M)
+    update.require(count == 1, "Не найдено место установки идентичности запуска.")
+    anchor = "def main():\n"
+    gate = '''def main():
+    marker = ROOT / ".mlc-update" / "active.json"
+    if marker.exists():
+        try:
+            state = json.loads(marker.read_bytes())["state"]
+        except (OSError, KeyError, TypeError, ValueError):
+            state = "pending"
+        if state not in {"committed", "rolled_back", "ready_to_open"}:
+            notify("Обновление прервано. Запустите установщик повторно для восстановления программы.", 0x30)
+            return 1
+'''
+    update.require(text.count(anchor) == 1, "Не найдена точка защиты запускателя.")
+    return text.replace(anchor, gate, 1)
+
+
 def program_files(root):
     result = {update.RUNTIME_MANIFEST, "start-w11.py"}
     for prefix in update.PREFIXES:
