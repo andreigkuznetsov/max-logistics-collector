@@ -111,6 +111,42 @@ def test_interruption_recovers_with_zip_absent(tmp_path, monkeypatch):
     assert (recovery["stage"], recovery["failed_stage"], recovery["result"]) == ("recovery", "replace", "rolled_back")
 
 
+def test_interrupted_rollback_blocks_launcher_until_recovery(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    location = tmp_path / "collector"
+    original = program(location, b"original")
+    payload, target = package([("original", original)])
+    transaction = location / ".mlc-update"
+    transaction.mkdir()
+    journal = transaction / "active.json"
+
+    def stop_launch():
+        raise KeyboardInterrupt
+
+    with ZipFile(BytesIO(payload)) as bundle, pytest.raises(KeyboardInterrupt):
+        manifest = update["read_manifest"](bundle)
+        source = update["source_for"](location, manifest)
+        update["apply"](location, transaction, bundle, manifest, source,
+                        probe=lambda: {}, progress=lambda *_: None, launch=stop_launch)
+    pending = json.loads(journal.read_bytes())
+    assert pending["state"] == "ready_to_open"
+
+    def stop_rollback(source, destination, expected):
+        update["replace_checked"](source, destination, expected)
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        update["replay"](location, transaction, journal, pending, replace_file=stop_rollback)
+    assert (location / RUN).read_bytes() == original[RUN]
+    assert (location / APP).read_bytes() == target[APP]
+    assert json.loads(journal.read_bytes())["state"] == "pending"
+
+    assert update["run"](location, tmp_path / "missing.zip", wait=lambda _: None,
+                         running=lambda _: False) == 0
+    assert all((location / path).read_bytes() == data for path, data in original.items())
+    assert json.loads(journal.read_bytes())["state"] == "rolled_back"
+
+
 def test_failed_reopen_restores_program_and_leaves_new_database_content(tmp_path):
     location = tmp_path / "collector"
     original = program(location, b"original")

@@ -54,9 +54,13 @@ class _Deadline:
     def progress(self, status, remaining, total):
         self.check()
         if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-            raise BackupBusyError('Backup is busy')
-        if status not in (sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE):
-            raise BackupError('SQLite backup step failed')
+            error = BackupBusyError('Backup is busy')
+        elif status not in (sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE):
+            error = BackupError('SQLite backup step failed')
+        else:
+            return
+        error.sqlite_errorcode = status
+        raise error
 
 
 def _connect(path, mode):

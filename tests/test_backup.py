@@ -414,6 +414,18 @@ def test_real_backup_step_busy_aborts_without_internal_retry(ready,tmp_path,monk
         assert store.get_run(1).status=='succeeded'
 
 
+@pytest.mark.parametrize(('code', 'error_type'), [
+    (sqlite3.SQLITE_BUSY, BackupBusyError),
+    (sqlite3.SQLITE_LOCKED, BackupBusyError),
+    (sqlite3.SQLITE_IOERR, BackupError),
+])
+def test_backup_progress_preserves_sqlite_failure_code(code, error_type):
+    deadline = backup._Deadline(60)
+    with pytest.raises(error_type) as failure:
+        deadline.progress(code, 1, 2)
+    assert failure.value.sqlite_errorcode == code
+
+
 def test_all_connections_must_close_before_owner_releases_gate(ready,tmp_path,monkeypatch):
     source,profile,sid=ready
     primary,final,source_close=backup._primary_close,managed._final_close,managed.Store.close

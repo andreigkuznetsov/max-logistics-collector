@@ -176,6 +176,8 @@ def stage_files(kit, root, bundle, source, files):
 def replay(kit, state_root, journal, pending, replace_file=replace_checked):
     require(re.fullmatch("[0-9a-f]{32}", pending["id"]), "Неверная запись восстановления.")
     root = safe_path(state_root, pending["id"])
+    # The launcher accepts ready_to_open only while the target is complete.
+    write_json(journal, dict(pending, state="pending"))
     for item in reversed(pending["files"]):
         name = safe_relative(item["path"])
         old, new = item["before"], item["after"]
