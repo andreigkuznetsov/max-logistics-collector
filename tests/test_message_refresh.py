@@ -173,9 +173,20 @@ def test_unreadable_text_keeps_previous_text_and_cannot_confirm_period(saved):
 def test_backup_failure_does_not_open_source_or_mutate_database(saved,monkeypatch):
     from max_logistics_collector.managed import _ManagedStore
     before=contents(saved/'messages.sqlite3')
-    def fail(*a,**kw):raise OSError('synthetic backup failure')
-    monkeypatch.setattr(_ManagedStore,'backup_to',fail)
-    result=execute(saved,Script([AssertionError('source must not open')]),P)
+    from unittest.mock import Mock
+
+    backup = Mock(side_effect=OSError('synthetic backup failure'))
+    monkeypatch.setattr(_ManagedStore, 'backup_to', backup)
+    source = Script([])
+    monkeypatch.setattr(source, 'open', Mock(side_effect=AssertionError('source must not open')))
+
+    result = execute(saved, source, P)
+
+    assert backup.call_count == 1
+    target, = backup.call_args.args
+    assert target.parent == saved and target.name.startswith('before-refresh-')
+    assert backup.call_args.kwargs == {'timeout': 60}
+    source.open.assert_not_called()
     assert result.status=='error' and result.run_id is None
     assert contents(saved/'messages.sqlite3')==before
 

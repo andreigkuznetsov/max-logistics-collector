@@ -173,7 +173,7 @@ def _execute(workspace, source, period, *, mode='selected', cancel=None, progres
                 report('Создание проверенной резервной копии')
                 target = Path(workspace) / ('before-refresh-' + str(uuid4()) + '.sqlite3')
                 backup_failure='creation'
-                store.backup_to(target, timeout=30)
+                store.backup_to(target, timeout=60)
                 backup_failure=None
                 backup = str(target)
                 cancelled()
