@@ -495,7 +495,9 @@ def test_network_upper_boundary_with_saved_messages(tmp_path, monkeypatch, fault
         page = [replace(rows[0], stamp=lower-1000), *rows[1:]]
 
     def fail(*args, **kwargs):
-        raise StorageError('synthetic storage failure')
+        error = StorageError('synthetic storage failure')
+        error.winerror = 5
+        raise error
 
     if fault == 'write':
         monkeypatch.setattr(CollectionSession, 'observe', fail)
@@ -520,6 +522,13 @@ def test_network_upper_boundary_with_saved_messages(tmp_path, monkeypatch, fault
     row = max(journal, key=lambda record: record['time'])
     assert row['confirmed_bounds'] == [] and row['stop_reason'] == result.stop_reason
     assert row['status'] == result.status
+
+    if fault in ('backup', 'final_backup'):
+        diagnostic = row['backup_diagnostic']
+        assert diagnostic['stage'] == ('prepare' if fault == 'backup' else 'publish')
+        assert diagnostic['elapsed_s'] >= 0 and diagnostic['winerror'] == 5
+        assert result.backup_diagnostic['stage'] == diagnostic['stage']
+        assert result.backup_diagnostic['elapsed_s'] == diagnostic['elapsed_s']
 
     if result.run_id is not None:
         with DesktopSession(workspace) as session:

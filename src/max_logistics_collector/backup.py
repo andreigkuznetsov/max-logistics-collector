@@ -54,9 +54,13 @@ class _Deadline:
     def progress(self, status, remaining, total):
         self.check()
         if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-            raise BackupBusyError('Backup is busy')
-        if status not in (sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE):
-            raise BackupError('SQLite backup step failed')
+            error = BackupBusyError('Backup is busy')
+        elif status not in (sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE):
+            error = BackupError('SQLite backup step failed')
+        else:
+            return
+        error.sqlite_errorcode = status
+        raise error
 
 
 def _connect(path, mode):
@@ -194,6 +198,32 @@ def _copy(source, target, deadline):
     source.backup(target, pages=64, name='main', progress=deadline.progress, sleep=0.0)
 
 
+def failure_details(error, *, stage=None, started=None):
+    """Read only structured backup metadata and numeric codes from caught errors."""
+    pending, visited = [error], set()
+    details = None
+    codes = {}
+    while pending and len(visited) < 16:
+        current = pending.pop()
+        if current is None or id(current) in visited:
+            continue
+        visited.add(id(current))
+        if details is None:
+            details = getattr(current, 'backup_diagnostic', None)
+        for key in ('sqlite_errorcode', 'winerror'):
+            value = getattr(current, key, None)
+            if type(value) is int and 0 <= value <= 0xffffffff:
+                codes.setdefault(key, value)
+        pending.append(current.__cause__ or current.__context__)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(reversed(current.exceptions[:4]))
+    if details is None:
+        if stage is None or started is None:
+            return None
+        details = {'stage': stage, 'elapsed_s': round(time.monotonic() - started, 3)}
+    return {**codes, **details}
+
+
 def _backup_to(view, owner, staging_path, *, timeout=5.0):
     view._check_active()
     if threading.get_ident() != owner._thread:
@@ -204,6 +234,8 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
         raise BackupError('An explicit new staging file is required')
     from .managed import ManagedCleanupError, RegistrationError
     deadline = _Deadline(timeout)
+    started = time.monotonic()
+    stage = 'prepare'
     try:
         raw = Path(staging_path).absolute()
         if raw.exists() or raw.is_symlink():
@@ -218,21 +250,26 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
             raise BackupError('Unsupported staging filesystem') from None
         _check_sidecars(target)
         _check_sidecars(owner._source_path)
+        stage = 'source_snapshot'
         with _source_snapshot(view, deadline) as source:
             # Force a read snapshot and retain it through copy and verification.
             expected = _data_digest(source, deadline)
             schema_version = source.execute("PRAGMA user_version").fetchone()[0]
+            stage = 'create'
             with target.open('x+b') as reservation:
                 _check_sidecars(target)
                 with _owned_connection(owner, target, 'rw', deadline) as copied:
                     copied.execute('PRAGMA foreign_keys=ON')
                     copied.execute('PRAGMA synchronous=FULL')
                     _copy(source, copied, deadline)
+                    stage = 'validate_created'
                     _validate(copied, expected, deadline)
                 _check_sidecars(target)
+                stage = 'validate_reopened'
                 with _owned_connection(owner, target, 'ro', deadline) as reopened:
                     _validate(reopened, expected, deadline)
                 _check_sidecars(target)
+                stage = 'checksum'
                 digest = hashlib.sha256()
                 reservation.seek(0)
                 while block := reservation.read(65536):
@@ -243,6 +280,7 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
         deadline.check()
         return result
     except (sqlite3.Error, OSError, ValueError, TypeError, StorageError) as exc:
+        exc.backup_diagnostic = failure_details(exc, stage=stage, started=started)
         if isinstance(exc, (BackupError, ManagedCleanupError, ManualAuthorTimestampError)):
             raise
         if deadline.expired():
@@ -250,3 +288,6 @@ def _backup_to(view, owner, staging_path, *, timeout=5.0):
         if getattr(exc, 'sqlite_errorcode', 0) & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise BackupBusyError('Backup is busy') from None
         raise BackupError('Backup failed; staging and source files preserved') from None
+    except Exception as exc:
+        exc.backup_diagnostic = failure_details(exc, stage=stage, started=started)
+        raise

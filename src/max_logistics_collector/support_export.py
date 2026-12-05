@@ -176,6 +176,7 @@ def _result_record(result, attempts=None, *, ui_offset='+03:00', source_mode=Non
                           requested_timezone={'+03:00': 'Europe/Moscow', '+00:00': 'UTC'}.get(ui_offset) if valid_period else None,
                           confirmed_bounds=[bounds(a,b) for a,b in result.checked[:64]],
                           stop_stage=stop_stage, exception=exception,
+                          backup_diagnostic=getattr(result, 'backup_diagnostic', None),
                           attempts=rows, attempt_count=rows[-1]['number'] if rows else 0))
 
 
@@ -269,10 +270,52 @@ def read(workspace):
     return [row for _, row in sorted(records, key=lambda pair: (pair[0], pair[1]['time']))], missing
 
 
+def saved_update_log():
+    """Read the updater's bounded public summary. Never open program or SQLite."""
+    import os
+    import re
+    local = os.environ.get('LOCALAPPDATA')
+    if not local or not Path(local).is_absolute():
+        return []
+    root = Path(local) / 'MAX-Logistics-Collector-Updater'
+    path = root / 'update-log.json'
+    try:
+        if any(p.is_symlink() or p.is_junction() for p in (root.parent, root, path)):
+            return []
+        with path.open('rb') as stream:
+            data = stream.read(65537)
+        if len(data) > 65536:
+            return []
+        value = json.loads(data)
+        if value.get('format') != 1 or not isinstance(value.get('records'), list):
+            return []
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+    stages = {'package', 'space', 'confirmation', 'close', 'stage', 'replace', 'verify', 'launch', 'complete', 'recovery'}
+    results = {'running', 'succeeded', 'failed', 'cancelled', 'rolled_back', 'rollback_failed'}
+    records = []
+    for item in value['records'][-16:]:
+        if not isinstance(item, dict):
+            continue
+        stage, result = item.get('stage'), item.get('result')
+        if not isinstance(stage, str) or stage not in stages or not isinstance(result, str) or result not in results:
+            continue
+        row = {'stage': stage, 'result': result}
+        for name in ('before_build', 'after_build'):
+            build = item.get(name)
+            row[name] = build if isinstance(build, str) and re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{1,5}', build) else None
+        failed = item.get('failed_stage')
+        if isinstance(failed, str) and failed in stages:
+            row['failed_stage'] = failed
+        records.append(row)
+    return records
+
+
 def export_bytes(workspace, *, identity=None):
     from .app_identity import load_identity
     identity = identity if identity is not None else load_identity()
     records, missing = read(workspace)
+    updates = saved_update_log()
     # Only validated build identifiers, never arbitrary manifest strings.
     import re
     def public(value, pattern):
@@ -289,6 +332,8 @@ def export_bytes(workspace, *, identity=None):
     stream = BytesIO()
     with ZipFile(stream, 'w', compression=ZIP_DEFLATED) as archive:
         archive.writestr('metadata.json', json.dumps(metadata, indent=2))
+        if updates:
+            archive.writestr('update-log.json', json.dumps({'format': 1, 'records': updates}, indent=2))
         archive.writestr('operations.jsonl', ''.join(json.dumps(row, ensure_ascii=True) + '\n' for row in records))
         archive.writestr('README.txt', 'Technical support export. No messages, DB, DOM, screenshots, media, profiles or credentials.\nPaths use <DATA>; no user name or absolute path is exported.\nMissing/expired journal material does not prove collection success or coverage.\n')
     return stream.getvalue()

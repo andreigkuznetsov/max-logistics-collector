@@ -223,6 +223,15 @@ def project(value, result):
     result['attempts_omitted'] = None if attempt_count is None else max(0, attempt_count-len(attempts))
     result['attempts_unavailable'] = None if attempts else (
         'no_supervisor_attempt_reached' if attempt_count == 0 else missing)
+    backup = value.get('backup_diagnostic')
+    if isinstance(backup, dict):
+        stage = enum(backup.get('stage'), {'prepare', 'source_snapshot', 'create', 'validate_created',
+                                           'validate_reopened', 'checksum', 'publish'})
+        elapsed = duration(backup.get('elapsed_s'))
+        if stage is not None and elapsed is not None:
+            result['backup_diagnostic'] = {'stage': stage, 'elapsed_s': elapsed,
+                'sqlite_errorcode': natural(backup.get('sqlite_errorcode')),
+                'winerror': natural(backup.get('winerror'))}
     result['stop_stage'] = enum(value.get('stop_stage'), STAGES)
     result['stop_stage_unavailable'] = None if result['stop_stage'] else missing
     result['stop_reason'] = enum(value.get('stop_reason'), REASONS | EXCEPTIONS)
