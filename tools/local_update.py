@@ -442,63 +442,82 @@ def run(kit, package, *, confirm=input, wait=wait_closed, probe=subprocess_probe
     state = safe_path(kit, ".mlc-update")
     state.mkdir(exist_ok=True)
     pointer = safe_path(state, "active.json")
-    local = Path(os.environ["LOCALAPPDATA"])
-    require(local.is_absolute(), "Не определена локальная папка пользователя.")
-    log_dir = safe_path(local, LOG_FOLDER)
-    log_dir.mkdir(exist_ok=True)
-    log = safe_path(log_dir, LOG_FILE)
     event = {"operation": uuid4().hex, "before_build": None, "after_build": None, "stage": "package", "result": "running"}
-    print(f"Журнал обновления: {log}", flush=True)
 
-    def progress(stage, result):
-        event.update(stage=stage, result=result)
-        log_event(log, event)
+    def journal_location():
+        local = Path(os.environ.get("LOCALAPPDATA", ""))
+        require(local.is_absolute(), "Не определена локальная папка пользователя.")
+        directory = safe_path(local, LOG_FOLDER)
+        directory.mkdir(exist_ok=True)
+        return directory, safe_path(directory, LOG_FILE)
 
-    with update_lock(log_dir), update_lock(state):
+    def recovery_progress(result):
+        event.update(stage="recovery", result=result)
         try:
-            if pointer.is_file() and (pending := json_load(pointer))["state"] in ("pending", "ready_to_open"):
-                event.update(before_build=pending["before_build"], after_build=pending["after_build"],
-                             failed_stage=pending.get("stage", "replace"))
-                print("Обнаружена прерванная установка. Будут восстановлены файлы программы.", flush=True)
-                wait(kit)
-                progress("recovery", "running")
-                try:
-                    with block_launcher(kit):
-                        require(not running(kit), "Коллектор снова открыт.")
-                        replay(kit, state, pointer, pending)
-                except Exception:
-                    progress("recovery", "rollback_failed")
-                    raise
-                progress("recovery", "rolled_back")
-                print("Файлы программы восстановлены. Для новой установки запустите обновлятор снова.", flush=True)
-                return 0
-            event["before_build"] = json_load(safe_path(kit, RUNTIME_MANIFEST))["build"]
-            progress("package", "running")
-            with ZipFile(package) as bundle:
-                manifest = read_manifest(bundle)
-                event["after_build"] = manifest["target"]["build"]
-                source = source_for(kit, manifest)
-                print(f"Текущая сборка: {source['build']} ({source['label']})\nЦелевая сборка: {event['after_build']}", flush=True)
-                verify_payload(bundle, manifest)
-                progress("space", "running")
-                free, peak = disk_budget(kit, source, manifest["files"])
-                print(f"Целостность ZIP подтверждена. Свободно {free:,} байт, требуется {peak:,} байт.", flush=True)
-                if confirm("Установить обновление? [д/Н]: ").strip().casefold() not in {"д", "да", "y", "yes"}:
-                    progress("confirmation", "cancelled")
-                    return 2
-                progress("close", "running")
-                wait(kit)
+            directory, log = journal_location()
+            with update_lock(directory):
+                log_event(log, event)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, UpdateError):
+            print("Не удалось записать диагностический журнал восстановления.", flush=True)
+
+    with update_lock(state):
+        if pointer.is_file() and (pending := json_load(pointer))["state"] in ("pending", "ready_to_open"):
+            event.update(before_build=pending["before_build"], after_build=pending["after_build"],
+                         failed_stage=pending.get("stage", "replace"))
+            print("Обнаружена прерванная установка. Будут восстановлены файлы программы.", flush=True)
+            wait(kit)
+            recovery_progress("running")
+            try:
                 with block_launcher(kit):
-                    apply(kit, state, bundle, manifest, source, probe=lambda: probe(kit), progress=progress,
-                          still_closed=lambda: not running(kit),
-                          launch=(lambda: launch(kit, manifest["target"]["build"])) if launch else None,
-                          wait_after_launch_failure=lambda: wait(kit))
-            print("Сверка пройдена. Открыто прежнее хранилище.", flush=True)
+                    require(not running(kit), "Коллектор снова открыт.")
+                    replay(kit, state, pointer, pending)
+            except Exception:
+                recovery_progress("rollback_failed")
+                raise
+            recovery_progress("rolled_back")
+            print("Файлы программы восстановлены. Для новой установки запустите обновлятор снова.", flush=True)
             return 0
-        except Exception:
-            if event["result"] not in ("rolled_back", "rollback_failed"):
-                progress(event["stage"], "failed")
-            raise
+
+        log_dir, log = journal_location()
+        print(f"Журнал обновления: {log}", flush=True)
+
+        def progress(stage, result):
+            event.update(stage=stage, result=result)
+            log_event(log, event)
+
+        with update_lock(log_dir):
+            return install(kit, package, state, event, progress, confirm, wait, probe, running, launch)
+
+
+def install(kit, package, state, event, progress, confirm, wait, probe, running, launch):
+    try:
+        event["before_build"] = json_load(safe_path(kit, RUNTIME_MANIFEST))["build"]
+        progress("package", "running")
+        with ZipFile(package) as bundle:
+            manifest = read_manifest(bundle)
+            event["after_build"] = manifest["target"]["build"]
+            source = source_for(kit, manifest)
+            print(f"Текущая сборка: {source['build']} ({source['label']})\nЦелевая сборка: {event['after_build']}", flush=True)
+            verify_payload(bundle, manifest)
+            progress("space", "running")
+            free, peak = disk_budget(kit, source, manifest["files"])
+            print(f"Целостность ZIP подтверждена. Свободно {free:,} байт, требуется {peak:,} байт.", flush=True)
+            if confirm("Установить обновление? [д/Н]: ").strip().casefold() not in {"д", "да", "y", "yes"}:
+                progress("confirmation", "cancelled")
+                return 2
+            progress("close", "running")
+            wait(kit)
+            with block_launcher(kit):
+                apply(kit, state, bundle, manifest, source, probe=lambda: probe(kit), progress=progress,
+                      still_closed=lambda: not running(kit),
+                      launch=(lambda: launch(kit, manifest["target"]["build"])) if launch else None,
+                      wait_after_launch_failure=lambda: wait(kit))
+        print("Сверка пройдена. Открыто прежнее хранилище.", flush=True)
+        return 0
+    except Exception:
+        if event["result"] not in ("rolled_back", "rollback_failed"):
+            progress(event["stage"], "failed")
+        raise
 
 
 def prepare_runner(kit, package):

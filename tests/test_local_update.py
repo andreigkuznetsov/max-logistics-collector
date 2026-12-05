@@ -84,7 +84,8 @@ def test_corrupt_payload_never_asks_or_changes_program(tmp_path, monkeypatch):
     assert log["records"][-1]["stage"] == "package" and log["records"][-1]["result"] == "failed"
 
 
-def test_interruption_recovers_with_zip_absent(tmp_path, monkeypatch):
+@pytest.mark.parametrize("log_fault", [None, "malformed", "unavailable"])
+def test_interruption_recovers_with_zip_absent(tmp_path, monkeypatch, log_fault):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     location = tmp_path / "collector"
     original = program(location, b"original")
@@ -104,11 +105,23 @@ def test_interruption_recovers_with_zip_absent(tmp_path, monkeypatch):
                         probe=lambda: database.read_bytes(), progress=lambda *_: None, replace_file=interrupted)
     assert (location / APP).read_bytes() == target[APP]
     assert (location / RUN).read_bytes() == original[RUN]
+    directory = tmp_path / update["LOG_FOLDER"]
+    if log_fault == "malformed":
+        directory.mkdir()
+        (directory / update["LOG_FILE"]).write_bytes(b"invalid JSON")
+    elif log_fault == "unavailable":
+        directory.write_bytes(b"not a directory")
     assert update["run"](location, tmp_path / "missing.zip", wait=lambda _: None, running=lambda _: False) == 0
     assert all((location / name).read_bytes() == data for name, data in original.items())
     assert database.read_bytes() == b"recent decisions"
-    recovery = json.loads((tmp_path / update["LOG_FOLDER"] / update["LOG_FILE"]).read_bytes())["records"][-1]
-    assert (recovery["stage"], recovery["failed_stage"], recovery["result"]) == ("recovery", "replace", "rolled_back")
+    assert json.loads((transaction / "active.json").read_bytes())["state"] == "rolled_back"
+    if log_fault == "malformed":
+        assert (directory / update["LOG_FILE"]).read_bytes() == b"invalid JSON"
+    elif log_fault == "unavailable":
+        assert directory.read_bytes() == b"not a directory"
+    else:
+        recovery = json.loads((directory / update["LOG_FILE"]).read_bytes())["records"][-1]
+        assert (recovery["stage"], recovery["failed_stage"], recovery["result"]) == ("recovery", "replace", "rolled_back")
 
 
 def test_interrupted_rollback_blocks_launcher_until_recovery(tmp_path, monkeypatch):
