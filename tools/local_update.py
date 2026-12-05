@@ -215,7 +215,7 @@ def apply(kit, state_root, bundle, manifest, source, *, probe, progress, replace
     require(still_closed(), "Коллектор снова открыт. Закройте его и повторите обновление.")
     write_json(journal, pending)
     step = "replace"
-    launched = False
+    launch_attempted = False
     try:
         progress(step, "running")
         for item in pending["files"]:
@@ -233,13 +233,14 @@ def apply(kit, state_root, bundle, manifest, source, *, probe, progress, replace
             pending["stage"] = step
             write_json(journal, dict(pending, state="ready_to_open"))
             progress(step, "running")
+            launch_attempted = True
             launch()
-            launched = True
         write_json(journal, dict(pending, state="committed"))
     except Exception:
         try:
-            if launched:
+            if launch_attempted:
                 wait_after_launch_failure()
+                require(still_closed(), "Коллектор всё ещё открыт. Закройте его для отката.")
             replay(kit, state_root, journal, pending)
         except Exception:
             progress(step, "rollback_failed")

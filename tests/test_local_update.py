@@ -221,21 +221,32 @@ def test_support_exports_saved_statuses_without_rechecking(tmp_path, monkeypatch
 def test_main_window_failure_rolls_back_before_success(tmp_path):
     location = tmp_path / "collector"
     original = program(location, b"original")
-    payload, _ = package([("original", original)])
+    payload, target = package([("original", original)])
     transaction = location / ".mlc-update"
     transaction.mkdir()
+    collector_open = False
 
     def fail_to_open():
+        nonlocal collector_open
         record = json.loads((transaction / "active.json").read_bytes())
         assert record["state"] == "ready_to_open" and record["stage"] == "launch"
+        collector_open = True
         raise RuntimeError("simulated window startup failure")
+
+    def wait_for_close():
+        nonlocal collector_open
+        assert collector_open
+        assert all((location / name).read_bytes() == data for name, data in target.items())
+        collector_open = False
 
     events = []
     with ZipFile(BytesIO(payload)) as bundle, pytest.raises(RuntimeError, match="simulated window"):
         manifest = update["read_manifest"](bundle)
         update["apply"](location, transaction, bundle, manifest, update["source_for"](location, manifest),
                         probe=lambda: {"database": "same"}, progress=lambda *event: events.append(event),
-                        launch=fail_to_open)
+                        launch=fail_to_open, still_closed=lambda: not collector_open,
+                        wait_after_launch_failure=wait_for_close)
+    assert not collector_open
     assert events[-1] == ("launch", "rolled_back")
     assert not any(event == ("complete", "succeeded") for event in events)
     assert all((location / name).read_bytes() == data for name, data in original.items())
