@@ -1,6 +1,8 @@
 """User outcome for the passive stand."""
 from .observer import ZONE
 
+from ..message_refresh import UPPER_BOUNDARY_UNCONFIRMED
+
 REASONS = {
     'network_page_origin_unconfirmed':'Не подтверждён адрес веб-клиента MAX.',
     'network_wss_origin_unconfirmed':'Не подтверждён источник сетевых данных MAX.',
@@ -41,7 +43,8 @@ def format_period(period):
 
 def show_result(result, *, saved=True):
     """Return the visible result, attention color flag, and report availability."""
-    normal=(saved and result.status=='incomplete' and result.stop_reason=='coverage_not_confirmed'
+    normal=(saved and result.status=='incomplete'
+            and result.stop_reason in ('coverage_not_confirmed', UPPER_BOUNDARY_UNCONFIRMED)
             and not result.checked and result.read_errors==0 and not result.skipped_cards and not result.backup_failure)
     cancelled=result.status=='cancelled'
     lines=['Чтение завершено' if normal else 'Чтение отменено' if cancelled else 'Чтение остановлено']

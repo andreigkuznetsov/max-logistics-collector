@@ -9,7 +9,7 @@ from pathlib import Path
 
 from uuid import uuid4
 
-from max_logistics_collector.message_refresh import Batch, RefreshCancelled
+from max_logistics_collector.message_refresh import Batch, RefreshCancelled, UPPER_BOUNDARY_UNCONFIRMED
 from max_logistics_collector.storage import (AuthorReading, MessageKey, MessageObservation, MessageTimeReading,
                                             RequestedPeriod, RunScope, TextReading)
 from .presentation import show_result
@@ -175,6 +175,10 @@ class PassiveSource:
         self.details.update(keys=len(seen),stored=count['stored'],quarantined=count['quarantined'],
                             unverified_0934=count['unverified_0934'],sender_unverified=count['sender_unverified'])
         progress({'stage':f'Обработка сетевых порций · порций {len(pages)} · прокруток {steps}'})
+        if (fault == UPPER_BOUNDARY_UNCONFIRMED and count['stored'] and not count['quarantined']
+                and not disagreements and primary is None and not secondary and pages[-1][0].stamp < lower):
+            yield Batch(incomplete_reason=UPPER_BOUNDARY_UNCONFIRMED)
+            return
         if fault or count['quarantined']:
             raise network_failure(fault or 'network_version_conflict',primary,secondary)
         # This source never issues checked, including on a normal stop.

@@ -110,7 +110,8 @@ snapshot посредством движка; [точный контракт](ht
 Цель — новый уникальный приватный staging-файл, никогда существующий backup или
 активная БД. Ограничить время progress/deadline; busy/IO/full/cancel — ошибка,
 без бесконечного retry. `sleep` не является общим timeout. Точный bounded cancel
-проверяется в B1. На копии: точная поддерживаемая схема/user_version, полный
+проверяется в B1. Для предварительного снимка перед обновлением сообщений
+отводится 60 секунд, включая две проверки и повторное открытие. На копии: точная поддерживаемая схема/user_version, полный
 integrity_check, отдельный foreign_key_check, [инварианты истории](recovery-history-checks.md),
 декодирование представлений/JSON. integrity_check не заменяет FK:
 [официальный PRAGMA](https://www.sqlite.org/pragma.html#pragma_integrity_check).

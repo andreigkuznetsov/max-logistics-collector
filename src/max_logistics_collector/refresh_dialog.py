@@ -135,6 +135,7 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         a,b=dates(context['gaps'][index]);start.setDate(QDate(a.year,a.month,a.day));end.setDate(QDate(b.year,b.month,b.day));render()
     choose.clicked.connect(select_gap);gap_picker.currentIndexChanged.connect(render_gap)
     def begin(cancel_event):
+        report.show()
         dialog.busy=True;dialog.cancel_event=cancel_event;busy_note.show()
         context['current_result']=None
         result.clear();result.hide();dialog.counts.clear();dialog.stage.setText('Подготовка обновления')
@@ -176,6 +177,8 @@ def request_dialog(parent,runs,source,*,clock=lambda:datetime.now(UTC),backup_st
         if not safe:result.appendPlainText('Не удалось безопасно открыть сохранённый результат. Закройте окно и проверьте хранилище. Повтор не запускался.')
         result.setStyleSheet(RED if attention else '')
         result.show();render_history(new_runs,new_backup)
+        from .message_refresh import UPPER_BOUNDARY_UNCONFIRMED
+        report.setVisible(share or value.stop_reason != UPPER_BOUNDARY_UNCONFIRMED)
         report.setEnabled(on_report is not None and share)
         QTimer.singleShot(0,lambda:fit_height(grow_only=True))
     def accept():
