@@ -99,6 +99,8 @@ def backup_notice(backup_state=None,*,stage=None,reading_complete=False,saved=Tr
 
 
 def history(runs,scope=None,*,backup_state=None,limited=False):
+    from .message_refresh import UPPER_BOUNDARY_UNCONFIRMED
+
     runs=tuple(runs)
     state=summarize(runs,scope,backup_state=backup_state)
     unbacked=set(backup_state.get('unbacked_run_ids',())) if backup_state else set()
@@ -127,7 +129,8 @@ def history(runs,scope=None,*,backup_state=None,limited=False):
                 error=True
             elif kind=='cancelled':
                 status='Чтение отменено'
-            elif kind=='incomplete' and info.get('stop_reason')=='coverage_not_confirmed' and not info.get('checked'):
+            elif (kind == 'incomplete' and not info.get('checked') and
+                  info.get('stop_reason') in ('coverage_not_confirmed', UPPER_BOUNDARY_UNCONFIRMED)):
                 status='Чтение завершено'
             elif kind in ('error','incomplete'):
                 status='Чтение остановлено'
