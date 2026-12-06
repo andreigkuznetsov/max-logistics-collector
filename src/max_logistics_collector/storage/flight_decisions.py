@@ -151,7 +151,7 @@ def same_source_revision(store, mid, source, current):
 def _exclude_eligible(record, previous, codes, ui_offset):
     original = classify([record], codes, ui_offset=ui_offset)
     if original.not_included:
-        raise DecisionError('В текущей карточке нет кандидата для ручного исключения.')
+        raise DecisionError('В текущем собственном тексте нет кандидата для ручного исключения.')
     if previous and previous['source_revision'] == record.current_version.revision:
         if decision_kind(previous) == 'exclude':
             raise DecisionError('Сообщение уже исключено. Сначала отмените исключение.')
@@ -287,7 +287,7 @@ def apply(store,key,number,*,reason,operation_key,source_revision,expected_decis
             return retry
         original = classify([record],_codes(store),ui_offset=ui_offset)
         if original.not_included:
-            raise DecisionError('В текущей карточке нет кандидата для исправления.')
+            raise DecisionError('В собственном тексте текущей версии нет кандидата для исправления.')
         if before is None and original.accepted:
             raise DecisionError('Запись уже принята. Исправляйте запись из уточнения.')
         compatible = before and same_source_revision(store, record.id, before['source_revision'], source_revision)
