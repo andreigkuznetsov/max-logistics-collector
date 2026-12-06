@@ -6,7 +6,7 @@ import json
 
 from .errors import StorageError
 from .models import _utc, _utc_text
-from ..saved_flights import classify, STRICT, REASONS, candidate_fragments
+from ..saved_flights import classify, STRICT, REASONS, candidate_fragments, forwarded_caption
 
 
 class DecisionError(StorageError):
@@ -77,16 +77,20 @@ def checked_number(record, number, codes, ui_offset=None):
     return result.accepted[0]
 
 
-def _basis(store, record, ui_offset, import_id=_CURRENT, addition_id=_CURRENT, structure_revision=_CURRENT):
+def _basis(store, record, ui_offset, import_id=_CURRENT, addition_id=_CURRENT, structure_revision=_CURRENT,
+           *, include_forwarded=True):
     v = record.current_version
+    caption = forwarded_caption(v) if include_forwarded else None
     if import_id is _CURRENT:
         import_id = store._connection.execute('SELECT MAX(id) FROM terminal_imports').fetchone()[0]
     result = dict(key=[record.source_system, record.identity_namespace, record.chat_id, record.source_message_id],
                 source_revision=v.revision, text_is_none=v.text is None,
                 text_sha256=sha256((v.text or '').encode('utf8')).hexdigest(),
-                raw_fragments=list(candidate_fragments(v.text or '')),
+                raw_fragments=list(candidate_fragments(caption or v.text or '')),
                 message_time_value=v.message_time_value, message_time_precision=v.message_time_precision,
                 message_time_zone=v.message_time_zone, ui_offset=ui_offset, catalog_import_id=import_id)
+    if caption:
+        result['forwarded_text_sha256'] = sha256(caption.encode('utf8')).hexdigest()
     if addition_id is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10,11):
         if addition_id is _CURRENT:
             addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
@@ -180,7 +184,11 @@ def validate(store):
         structure=basis.get('structure_revision')
         if 'structure_revision' in basis and (store._connection.execute('PRAGMA user_version').fetchone()[0] not in (10,11) or type(structure) is not int or not store._connection.execute('SELECT 1 FROM catalog_structure_events WHERE id=?',(structure,)).fetchone()):
             raise DecisionError('Не подтверждена версия структуры справочника.')
-        if basis != _basis(store, record, basis['ui_offset'], basis['catalog_import_id'],basis.get('catalog_addition_id',_LEGACY),basis.get('structure_revision',_LEGACY)):
+        # An old undo may refer to an empty version that acquired its first caption later.
+        include_forwarded = row['kind'] != 'undo' or 'forwarded_text_sha256' in basis
+        if basis != _basis(store, record, basis['ui_offset'], catalog,
+                           basis.get('catalog_addition_id', _LEGACY), basis.get('structure_revision', _LEGACY),
+                           include_forwarded=include_forwarded):
             raise DecisionError('Повреждено основание исправления.')
         req = row['request']
         expected = dict(kind=row['kind'], key=basis['key'], number=row['number'], reason=row['reason'],

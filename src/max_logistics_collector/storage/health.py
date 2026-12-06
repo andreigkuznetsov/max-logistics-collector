@@ -31,7 +31,7 @@ def _payload(record, key):
         key, record.observed_at, TextReading(**data['text']),
         AuthorReading(**data['author']) if data['author'] is not None else None,
         MessageTimeReading(**data['message_time']) if data['message_time'] is not None else None,
-        AvailabilityReading(**data['availability']), edit,
+        AvailabilityReading(**data['availability']), edit, forwarded_text=data.get('forwarded_text'),
     )
     _require(json.loads(observation.payload()) == data)
     _require(all(isinstance(value, str) for value in record.conflicts))
@@ -41,7 +41,7 @@ def _payload(record, key):
 def _accepted(version):
     values = asdict(version)
     for name in ('message_id', 'revision', 'created_by_observation_id', 'recorded_at',
-                 'message_time_raw', 'source_edited_at_raw'):
+                 'message_time_raw', 'source_edited_at_raw', 'forwarded_text'):
         values.pop(name)
     return values
 

@@ -26,6 +26,21 @@ from .models import (
 )
 
 
+def _forwarded_text(connection, message_id, revision):
+    # The first confirmed caption remains valid until the own text changes.
+    row = connection.execute(
+        "SELECT json_extract(o.payload_json, '$.forwarded_text') FROM observations o "
+        "WHERE o.message_id=?1 AND o.effective_revision<=?2 "
+        "AND o.effective_revision>COALESCE(("
+        "SELECT MAX(v.revision) FROM message_versions v "
+        "WHERE v.message_id=?1 AND v.revision<?2 AND v.text IS NOT ''"
+        "),0) "
+        "AND json_type(o.payload_json, '$.forwarded_text')='text' ORDER BY o.id LIMIT 1",
+        (message_id, revision),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def _now_utc() -> datetime:
     return datetime.now(UTC)
 
@@ -537,9 +552,15 @@ class Store:
         return values
 
     def _version_records(self, cursor):
-        return [MessageVersionRecord(**self._record_values(cursor, row, (
-            'recorded_at', 'last_content_change_detected_at', 'last_source_edit_detected_at',
-        ))) for row in cursor.fetchall()]
+        records = []
+        for row in cursor.fetchall():
+            values = self._record_values(cursor, row, (
+                'recorded_at', 'last_content_change_detected_at', 'last_source_edit_detected_at',
+            ))
+            if values['text'] == '':
+                values['forwarded_text'] = _forwarded_text(self._connection, values['message_id'], values['revision'])
+            records.append(MessageVersionRecord(**values))
+        return records
 
     def get_message(self, key: MessageKey) -> MessageRecord | None:
         """Полный ключ, текущая версия и метки сообщения в одном снимке чтения."""
