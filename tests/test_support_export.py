@@ -249,6 +249,31 @@ def test_journal_timeout_and_writer_error_preserve_observations(tmp_path, monkey
     assert all(row.get('run_id') not in (timed_out.run_id, failed.run_id) for row in support.read(workspace)[0])
 
 
+def test_write_failure_export_survives_refused_journal_and_invalid_fallback(tmp_path, monkeypatch):
+    from max_logistics_collector.private_files import private_directory
+
+    workspace = tmp_path/'saved'
+    private_directory(workspace)
+    support._save_write_failure(workspace, RefreshResult('error', P, run_id=12), 'timeout', 2000, {})
+    fallback = workspace/support.WRITE_FAILURES
+    (fallback/('9'*20+'-'+'0'*32+'.json')).write_text(json.dumps(
+        dict(time='0001-01-01T00:00:00+01:00', reason='writer_error', run_id=13, duration_ms=1)),
+        encoding='utf-8')
+
+    real_safe_path = support._safe_path
+
+    def refuse_primary(path):
+        if Path(path) == workspace/support.DIRECTORY:
+            raise ValueError('journal_link_refused')
+        return real_safe_path(path)
+
+    monkeypatch.setattr(support, '_safe_path', refuse_primary)
+    with ZipFile(BytesIO(support.export_bytes(workspace))) as archive:
+        assert json.loads(archive.read('metadata.json'))['unavailable_slots'] == ['journal_unavailable']
+        only, = json.loads(archive.read('journal-write-failures.json'))['records']
+        assert (only['run_id'], only['reason']) == (12, 'timeout')
+
+
 def test_native_about_button_exports_synthetic_workspace(tmp_path,monkeypatch):
     from PySide6.QtWidgets import QApplication,QDialog,QFileDialog,QMessageBox,QPushButton
     from PySide6.QtTest import QTest

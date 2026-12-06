@@ -248,13 +248,13 @@ def _append_value(workspace, record):
 
 
 def read(workspace):
-    root = _safe_path(Path(workspace) / DIRECTORY)
     records, missing = [], []
     generations = {}
     with LOCK:
-        if not root.exists():
-            return [], []
         try:
+            root = _safe_path(Path(workspace) / DIRECTORY)
+            if not root.exists():
+                return [], []
             with _guard(root):
                 owner, owner_generation = _owner(root)
                 for index in range(SLOTS):
@@ -352,7 +352,7 @@ def _read_write_failures(workspace):
                 continue
             records.append(dict(time=instant.astimezone(UTC).isoformat(), run_id=natural(value.get('run_id')),
                                 reason=reason, duration_ms=duration, **_write_error_fields(value)))
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             continue
     return records
 
