@@ -160,6 +160,97 @@ def test_interrupted_rollback_blocks_launcher_until_recovery(tmp_path, monkeypat
     assert json.loads(journal.read_bytes())["state"] == "rolled_back"
 
 
+@pytest.mark.parametrize("caption_written,legacy_marker,keep_target", [
+    (False, False, False), (True, False, True), (True, True, True),
+])
+def test_recovery_keeps_compatible_program_for_current_history(
+        tmp_path, monkeypatch, caption_written, legacy_marker, keep_target):
+    from datetime import datetime, timezone
+    from max_logistics_collector.storage import MessageKey, MessageObservation, RunScope, TextReading, open_store
+    from max_logistics_collector.storage.health import validate_history
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    location = tmp_path / "collector"
+    original = program(location, b"original")
+    payload, target = package([("original", original)])
+    zip_path = tmp_path / "update.zip"
+    zip_path.write_bytes(payload)
+    db = tmp_path / "current.sqlite3"
+    key = MessageKey("max", "max_link", "synthetic", "forward")
+    with open_store(db, create=True):
+        pass
+    journal = location / ".mlc-update/active.json"
+    updater_args = dict(wait=lambda _: None, running=lambda _: False)
+
+    def current_snapshot(_):
+        with open_store(db) as store:
+            validate_history(store._connection)
+        return {"database": str(db), "database_sha256": update["digest"](db)}
+
+    def interrupt(_kit, _build):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        update["run"](location, zip_path, confirm=lambda _: "yes", probe=current_snapshot,
+                      launch=interrupt, **updater_args)
+    pending = json.loads(journal.read_bytes())
+    assert pending["state"] == "ready_to_open"
+    assert pending["history_before_launch"] == update["history_fingerprint"](current_snapshot(location))
+    if legacy_marker:
+        del pending["history_before_launch"]
+        journal.write_text(json.dumps(pending), encoding="utf-8")
+
+    if caption_written:
+        # Run the generated launcher's guard, then exercise its synthetic source
+        # through the target Store without opening a browser or a Qt window.
+        monkeypatch.syspath_prepend(str(ROOT / "tools"))
+        build = runpy.run_path(str(ROOT / "tools/build_local_update.py"))
+        launch_source = ('BUILD = ("0.2.0", "2026.11.29.1", "old")\n'
+                         'def main():\n    opened.append(RUNTIME_MAIN())\n')
+        stamped = build["stamp_private_launcher"](launch_source, "2026.12.01.1", "target")
+
+        def write_caption():
+            assert (location / APP).read_bytes() == target[APP]
+            with open_store(db) as store:
+                run = store.start_run(RunScope("max", "max_link", "synthetic"), "browser")
+                store.observe(run, "synthetic-forward", MessageObservation(
+                    key, datetime.now(timezone.utc), TextReading("complete", ""),
+                    forwarded_text="0412MOIROV1"))
+                store.finish_run(run, "succeeded")
+                return store.get_message(key).id
+
+        namespace = dict(ROOT=location, json=json, RUNTIME_MAIN=write_caption, opened=[])
+        exec(stamped, namespace)
+        namespace["main"]()
+        assert len(namespace["opened"]) == 1
+
+    saved_image = db.read_bytes()
+    launched = []
+
+    def reopen(kit, build):
+        assert kit == location and build == "2026.12.01.1"
+        assert json.loads(journal.read_bytes())["state"] == "committed"
+        assert all((kit / name).read_bytes() == data for name, data in target.items())
+        with open_store(db) as store:
+            validate_history(store._connection)
+            row = store.get_message(key)
+            assert row.id == namespace["opened"][0]
+            assert row.current_version.text == ""
+            assert row.current_version.forwarded_text == "0412MOIROV1"
+        launched.append(build)
+
+    assert update["run"](location, tmp_path / "missing.zip", probe=current_snapshot,
+                         launch=reopen, **updater_args) == 0
+    assert db.read_bytes() == saved_image
+    if keep_target:
+        assert launched == ["2026.12.01.1"]
+        assert json.loads(journal.read_bytes())["state"] == "committed"
+    else:
+        assert not launched
+        assert all((location / name).read_bytes() == data for name, data in original.items())
+        assert json.loads(journal.read_bytes())["state"] == "rolled_back"
+
+
 def test_failed_reopen_restores_program_and_leaves_new_database_content(tmp_path):
     location = tmp_path / "collector"
     original = program(location, b"original")

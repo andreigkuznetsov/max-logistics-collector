@@ -193,6 +193,19 @@ def replay(kit, state_root, journal, pending, replace_file=replace_checked):
     write_json(journal, dict(pending, state="rolled_back"))
 
 
+def history_fingerprint(snapshot):
+    data = json.dumps(snapshot, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return sha256(data.encode("ascii")).hexdigest()
+
+
+def can_roll_back_opened_target(kit, pending, probe):
+    require(all(digest(safe_path(kit, safe_relative(item["path"]))) == item["after"]
+                for item in pending["files"]), "Не подтверждены файлы целевой сборки.")
+    current = history_fingerprint(probe())
+    # A legacy journal cannot prove that the old runtime still supports this history.
+    return current == pending.get("history_before_launch")
+
+
 def apply(kit, state_root, bundle, manifest, source, *, probe, progress, replace_file=replace_checked,
           still_closed=lambda: True, launch=None, wait_after_launch_failure=lambda: None):
     journal = state_root / "active.json"
@@ -231,16 +244,20 @@ def apply(kit, state_root, bundle, manifest, source, *, probe, progress, replace
         if launch is not None:
             step = "launch"
             pending["stage"] = step
+            pending["history_before_launch"] = history_fingerprint(before)
             write_json(journal, dict(pending, state="ready_to_open"))
             progress(step, "running")
             launch_attempted = True
             launch()
         write_json(journal, dict(pending, state="committed"))
     except Exception:
+        if launch_attempted:
+            wait_after_launch_failure()
+            require(still_closed(), "Коллектор всё ещё открыт. Закройте его для отката.")
+            require(can_roll_back_opened_target(kit, pending, probe),
+                    "История изменилась. Повторно запустите обновлятор для завершения установки.")
+            require(still_closed(), "Коллектор снова открыт.")
         try:
-            if launch_attempted:
-                wait_after_launch_failure()
-                require(still_closed(), "Коллектор всё ещё открыт. Закройте его для отката.")
             replay(kit, state_root, journal, pending)
         except Exception:
             progress(step, "rollback_failed")
@@ -464,18 +481,37 @@ def run(kit, package, *, confirm=input, wait=wait_closed, probe=subprocess_probe
         if pointer.is_file() and (pending := json_load(pointer))["state"] in ("pending", "ready_to_open"):
             event.update(before_build=pending["before_build"], after_build=pending["after_build"],
                          failed_stage=pending.get("stage", "replace"))
-            print("Обнаружена прерванная установка. Будут восстановлены файлы программы.", flush=True)
+            print("Обнаружена прерванная установка. Проверяется возможность отката.", flush=True)
             wait(kit)
             recovery_progress("running")
+            keep_target = False
+            rolling_back = False
             try:
                 with block_launcher(kit):
                     require(not running(kit), "Коллектор снова открыт.")
-                    replay(kit, state, pointer, pending)
+                    if pending["state"] == "ready_to_open":
+                        keep_target = not can_roll_back_opened_target(kit, pending, lambda: probe(kit))
+                        require(not running(kit), "Коллектор снова открыт.")
+                    if keep_target:
+                        write_json(pointer, dict(pending, state="committed"))
+                    else:
+                        rolling_back = True
+                        replay(kit, state, pointer, pending)
             except Exception:
-                recovery_progress("rollback_failed")
+                recovery_progress("rollback_failed" if rolling_back else "failed")
                 raise
-            recovery_progress("rolled_back")
-            print("Файлы программы восстановлены. Для новой установки запустите обновлятор снова.", flush=True)
+            if keep_target:
+                try:
+                    if launch is not None:
+                        launch(kit, pending["after_build"])
+                except Exception:
+                    recovery_progress("failed")
+                    raise
+                recovery_progress("succeeded")
+                print("Целевая сборка проверена на текущей истории. Установка завершена.", flush=True)
+            else:
+                recovery_progress("rolled_back")
+                print("Файлы программы восстановлены. Для новой установки запустите обновлятор снова.", flush=True)
             return 0
 
         log_dir, log = journal_location()
