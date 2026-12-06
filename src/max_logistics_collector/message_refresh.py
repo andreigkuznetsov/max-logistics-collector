@@ -57,6 +57,7 @@ class RefreshResult:
     skipped_cards: bool = False
     source_details: dict | None = None
     backup_diagnostic: dict | None = None
+    technical_journal_failure: str | None = None
 
 
 class MessageTotals:
@@ -341,10 +342,12 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
     from .support_details import failure_context
     phase, exception = failure_context(result, attempts)
     result = replace(result, stop_stage=phase, exception=exception)
+    journal_failures = []
     try:
         from .support_export import append_bounded
         journal_saved = append_bounded(workspace, result, attempts=attempts, ui_offset=ui_offset,
-                                       source_mode=getattr(source, 'source_mode', None))
+                                       source_mode=getattr(source, 'source_mode', None),
+                                       on_failure=journal_failures.append)
     except Exception:
         # Failure of technical journaling cannot turn a partial collection into success,
         # change stored coverage or mask the actual collection outcome.
@@ -352,7 +355,8 @@ def execute(workspace, source, period, *, mode='selected', cancel=None, progress
         result = replace(result, technical_journal_saved=False)
     else:
         from dataclasses import replace
-        result = replace(result, technical_journal_saved=journal_saved)
+        result = replace(result, technical_journal_saved=journal_saved,
+                         technical_journal_failure=next(iter(journal_failures), None))
     return result
 
 
