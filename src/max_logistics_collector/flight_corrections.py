@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from .desktop_workspace import DesktopSession
-from .saved_flights import classify, SavedFlight, SavedFlights, identity, message_clock, offset_value, candidate_fragments
+from .saved_flights import classify, SavedFlight, SavedFlights, identity, message_clock, offset_value, candidate_fragments, flight_candidate_text
 from .storage.flight_decisions import checked_number, DecisionError
 
 
@@ -25,7 +25,7 @@ def project(messages, codes, decisions, *, ui_offset=None, directory=None):
             continue
         if row is None:
             _,day,time = message_clock(record.current_version,ui_offset)
-            row = SavedFlight(record,candidate_fragments(record.current_version.text or '', codes),(),None,day,time)
+            row = SavedFlight(record,candidate_fragments(flight_candidate_text(record.current_version), codes),(),None,day,time)
         is_excluded = active['kind']=='exclude'
         compatible = state.get('author_only_revisions', ())
         overlay = dict(correction=None if is_excluded else active['after'],

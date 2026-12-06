@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from .backup_display_state import UNKNOWN, moscow_time, tables
 from .saved_flights import candidate_fragments, message_clock, offset_value
+from .storage.sqlite import _forwarded_text
 
 FIELDS = {
     'revision': 'Номер версии',
@@ -49,14 +50,18 @@ def _latest_messages(connection, existing):
     number = ('(SELECT d.number FROM flight_decision_state s JOIN flight_decisions d ON d.id=s.active_id '
               'WHERE s.message_id=m.id)' if 'flight_decision_state' in existing else 'NULL')
     fields = ','.join('v.' + field for field in FIELDS)
-    return {
-        tuple(row[:4]): dict(zip((*FIELDS, 'manual_author', 'number'), row[4:], strict=True))
-        for row in connection.execute(f"""
-            SELECT {SCOPE},{fields},{author},{number}
-            FROM messages m JOIN message_versions v ON v.message_id=m.id
-            WHERE v.revision=(SELECT MAX(revision) FROM message_versions WHERE message_id=m.id)
-        """)
-    }
+    messages = {}
+    for row in connection.execute(f"""
+        SELECT {SCOPE},m.id,{fields},{author},{number}
+        FROM messages m JOIN message_versions v ON v.message_id=m.id
+        WHERE v.revision=(SELECT MAX(revision) FROM message_versions WHERE message_id=m.id)
+    """):
+        message = dict(zip((*FIELDS, 'manual_author', 'number'), row[5:], strict=True))
+        message['forwarded_text'] = (
+            _forwarded_text(connection, row[4], message['revision']) if message['text'] == '' else None
+        )
+        messages[tuple(row[:4])] = message
+    return messages
 
 
 def _events(connection, existing):
@@ -128,9 +133,11 @@ def differences(current, copied, *, ui_offset=None):
             unknown_dates = True
         else:
             dates.add(day)
-        fragments = candidate_fragments(message['text'] or '')
+        caption = message['forwarded_text']
+        fragments = candidate_fragments(caption or message['text'] or '')
+        number_origin = 'Номер из пересылки: ' if caption else 'Номер в тексте: '
         number = (f"Номер из ручного решения: {message['number']}" if message['number']
-                  else 'Номер в тексте: ' + ', '.join(fragments) if fragments else 'Номер рейса: неизвестно')
+                  else number_origin + ', '.join(fragments) if fragments else 'Номер рейса: неизвестно')
         author = message['manual_author'] or message['author_name']
         return f"{prefix}{sent} | Автор: {_value(author)} | {number}", key
 
@@ -168,18 +175,19 @@ def differences(current, copied, *, ui_offset=None):
     missing = [[describe(key, left[key])] for key in sorted(left.keys() - right.keys())]
     returned = [[describe(key, right[key])] for key in sorted(right.keys() - left.keys())]
     changed = []
+    comparison_fields = dict(FIELDS, forwarded_text='Подпись пересылки')
     for key in sorted(left.keys() & right.keys()):
         old, new = left[key], right[key]
-        fields = [field for field in FIELDS if old[field] != new[field]]
+        fields = [field for field in comparison_fields if old[field] != new[field]]
         if not fields:
             continue
-        changes = [(f'{FIELDS[field]}:\n  Сейчас: {display_field(old, field)}\n  В копии: {display_field(new, field)}', None)
+        changes = [(f'{comparison_fields[field]}:\n  Сейчас: {display_field(old, field)}\n  В копии: {display_field(new, field)}', None)
                    for field in fields]
         changed.append([describe(key, old, 'Сейчас: '), describe(key, new, 'В копии: '), *changes])
     current_events = list(event_lines(before - after, left, right))
     copied_events = list(event_lines(after - before, right, left))
     groups = (missing, returned, changed, current_events, copied_events)
-    titles = ('После восстановления не будут отображаться', 'Появятся после восстановления', 'Версия отличается',
+    titles = ('После восстановления не будут отображаться', 'Появятся после восстановления', 'Данные карточки отличаются',
               'Ручные решения только в текущей БД', 'Ручные решения только в копии')
     date_summary = 'Даты отправки для повторного сбора: '
     if dates:

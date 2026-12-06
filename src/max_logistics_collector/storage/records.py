@@ -27,6 +27,7 @@ class MessageVersionRecord:
     source_edited_at_raw: str | None
     source_edit_event_key: str | None
     source_edit_evidence_raw: str | None
+    forwarded_text: str | None = None
 
 
 @dataclass(frozen=True)
