@@ -123,3 +123,52 @@ def test_forwarded_number_uses_normal_validation(tmp_path, caption, expected):
         row = by_key(session.projection().clarification)[key(22).source_message_id]
         assert expected in row.reasons
         assert row.number_source == 'из пересылки'
+
+
+def test_late_caption_preserves_historical_undo_and_appears_in_backup_comparison(tmp_path):
+    from contextlib import closing
+    import sqlite3
+
+    from max_logistics_collector.backup_comparison import differences
+    from max_logistics_collector.storage import MessageObservation, MessageTimeReading, RunScope, TextReading
+    from max_logistics_collector.storage.health import validate_history
+
+    workspace = prepare_workspace(tmp_path / 'history')
+    assert read(workspace, card(22, CAPTION)) == {'inserted': 1}
+    with closing(sqlite3.connect(':memory:')) as earlier:
+        with CorrectionSession(workspace) as session:
+            original = by_key(session.projection().accepted)[key(22).source_message_id]
+            session.exclude(original, 'Синтетическое исключение', str(uuid4()))
+
+            # A legacy collector could save a new empty own-text revision.
+            # Undo on that revision was legal even though there was no candidate.
+            run = session.store.start_run(RunScope('max', 'max_link', CHAT), 'browser')
+            session.store.observe(run, 'old-empty', MessageObservation(
+                key(22), datetime.now(observer.ZONE), TextReading('complete', ''),
+                message_time=MessageTimeReading('18:56', '2026-12-05T18:56', 'minute', '+03:00'),
+            ))
+            session.store.finish_run(run, 'succeeded')
+            stale = by_key(session.projection().clarification)[key(22).source_message_id]
+            assert 'decision_stale' in stale.reasons
+            session.undo_exclusion(stale, 'Синтетическая отмена', str(uuid4()))
+            before = session.store.flight_decision_snapshot()
+            assert before['history'][-1]['basis']['raw_fragments'] == []
+            assert 'forwarded_text_sha256' not in before['history'][-1]['basis']
+            session.store._connection.backup(earlier)
+
+        with CorrectionSession(workspace) as session:
+            run = session.store.start_run(RunScope('max', 'max_link', CHAT), 'browser')
+            enriched = session.store.observe(run, 'reread-with-caption', MessageObservation(
+                key(22), datetime.now(observer.ZONE), TextReading('complete', ''), forwarded_text=CAPTION,
+            ))
+            session.store.finish_run(run, 'succeeded')
+            assert enriched.result == 'no_change'
+            validate_history(session.store._connection)
+            accepted = by_key(session.projection().accepted)[key(22).source_message_id]
+            assert accepted.number_text == NUMBER and accepted.number_source == 'из пересылки'
+            assert accepted.record.current_version.revision == stale.record.current_version.revision
+            assert session.store.flight_decision_snapshot() == before
+            change = differences(session.store._connection, earlier)
+            assert change.counts == (0, 0, 1, 0, 0)
+            assert f'Номер из пересылки: {NUMBER}' in change.details
+            assert '05.12.2026' in change.date_summary

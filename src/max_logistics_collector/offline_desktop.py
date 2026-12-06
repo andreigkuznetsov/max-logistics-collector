@@ -281,7 +281,7 @@ def make_window(projection, controller=None, *, directory=None, snapshot_loader=
                 clock_key = (date, time, entry.key)
                 for col, value in enumerate(values):
                     item = MessageClockItem(value, clock_key) if col < 2 else QTableWidgetItem(value)
-                    tooltip = f'{value} ({entry.number_source})' if col == 4 and entry.number_source else value
+                    tooltip = f'{value}\nИсточник кандидата — {entry.number_source}' if col == 4 and entry.number_source else value
                     item.setToolTip('<qt>' + escape(tooltip).replace('\n', '<br>') + '</qt>')
                     if col == 0:
                         item.setData(Qt.ItemDataRole.UserRole, entry)
