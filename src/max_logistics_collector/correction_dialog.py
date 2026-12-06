@@ -4,7 +4,7 @@ from heapq import merge
 import re
 from uuid import uuid4
 
-from .saved_flights import FORMATTED_ROUTE, NEXT_CANDIDATE, URL_TOKEN
+from .saved_flights import FORMATTED_ROUTE, NEXT_CANDIDATE, URL_TOKEN, flight_candidate_text
 
 
 SOURCE_TRAILING_DIGITS = re.compile(
@@ -13,7 +13,7 @@ SOURCE_TRAILING_DIGITS = re.compile(
 
 def _candidate_source_quotes(entry):
     """Show nearby source digits without treating them as a suggested number."""
-    source = entry.record.current_version.text or ''
+    source = flight_candidate_text(entry.record.current_version)
     quotes = {}
     urls = tuple(match.span() for match in URL_TOKEN.finditer(source))
     for match in FORMATTED_ROUTE.finditer(source):
@@ -64,7 +64,8 @@ def make_dialog(parent, entry, controller, refreshed, *, undo=False, exclude=Fal
     source_buttons.addWidget(copy_status); source_buttons.addStretch()
     layout.addLayout(source_buttons)
     if not undo and (quotes := _candidate_source_quotes(entry)):
-        source_quote = QLabel('Из сообщения (рядом с кандидатом): ' + '; '.join(quotes))
+        origin = entry.number_source.capitalize() if entry.number_source else 'Из сообщения'
+        source_quote = QLabel(origin + ' (рядом с кандидатом): ' + '; '.join(quotes))
         source_quote.setObjectName('candidateSourceQuote')
         source_quote.setTextFormat(Qt.TextFormat.PlainText)
         source_quote.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

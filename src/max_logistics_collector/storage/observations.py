@@ -118,6 +118,7 @@ class MessageObservation:
     message_time: MessageTimeReading | None = None
     availability: AvailabilityReading = AvailabilityReading('present')
     source_edit: SourceEditEvidence | None = None
+    forwarded_text: str | None = None
 
     def __post_init__(self):
         for value, model, optional in (
@@ -134,11 +135,19 @@ class MessageObservation:
         ):
             raise ValidationError('Непрочитанное сообщение не может содержать прочитанные поля.')
 
+        if self.forwarded_text is not None and (
+            not isinstance(self.forwarded_text, str) or not self.forwarded_text.strip()
+            or self.text != TextReading('complete', '') or self.availability != AvailabilityReading('present')
+        ):
+            raise ValidationError('Подпись пересылки требует подтверждённого пустого собственного текста.')
+
     def payload(self):
         result = {'contract_version': 1}
         for name in ('text', 'author', 'message_time', 'availability', 'source_edit'):
             value = getattr(self, name)
             result[name] = asdict(value) if value is not None else None
+        if self.forwarded_text is not None:
+            result['forwarded_text'] = self.forwarded_text
         return json.dumps(result, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 

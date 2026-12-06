@@ -61,6 +61,7 @@ class Message:
     independent:str
     name:str|None=None
     name_source:str|None=None
+    forwarded_text:str|None=None
 
 def parse(row):
     if not isinstance(row,dict):
@@ -82,18 +83,23 @@ def parse(row):
         result.append(kind if type(kind) is str and re.fullmatch('[A-Z][A-Z0-9_]{1,23}',kind) else 'UNKNOWN')
     link=row.get('link')
     preview_id=None
+    forwarded_text=None
     if link is None:
         relation='none'
     elif isinstance(link,dict) and isinstance(link.get('message'),dict):
         relation={'FORWARD':'forward','REPLY':'quote','QUOTE':'quote'}.get(link.get('type'),'unknown')
         preview_id=integer(link['message'].get('id'))
+        caption=link['message'].get('text')
+        if relation=='forward' and text=='' and isinstance(caption,str) and caption.strip():
+            forwarded_text=caption
     else:
         relation='unknown'
     local=datetime.fromtimestamp(stamp//1000,ZONE)
     unresolved=(local.date()==datetime(2026,11,23).date() and (local.hour,local.minute)==(9,34)
                 and not text and result==['CONTROL'] and relation=='none')
     return Message(mid,stamp,text,sender,relation,preview_id,tuple(result),
-                   '0934_independent_identity_unconfirmed' if unresolved else 'not_reviewed')
+                   '0934_independent_identity_unconfirmed' if unresolved else 'not_reviewed',
+                   forwarded_text=forwarded_text)
 
 class PassiveContacts:
     """Join only contacts supplied by paired responses on the history socket."""
@@ -448,7 +454,7 @@ class PassiveFrames:
 def record_identity(message):
     # Transport URLs are deliberately absent. Use stable content and reference fields only.
     return (message.text, message.sender, message.stamp, message.link, message.preview_id,
-            message.attachment_types)
+            message.attachment_types, message.forwarded_text)
 
 
 def finish_observation(net, fault=None):

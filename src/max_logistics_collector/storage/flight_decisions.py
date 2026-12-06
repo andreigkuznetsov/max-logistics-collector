@@ -6,7 +6,7 @@ import json
 
 from .errors import StorageError
 from .models import _utc, _utc_text
-from ..saved_flights import classify, STRICT, REASONS, candidate_fragments
+from ..saved_flights import classify, STRICT, REASONS, candidate_fragments, flight_candidate_text, forwarded_caption
 
 
 class DecisionError(StorageError):
@@ -84,9 +84,11 @@ def _basis(store, record, ui_offset, import_id=_CURRENT, addition_id=_CURRENT, s
     result = dict(key=[record.source_system, record.identity_namespace, record.chat_id, record.source_message_id],
                 source_revision=v.revision, text_is_none=v.text is None,
                 text_sha256=sha256((v.text or '').encode('utf8')).hexdigest(),
-                raw_fragments=list(candidate_fragments(v.text or '')),
+                raw_fragments=list(candidate_fragments(flight_candidate_text(v))),
                 message_time_value=v.message_time_value, message_time_precision=v.message_time_precision,
                 message_time_zone=v.message_time_zone, ui_offset=ui_offset, catalog_import_id=import_id)
+    if caption := forwarded_caption(v):
+        result['forwarded_text_sha256'] = sha256(caption.encode('utf8')).hexdigest()
     if addition_id is not _LEGACY and store._connection.execute('PRAGMA user_version').fetchone()[0] in (9,10,11):
         if addition_id is _CURRENT:
             addition_id=store._connection.execute('SELECT MAX(id) FROM directory_operations').fetchone()[0]
@@ -147,7 +149,7 @@ def same_source_revision(store, mid, source, current):
 def _exclude_eligible(record, previous, codes, ui_offset):
     original = classify([record], codes, ui_offset=ui_offset)
     if original.not_included:
-        raise DecisionError('В текущем собственном тексте нет кандидата для ручного исключения.')
+        raise DecisionError('В текущей карточке нет кандидата для ручного исключения.')
     if previous and previous['source_revision'] == record.current_version.revision:
         if decision_kind(previous) == 'exclude':
             raise DecisionError('Сообщение уже исключено. Сначала отмените исключение.')

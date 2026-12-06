@@ -12,6 +12,7 @@ from uuid import uuid4
 from max_logistics_collector.message_refresh import Batch, RefreshCancelled, UPPER_BOUNDARY_UNCONFIRMED
 from max_logistics_collector.storage import (AuthorReading, MessageKey, MessageObservation, MessageTimeReading,
                                             RequestedPeriod, RunScope, TextReading)
+from ..saved_flights import forwarded_caption
 from .presentation import show_result
 from .observer import BEGIN,END,ZONE,START_MS,END_MS,token,record_identity,ORIGIN_REFUSALS
 PERIOD=RequestedPeriod(BEGIN,END)
@@ -127,9 +128,12 @@ class PassiveSource:
                 previous=_current_metadata(previous,current)
                 if current is not None:
                     sender_unverified=previous is None
+                    previous_caption=forwarded_caption(current)
                     durable_conflict=(
                         current.availability=='deleted_confirmed'
                         or current.text is not None and current.text!=m.text
+                        or (previous_caption is not None and m.forwarded_text is not None
+                            and previous_caption != m.forwarded_text)
                         or not _time_agrees(current,stamp))
             if mid in disagreements or durable_conflict or (previous and not self.fixture and
                     (previous['text_sha256'],previous['sender'],previous['time_ms'])!=(digest,m.sender,m.stamp)):
@@ -137,7 +141,8 @@ class PassiveSource:
                 continue
             author=AuthorReading(m.name,'profile') if m.name and m.name_source and not sender_unverified else None
             obs=MessageObservation(message_key,datetime.now(UTC),
-                     TextReading('complete',m.text),author,MessageTimeReading(stamp[:16],stamp[:16],'minute','+03:00'))
+                     TextReading('complete',m.text),author,MessageTimeReading(stamp[:16],stamp[:16],'minute','+03:00'),
+                     forwarded_text=m.forwarded_text)
             # Resume after observe returns so an unsuccessful Store write
             # cannot establish a baseline for conflict detection.
             yield Batch((obs,))

@@ -222,6 +222,10 @@ class SavedFlight:
                      if self.exclusion and event['id']==self.exclusion['decision_id']), '')
 
     @property
+    def number_source(self):
+        return 'из пересылки' if self.fragments and forwarded_caption(self.record.current_version) else None
+
+    @property
     def number_text(self):
         if self.accepted and self.correction:
             return self.correction['number']
@@ -251,11 +255,19 @@ class SavedFlights:
         return dict(Counter(r for row in self.clarification for r in row.reasons))
 
 
+def forwarded_caption(version):
+    return getattr(version, 'forwarded_text', None) if version.text == '' else None
+
+
+def flight_candidate_text(version):
+    return forwarded_caption(version) or version.text or ''
+
+
 def classify(records, terminal_codes=None, *, ui_offset=None):
     """One row per full key. Inputs must be current public Store records, not observations.
 
-    Current Store text is the accepted COMPLETE own-text/caption snapshot (partial
-    readings/quotes remain observation/reply data). No reply/case tables are used.
+    Use the accepted own text or, for an empty card, confirmed forward evidence.
+    Partial readings and quotes are outside this projection.
     """
     offset_value(ui_offset)
     codes = None if terminal_codes is None else frozenset(terminal_codes)
@@ -272,7 +284,7 @@ def classify(records, terminal_codes=None, *, ui_offset=None):
         if version.availability == 'deleted_confirmed':
             skipped['deleted_confirmed'] += 1
             continue
-        fragments = candidate_fragments(version.text or '', codes)
+        fragments = candidate_fragments(flight_candidate_text(version), codes)
         if not fragments:
             skipped['text_unavailable' if version.text is None else 'no_candidate'] += 1
             continue
