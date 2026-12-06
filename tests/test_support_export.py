@@ -206,6 +206,74 @@ def test_journal_failure_does_not_change_committed_collection(tmp_path,monkeypat
     assert state(w)['frontier']==P.requested_to
 
 
+def test_journal_timeout_and_writer_error_preserve_observations(tmp_path, monkeypatch):
+    from max_logistics_collector.desktop_workspace import DesktopSession
+    from max_logistics_collector.refresh_state import receipt
+    from max_logistics_collector.refresh_presentation import journal_warning
+
+    workspace = prepare_workspace(tmp_path/'saved')
+    support.append(workspace, RefreshResult('error', P))
+    checked = ((P.requested_from, P.requested_to),)
+    popen = subprocess.Popen
+
+    def delay_writer(command, *args, **kwargs):
+        if len(command) > 4 and '_writer_main(sys.argv[2])' in command[4]:
+            command = [*command[:4], 'import time; time.sleep(3); ' + command[4], *command[5:]]
+        return popen(command, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(subprocess, 'Popen', delay_writer)
+        timed_out = execute(workspace, Script([Batch((obs(),), checked)]), P)
+    with support._guard(workspace/support.DIRECTORY):
+        failed = execute(workspace, Script([Batch((obs(),), checked)]), P)
+        exported_while_locked = support.export_bytes(workspace)
+
+    with DesktopSession(workspace) as session:
+        for result, reason, outcome in ((timed_out, 'timeout', 'inserted'), (failed, 'writer_error', 'no_change')):
+            assert result.status == 'success' and result.checked == checked
+            assert result.technical_journal_saved is False and result.technical_journal_failure == reason
+            saved = session.store.get_run(result.run_id)
+            assert saved.status == 'succeeded' and receipt(saved)['counts'] == {outcome: 1}
+            observation, = session.store.list_run_observations(result.run_id)
+            assert observation.result == outcome
+    assert 'Истекло время записи' in journal_warning(timed_out)
+    assert 'Ошибка процесса записи' in journal_warning(failed)
+
+    with ZipFile(BytesIO(exported_while_locked)) as archive:
+        assert archive.read('operations.jsonl') == b''
+        first, second = json.loads(archive.read('journal-write-failures.json'))['records']
+    assert first['run_id'] == timed_out.run_id and first['reason'] == 'timeout' and first['duration_ms'] >= 1950
+    assert second['run_id'] == failed.run_id and second['reason'] == 'writer_error'
+    assert second['exit_code'] == 1 and second['errno'] > 0
+    assert len(list((workspace/support.WRITE_FAILURES).glob('*.json'))) == 2
+    assert all(row.get('run_id') not in (timed_out.run_id, failed.run_id) for row in support.read(workspace)[0])
+
+
+def test_write_failure_export_survives_refused_journal_and_invalid_fallback(tmp_path, monkeypatch):
+    from max_logistics_collector.private_files import private_directory
+
+    workspace = tmp_path/'saved'
+    private_directory(workspace)
+    support._save_write_failure(workspace, RefreshResult('error', P, run_id=12), 'timeout', 2000, {})
+    fallback = workspace/support.WRITE_FAILURES
+    (fallback/('9'*20+'-'+'0'*32+'.json')).write_text(json.dumps(
+        dict(time='0001-01-01T00:00:00+01:00', reason='writer_error', run_id=13, duration_ms=1)),
+        encoding='utf-8')
+
+    real_safe_path = support._safe_path
+
+    def refuse_primary(path):
+        if Path(path) == workspace/support.DIRECTORY:
+            raise ValueError('journal_link_refused')
+        return real_safe_path(path)
+
+    monkeypatch.setattr(support, '_safe_path', refuse_primary)
+    with ZipFile(BytesIO(support.export_bytes(workspace))) as archive:
+        assert json.loads(archive.read('metadata.json'))['unavailable_slots'] == ['journal_unavailable']
+        only, = json.loads(archive.read('journal-write-failures.json'))['records']
+        assert (only['run_id'], only['reason']) == (12, 'timeout')
+
+
 def test_native_about_button_exports_synthetic_workspace(tmp_path,monkeypatch):
     from PySide6.QtWidgets import QApplication,QDialog,QFileDialog,QMessageBox,QPushButton
     from PySide6.QtTest import QTest

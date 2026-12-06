@@ -2,6 +2,7 @@
 from .observer import ZONE
 
 from ..message_refresh import UPPER_BOUNDARY_UNCONFIRMED
+from ..refresh_presentation import journal_warning
 
 REASONS = {
     'network_page_origin_unconfirmed':'Не подтверждён адрес веб-клиента MAX.',
@@ -80,7 +81,7 @@ def show_result(result, *, saved=True):
                 lines.append(f'{label}: {counts[key]}')
     journal_failed=result.technical_journal_saved is False
     if journal_failed:
-        lines.append('Не удалось сохранить технический журнал.')
+        lines.append(journal_warning(result))
     return '\n'.join(lines), not saved or journal_failed or not (normal or cancelled), not normal or journal_failed
 
 

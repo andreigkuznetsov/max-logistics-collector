@@ -13,7 +13,7 @@ import os
 import stat
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from .support_details import project, failure_context
+from .support_details import EXCEPTIONS, enum, failure_context, natural, project
 
 SLOTS = 8
 SLOT_BYTES = 128 * 1024
@@ -31,6 +31,15 @@ NETWORK_COUNTERS = {'pages', 'scrolls', 'keys', 'stored', 'quarantined', 'unveri
                     'upper_witness_registered', 'upper_update_code', 'upper_socket_closed', 'upper_relogged',
                     'upper_id_matches', 'upper_time_matches', 'upper_chat_reply_confirmed', 'upper_chat_reply_conflict', 'upper_chat_reply_limit'}
 RECORD_BYTES = 32 * 1024
+WRITE_FAILURES = 'technical-journal-write-failures'
+WRITE_FAILURE_REASONS = frozenset(('timeout', 'writer_error'))
+WRITE_ERROR_CODES = frozenset((
+    'invalid_journal_record', 'invalid_journal_time', 'journal_link_refused', 'journal_lock_refused',
+    'journal_owner_refused', 'journal_generation_refused', 'journal_owner_changed', 'journal_file_refused',
+    'journal_history_missing', 'journal_identity_changed', 'technical_record_too_large',
+))
+WRITE_FAILURE_BYTES = 1024
+WRITE_FAILURE_EXPORT_LIMIT = 16
 
 
 def _safe_path(path):
@@ -239,13 +248,13 @@ def _append_value(workspace, record):
 
 
 def read(workspace):
-    root = _safe_path(Path(workspace) / DIRECTORY)
     records, missing = [], []
     generations = {}
     with LOCK:
-        if not root.exists():
-            return [], []
         try:
+            root = _safe_path(Path(workspace) / DIRECTORY)
+            if not root.exists():
+                return [], []
             with _guard(root):
                 owner, owner_generation = _owner(root)
                 for index in range(SLOTS):
@@ -268,6 +277,84 @@ def read(workspace):
             return [], ['journal_unavailable']
     missing = sorted(set(missing))
     return [row for _, row in sorted(records, key=lambda pair: (pair[0], pair[1]['time']))], missing
+
+
+def _writer_error(error):
+    return _write_error_fields(dict(error_type=type(error).__name__,
+                                    error_code=error.args[0] if error.args else None,
+                                    errno=getattr(error, 'errno', None),
+                                    winerror=getattr(error, 'winerror', None)))
+
+
+def _write_error_fields(value):
+    fields = {}
+    kind = enum(value.get('error_type'), EXCEPTIONS)
+    if kind is not None:
+        fields['error_type'] = kind
+    code = enum(value.get('error_code'), WRITE_ERROR_CODES)
+    if code is not None:
+        fields['error_code'] = code
+    for name in ('errno', 'winerror', 'exit_code'):
+        code = natural(value.get(name), signed=True)
+        if code is not None:
+            fields[name] = code
+    return fields
+
+
+def _save_write_failure(workspace, result, reason, duration_ms, details):
+    from time import time_ns
+    from .private_files import private_directory
+
+    # The fallback must not acquire the main journal's lock or reuse its slots.
+    try:
+        root = _safe_path(Path(workspace) / WRITE_FAILURES)
+        private_directory(root)
+        record = dict(time=datetime.now(UTC).isoformat(), run_id=natural(result.run_id),
+                      reason=reason, duration_ms=duration_ms, **details)
+        name = f'{time_ns():020d}-{uuid4().hex}.json'
+        with (root / name).open('xb') as stream:
+            stream.write(json.dumps(record, ensure_ascii=True).encode('ascii') + b'\n')
+    except (OSError, ValueError, RuntimeError):
+        # The UI can still display the cause if this directory is also unwritable.
+        pass
+
+
+def _read_write_failures(workspace):
+    from heapq import nlargest
+    import re
+
+    try:
+        root = _safe_path(Path(workspace) / WRITE_FAILURES)
+        names = nlargest(WRITE_FAILURE_EXPORT_LIMIT, (
+            path for path in root.iterdir()
+            if re.fullmatch(r'[0-9]{20}-[0-9a-f]{32}\.json', path.name)
+        ))
+    except (OSError, ValueError):
+        return []
+    records = []
+    for path in reversed(names):
+        try:
+            path = _safe_path(path)
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > WRITE_FAILURE_BYTES:
+                continue
+            with path.open('rb') as stream:
+                data = stream.read(WRITE_FAILURE_BYTES + 1)
+            if len(data) > WRITE_FAILURE_BYTES:
+                continue
+            value = json.loads(data)
+            if not isinstance(value, dict):
+                continue
+            reason = enum(value.get('reason'), WRITE_FAILURE_REASONS)
+            duration = natural(value.get('duration_ms'))
+            instant = datetime.fromisoformat(value['time'])
+            if reason is None or duration is None or instant.utcoffset() is None:
+                continue
+            records.append(dict(time=instant.astimezone(UTC).isoformat(), run_id=natural(value.get('run_id')),
+                                reason=reason, duration_ms=duration, **_write_error_fields(value)))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            continue
+    return records
 
 
 def saved_update_log():
@@ -316,6 +403,7 @@ def export_bytes(workspace, *, identity=None):
     identity = identity if identity is not None else load_identity()
     records, missing = read(workspace)
     updates = saved_update_log()
+    write_failures = _read_write_failures(workspace)
     # Only validated build identifiers, never arbitrary manifest strings.
     import re
     def public(value, pattern):
@@ -334,6 +422,8 @@ def export_bytes(workspace, *, identity=None):
         archive.writestr('metadata.json', json.dumps(metadata, indent=2))
         if updates:
             archive.writestr('update-log.json', json.dumps({'format': 1, 'records': updates}, indent=2))
+        if write_failures:
+            archive.writestr('journal-write-failures.json', json.dumps({'format': 1, 'records': write_failures}, indent=2))
         archive.writestr('operations.jsonl', ''.join(json.dumps(row, ensure_ascii=True) + '\n' for row in records))
         archive.writestr('README.txt', 'Technical support export. No messages, DB, DOM, screenshots, media, profiles or credentials.\nPaths use <DATA>; no user name or absolute path is exported.\nMissing/expired journal material does not prove collection success or coverage.\n')
     return stream.getvalue()
@@ -350,36 +440,80 @@ def save(workspace, destination, *, identity=None):
 
 
 
-def append_bounded(workspace, result, *, timeout=2, attempts=None, ui_offset='+03:00', source_mode=None):
-    """Isolated writer does not reexecute the GUI host's __main__ on Windows."""
+def _writer_main(workspace):
+    """Send only an allowlisted error packet from the child process."""
+    import sys
+
+    try:
+        _append_value(workspace, json.loads(sys.stdin.buffer.read(RECORD_BYTES)))
+    except Exception as error:
+        print(json.dumps(_writer_error(error), ensure_ascii=True), flush=True)
+        return 1
+    return 0
+
+
+def _stop_writer(process):
+    import subprocess
+
+    try:
+        process.kill()
+        process.communicate(timeout=1)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return _writer_error(error)
+    return {}
+
+
+def append_bounded(workspace, result, *, timeout=2, attempts=None, ui_offset='+03:00', source_mode=None,
+                   on_failure=None):
+    """Run the primary writer within its budget and record failures separately."""
     import subprocess
     import sys
     import time
-    deadline = time.monotonic() + timeout
-    payload = json.dumps(_result_record(result, attempts, ui_offset=ui_offset, source_mode=source_mode),
-                         ensure_ascii=True,
-                         separators=(',', ':')).encode('ascii')
-    if len(payload) > RECORD_BYTES:
-        raise ValueError('technical_record_too_large')
-    bootstrap = ('import sys,json; sys.path.insert(0,sys.argv[1]); '
-                 'from max_logistics_collector.support_export import _append_value; '
-                 f'_append_value(sys.argv[2],json.loads(sys.stdin.buffer.read({RECORD_BYTES})))')
-    process = subprocess.Popen([sys.executable, '-I', '-B', '-c', bootstrap,
-                                str(Path(__file__).resolve().parent.parent), str(workspace)],
-                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL,
-                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+    started = time.monotonic()
+    process = None
+    reason = 'writer_error'
     try:
-        try:
-            process.communicate(payload, timeout=max(0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            process.kill()
+        payload = json.dumps(_result_record(result, attempts, ui_offset=ui_offset, source_mode=source_mode),
+                             ensure_ascii=True, separators=(',', ':')).encode('ascii')
+        if len(payload) > RECORD_BYTES:
+            raise ValueError('technical_record_too_large')
+        bootstrap = ('import sys; sys.path.insert(0,sys.argv[1]); '
+                     'from max_logistics_collector.support_export import _writer_main; '
+                     'sys.exit(_writer_main(sys.argv[2]))')
+        process = subprocess.Popen([sys.executable, '-I', '-B', '-c', bootstrap,
+                                    str(Path(__file__).resolve().parent.parent), str(workspace)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        output, _ = process.communicate(payload, timeout=max(0, started + timeout - time.monotonic()))
+        if process.returncode == 0:
+            return True
+        details = {}
+        if output and len(output) <= WRITE_FAILURE_BYTES:
             try:
-                process.communicate(timeout=1)
-            except subprocess.TimeoutExpired:
-                raise RuntimeError('technical_writer_not_reaped') from None
-            return False
-        return process.returncode == 0
+                packet = json.loads(output)
+                if isinstance(packet, dict):
+                    details.update(_write_error_fields(packet))
+            except (ValueError, RecursionError):
+                pass
+        details['exit_code'] = process.returncode
+    except subprocess.TimeoutExpired:
+        reason = 'timeout'
+        details = _stop_writer(process) if process is not None else {}
+    except Exception as error:
+        details = _writer_error(error)
+        if process is not None and process.poll() is None:
+            _stop_writer(process)
     finally:
-        if process.stdin is not None:
-            process.stdin.close()
+        if process is not None:
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+    duration_ms = round((time.monotonic() - started) * 1000)
+    _save_write_failure(workspace, result, reason, duration_ms, details)
+    if on_failure is not None:
+        on_failure(reason)
+    return False
