@@ -44,13 +44,21 @@ def stop_text(result):
     }.get(result.stop_reason,'Не удалось подтвердить завершение чтения.')
 
 
+def journal_warning(result):
+    reason = result.technical_journal_failure
+    return {
+        'timeout': 'Не удалось сохранить технический журнал. Истекло время записи.',
+        'writer_error': 'Не удалось сохранить технический журнал. Ошибка процесса записи.',
+    }.get(reason, 'Не удалось сохранить технический журнал.')
+
+
 def technical_lines(result):
     lines=[]
     if result.stop_reason:lines.append('Код остановки: '+result.stop_reason)
     if result.source_notice and not any(result.source_notice in e for e in result.errors):lines.append(result.source_notice)
     lines.extend(result.errors)
     if result.checked:lines.append('Подтверждённые непрерывные участки: '+'; '.join(date_text(p) for p in result.checked))
-    if result.technical_journal_saved is False:lines.append('Технический журнал не сохранён; ZIP может не содержать эту операцию.')
+    if result.technical_journal_saved is False:lines.append(journal_warning(result))
     if result.diagnostics_saved is False:lines.append('Сохранение диагностических материалов не подтверждено.')
     elif result.diagnostics_saved:lines.append('Диагностические материалы операции сохранены.')
     return list(dict.fromkeys(lines))
