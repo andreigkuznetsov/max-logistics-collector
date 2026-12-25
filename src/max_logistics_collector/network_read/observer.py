@@ -701,7 +701,11 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=None,step
         admitted = False
         try:
             reason = browse(ctx)
-            admitted = not (reason or net.fault or net.origin_fault or cancel.is_set())
+            # При ошибке стыка уже подтверждённые порции остаются доступны.
+            # Спорные сообщения исключает источник по quarantined_ids.
+            safe_partial = net.fault in (None, 'network_overlap_conflict', 'network_no_progress',
+                                         'network_equal_time_boundary', 'network_boundary_unconfirmed')
+            admitted = safe_partial and not (reason or net.origin_fault or cancel.is_set())
             return reason
         finally:
             if not admitted:

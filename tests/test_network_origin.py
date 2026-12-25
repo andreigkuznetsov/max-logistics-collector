@@ -302,7 +302,8 @@ def test_only_configured_chat_link_is_allowed(url, monkeypatch):
 
 
 @pytest.mark.parametrize('case', ['ready', 'other_url', 'other_request', 'other_response',
-                                  'redirect_after_history', 'missing_history', 'http_error'])
+                                  'redirect_after_history', 'missing_history', 'http_error',
+                                  'overlap', 'late_mismatch'])
 def test_direct_navigation_with_identical_title(monkeypatch, case):
     from contextlib import nullcontext
     from playwright import sync_api
@@ -318,16 +319,18 @@ def test_direct_navigation_with_identical_title(monkeypatch, case):
     url = 'https://web.max.ru/-42'
     visited = []
     cancel = Event()
+    socket = Events()
+    socket.url = 'wss://api.oneme.ru/websocket'
 
     def goto(address, **kwargs):
         visited.append(address)
         page.navigate('https://web.max.ru/-43' if case == 'other_url' else address)
-        socket = Events()
-        socket.url = 'wss://api.oneme.ru/websocket'
         page.emit('websocket', socket)
         if case != 'missing_history':
             chat = -43 if case == 'other_request' else -42
             rows = [dict(id=23, time=observer.START_MS+1000, sender=11, text='synthetic', attaches=[])]
+            if case in ('overlap', 'late_mismatch'):
+                rows.append(dict(rows[0], id=24, time=observer.START_MS+2000))
             socket.emit('framesent', packet(49, 1, {'chatId': chat, 'from': observer.END_MS}))
             socket.emit('framereceived', packet(49, 1, {
                 'chatId': -43 if case == 'other_response' else chat, 'messages': rows}))
@@ -344,13 +347,25 @@ def test_direct_navigation_with_identical_title(monkeypatch, case):
     page.locator = locator
     clock = [0]
     monkeypatch.setattr(observer, 'time', SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 0))
-    page.wait_for_timeout = lambda ms: clock.__setitem__(0, clock[0] + ms/1000)
-    pages, fault, *_ = observer.watch(Path(), Path(), '-42', 'Synthetic', cancel, lambda _: None,
+    def wait(ms):
+        clock[0] += ms/1000
+        if ms == 600 and case in ('overlap', 'late_mismatch'):
+            socket.emit('framesent', packet(49, 2, {'chatId': -42, 'from': observer.START_MS+1000}))
+            changed = dict(id=23, time=observer.START_MS+1000, sender=11, text='changed', attaches=[])
+            socket.emit('framereceived', packet(49, 2, {
+                'chatId': -43 if case == 'late_mismatch' else -42, 'messages': [changed]}))
+
+    page.wait_for_timeout = wait
+    pages, fault, _, issues, _ = observer.watch(Path(), Path(), '-42', 'Synthetic', cancel, lambda _: None,
                                      url=url, step_limit=0)
     assert visited == [url]
-    if case == 'ready':
+    if case == 'overlap':
+        assert fault == 'network_overlap_conflict'
+        assert issues.quarantined_ids == {23}
+        assert [m.mid for m in pages[0] if m.mid not in issues.quarantined_ids] == [24]
+    elif case == 'ready':
         assert len(pages) == 1 and fault == 'network_upper_boundary_not_observed'
     else:
         assert not pages
-        assert fault == ('network_response_chat_mismatch' if case == 'other_response'
+        assert fault == ('network_response_chat_mismatch' if case in ('other_response', 'late_mismatch')
                          else 'network_chat_not_confirmed')
