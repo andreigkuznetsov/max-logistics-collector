@@ -17,6 +17,8 @@ def pack(value):
         return bytes([0x90+len(value)])+b''.join(map(pack,value))
     if isinstance(value,str):
         return bytes([0xa0+len(value)])+value.encode()
+    if value < 0:
+        return b'\xd3'+value.to_bytes(8,'big',signed=True)
     return b'\xcf'+value.to_bytes(8,'big')
 
 

@@ -284,10 +284,13 @@ class PassiveFrames:
         self.chat_metadata_limited=set()
         self.cache_error=False
         self.origin_fault = None
+        self.expected_url = None
 
     def confirm_page(self, url, trusted_page):
         if trusted_page is None or origin(url, 'https') != trusted_page:
             self.origin_fault = self.origin_fault or 'network_page_origin_unconfirmed'
+        elif self.expected_url is not None and url != self.expected_url:
+            self.origin_fault = self.origin_fault or 'network_chat_not_confirmed'
         return self.origin_fault is None
 
     def attach(self, page, trusted_page, trusted_wss):
@@ -577,10 +580,15 @@ def history_ready(page, headings, title, confirmed):
     return confirmed() and titles == [title] and page.locator(TIMELINE).count() == 1 and confirmed()
 
 
-def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step_limit=MAX_STEPS,
+def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=None,step_limit=MAX_STEPS,
           trusted_page=origin(HOST, 'https'), trusted_wss=TRUSTED_WSS_ORIGINS):
     if not trusted_wss:
         return (), 'network_wss_origin_unconfigured', 0
+    if not url or not trusted_page or origin(url, 'https') != trusted_page:
+        return (), 'network_page_origin_unconfirmed', 0
+    # Поддерживается только проверенный прямой адрес чата, без ссылки на сообщение.
+    if not re.fullmatch(r'-?[0-9]+', str(chat)) or urlsplit(url).path != '/' + str(chat) or '?' in url or '#' in url:
+        return (), 'network_chat_not_confirmed', 0
     from playwright.sync_api import sync_playwright
     from max_logistics_collector.private_diagnostics import _AUTH_UI_JS
     import os
@@ -588,6 +596,7 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
     bounds={} if period is None else {'start_ms':period.requested_from.timestamp()*1000,
                                       'end_ms':period.requested_to.timestamp()*1000}
     net=PassiveFrames(chat,**bounds)
+    net.expected_url=url
     started=time.monotonic()
     deadline=started+LIMIT
 
@@ -595,41 +604,35 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
         page=ctx.pages[0] if ctx.pages else ctx.new_page()
         net.attach(page, trusted_page, trusted_wss)
         page.set_default_timeout(2100)
-        page.goto(url,wait_until='domcontentloaded',timeout=14000)
+        # Первый запрос истории может прийти до DOMContentLoaded.
+        net.active=True
+        response=page.goto(url,wait_until='domcontentloaded',timeout=14000)
+        if response is not None and not response.ok:
+            return 'network_chat_not_confirmed'
         def confirmed():
             return net.confirm_page(page.url, trusted_page)
 
         if not confirmed():
             return net.origin_fault
-        rows=page.locator('.scrollListScrollable button.cell:has(h3.title)')
         headings=page.locator('span.title .name .text,span.title .name > .text')
         def target():
             return history_ready(page, headings, title, confirmed)
 
         def authorization_required():
             return confirmed() and page.evaluate(_AUTH_UI_JS)
-        net.active=target()
-        chosen=net.active
-        while not net.origin_fault and not cancel.is_set() and time.monotonic()<deadline-15 and not target():
+        while not cancel.is_set() and time.monotonic()<deadline-15:
+            if net.origin_fault or net.fault:
+                return net.origin_fault or net.fault
             if authorization_required():
                 return 'authorization_required'
-            if not confirmed():
-                return net.origin_fault
-            exact=[i for i,x in enumerate(rows.locator('h3.title').all_inner_texts()) if x==title]
-            if len(exact)==1 and not chosen:
-                row=rows.nth(exact[0])
-                if (row.is_visible() and confirmed() and row.locator('h3.title').inner_text()==title
-                        and not cancel.is_set() and time.monotonic()<deadline-15 and confirmed()):
-                    net.active=True
-                    row.click()
-                    chosen=True
-            if net.origin_fault:
-                return net.origin_fault
+            if target() and net.pages:
+                break
+            pending=[entry for entry in net.pending.values() if entry[0]==net.chat]
+            if pending and time.monotonic()-min(entry[2] for entry in pending)>=15:
+                return 'network_request_unanswered'
             page.wait_for_timeout(300)
-        if net.origin_fault or cancel.is_set():
-            return net.origin_fault
-        if not target() or not net.active:
-            return 'network_chat_not_confirmed'
+        else:
+            return net.origin_fault or net.fault or 'network_chat_not_confirmed'
         # Let the initial request settle before asking the UI for older history.
         page.wait_for_timeout(600)
         while not net.origin_fault and not cancel.is_set() and time.monotonic()<deadline and not net.fault:
@@ -692,12 +695,28 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
             return 'authorization_required' if authorization_required() else 'network_chat_lost'
         return None
 
+    def verified_browse(ctx):
+        # Ранние кадры остаются предварительными до проверки страницы и чата.
+        # Даже при исключении не отдаём их в обработчик частичных результатов.
+        admitted = False
+        try:
+            reason = browse(ctx)
+            # При ошибке стыка уже подтверждённые порции остаются доступны.
+            # Спорные сообщения исключает источник по quarantined_ids.
+            safe_partial = net.fault in (None, 'network_overlap_conflict', 'network_no_progress',
+                                         'network_equal_time_boundary', 'network_boundary_unconfirmed')
+            admitted = safe_partial and not (reason or net.origin_fault or cancel.is_set())
+            return reason
+        finally:
+            if not admitted:
+                net.pages.clear()
+
     outcome=None
     try:
         with sync_playwright() as p:
             context=p.chromium.launch_persistent_context(str(profile),channel='chromium',
                 headless=True,accept_downloads=False,timeout=15000,viewport={'width':1440,'height':1030})
-            outcome=close_context(net,context,browse)
+            outcome=close_context(net,context,verified_browse)
     except Exception as error:
         if outcome is None:
             issues=BrowserFailures(error,quarantined_ids=net.quarantined_ids)

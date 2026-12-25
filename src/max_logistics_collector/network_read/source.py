@@ -220,14 +220,15 @@ class NetworkSource(PassiveSource):
                 if profile.is_symlink() or profile.is_junction() or profile.resolve(strict=True)!=profile.absolute():
                     raise ValueError('network_profile_path_refused')
                 check_private(profile)
-                return watch(self.runtime, profile, scope.chat_id, cfg['chat_title'], cancel, progress, period=period)
+                return watch(self.runtime, profile, scope.chat_id, cfg['chat_title'], cancel, progress,
+                             period=period, url=cfg['chat_url'])
 
         super().__init__(workspace, config['chat_id'], collect, selectable=True)
 
     def prepare_with_history(self, period, cancel, progress, get_message, *, storage_identity):
         self.details = None
         outcome = self.collect(period, cancel, progress)
-        if outcome[1] in ORIGIN_REFUSALS:
+        if outcome[1] in (ORIGIN_REFUSALS | {'network_chat_not_confirmed', 'network_response_chat_mismatch'}):
             issues = outcome[3] if len(outcome) > 3 else ()
             raise network_failure(outcome[1], getattr(issues, 'primary', None), getattr(issues, 'cleanup', issues))
         return self.open_with_history(period, cancel, progress, get_message,

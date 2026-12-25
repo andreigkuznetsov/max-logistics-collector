@@ -45,7 +45,7 @@ class Context:
 
 CLIENT = ('client.invalid', 443)
 TRANSPORT = frozenset({('history.invalid', 9443)})
-CLIENT_URL = 'https://client.invalid/messages'
+CLIENT_URL = 'https://client.invalid/42'
 SOCKET_URL = 'wss://history.invalid:9443/ws'
 
 
@@ -135,14 +135,21 @@ def test_empty_transport_policy_stops_without_browser(monkeypatch):
                           trusted_wss=frozenset()) == ((), 'network_wss_origin_unconfigured', 0)
 
 
-@pytest.mark.parametrize('action', ['click', 'wheel'])
+@pytest.mark.parametrize('action', ['heading', 'wheel'])
 def test_late_redirect_prevents_browser_input(monkeypatch, action):
     from contextlib import nullcontext
     from playwright import sync_api
 
     inputs = []
     page = Page(CLIENT_URL)
-    page.goto = lambda *_args, **_kwargs: page.navigate(CLIENT_URL)
+    def goto(url, **kwargs):
+        page.navigate(url)
+        socket = Events()
+        socket.url = SOCKET_URL
+        page.emit('websocket', socket)
+        history(socket)
+
+    page.goto = goto
     page.set_default_timeout = lambda _: None
     page.wait_for_timeout = lambda _: None
     page.evaluate = lambda _expression: False
@@ -151,17 +158,19 @@ def test_late_redirect_prevents_browser_input(monkeypatch, action):
         page.navigate('https://redirect.invalid/')
         return True
 
-    row = SimpleNamespace(is_visible=navigate_away, click=lambda: inputs.append('click'),
-                          locator=lambda _: SimpleNamespace(inner_text=lambda: 'Synthetic'))
-    rows = SimpleNamespace(locator=lambda _: SimpleNamespace(all_inner_texts=lambda: ['Synthetic']),
-                           nth=lambda _: row)
-    headings = SimpleNamespace(all_inner_texts=lambda: ['Synthetic'] if action == 'wheel' else [])
+    def titles():
+        if action == 'heading':
+            navigate_away()
+        return ['Synthetic']
+
+    headings = SimpleNamespace(all_inner_texts=titles)
     timeline = SimpleNamespace(count=lambda: 1, bounding_box=lambda: dict(x=0, y=0, width=30, height=30))
 
     def locator(query):
         if query == observer.TIMELINE:
             return timeline
-        return rows if query.startswith('.scrollListScrollable') else headings
+        assert 'h3.title' not in query
+        return headings
 
     page.locator = locator
     page.mouse = SimpleNamespace(move=lambda *_: navigate_away(), wheel=lambda *_: inputs.append('wheel'))
@@ -200,7 +209,7 @@ def test_default_wss_policy_before_sqlite(tmp_path, monkeypatch, socket_url, acc
     socket.url = socket_url
 
     def goto(url, **_options):
-        assert url == 'https://web.max.ru'
+        assert url == 'https://web.max.ru/42'
         page.navigate(url)
 
     delivered = False
@@ -222,6 +231,7 @@ def test_default_wss_policy_before_sqlite(tmp_path, monkeypatch, socket_url, acc
     page.goto = goto
     page.set_default_timeout = lambda _: None
     page.wait_for_timeout = deliver
+    page.evaluate = lambda _: False
     page.locator = lambda _: SimpleNamespace(all_inner_texts=lambda: ['Synthetic'], count=lambda: 1)
     context = Context()
     context.pages = [page]
@@ -230,7 +240,8 @@ def test_default_wss_policy_before_sqlite(tmp_path, monkeypatch, socket_url, acc
     monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH', 'synthetic')
 
     def collect(period, cancel, progress):
-        return observer.watch(tmp_path, tmp_path, '42', 'Synthetic', cancel, progress, period=period)
+        return observer.watch(tmp_path, tmp_path, '42', 'Synthetic', cancel, progress, period=period,
+                              url='https://web.max.ru/42')
 
     source = object.__new__(NetworkSource)
     PassiveSource.__init__(source, workspace, '42', collect, selectable=True)
@@ -278,3 +289,83 @@ def test_network_support_zip_identifies_source_and_stop(tmp_path, fault, status,
     assert (row['source_mode'], row['status'], row['stop_stage'], row['stop_reason']) == (
         'max_network', status, stage, reason)
     assert row['confirmed_bounds'] == [] and row['checked_intervals'] == 0
+
+
+@pytest.mark.parametrize('url', [None, 'https://web.max.ru/', 'https://web.max.ru/43',
+                                 'https://web.max.ru/42/123', 'https://web.max.ru/42?message=1',
+                                 'https://web.max.ru.invalid/42'])
+def test_only_configured_chat_link_is_allowed(url, monkeypatch):
+    from playwright import sync_api
+    monkeypatch.setattr(sync_api, 'sync_playwright', lambda: pytest.fail('unexpected browser launch'))
+    pages, reason, _ = observer.watch(Path(), Path(), '42', 'Synthetic', Event(), lambda _: None, url=url)
+    assert not pages and reason in {'network_chat_not_confirmed', 'network_page_origin_unconfirmed'}
+
+
+@pytest.mark.parametrize('case', ['ready', 'other_url', 'other_request', 'other_response',
+                                  'redirect_after_history', 'missing_history', 'http_error',
+                                  'overlap', 'late_mismatch'])
+def test_direct_navigation_with_identical_title(monkeypatch, case):
+    from contextlib import nullcontext
+    from playwright import sync_api
+
+    page = Page('about:blank')
+    page.set_default_timeout = lambda _: None
+    page.evaluate = lambda _: False
+    context = Context()
+    context.pages = [page]
+    engine = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *_a, **_k: context))
+    monkeypatch.setattr(sync_api, 'sync_playwright', lambda: nullcontext(engine))
+    monkeypatch.setenv('PLAYWRIGHT_BROWSERS_PATH', 'synthetic')
+    url = 'https://web.max.ru/-42'
+    visited = []
+    cancel = Event()
+    socket = Events()
+    socket.url = 'wss://api.oneme.ru/websocket'
+
+    def goto(address, **kwargs):
+        visited.append(address)
+        page.navigate('https://web.max.ru/-43' if case == 'other_url' else address)
+        page.emit('websocket', socket)
+        if case != 'missing_history':
+            chat = -43 if case == 'other_request' else -42
+            rows = [dict(id=23, time=observer.START_MS+1000, sender=11, text='synthetic', attaches=[])]
+            if case in ('overlap', 'late_mismatch'):
+                rows.append(dict(rows[0], id=24, time=observer.START_MS+2000))
+            socket.emit('framesent', packet(49, 1, {'chatId': chat, 'from': observer.END_MS}))
+            socket.emit('framereceived', packet(49, 1, {
+                'chatId': -43 if case == 'other_response' else chat, 'messages': rows}))
+        if case == 'redirect_after_history':
+            page.navigate('https://web.max.ru/-43')
+            page.navigate(address)
+        return SimpleNamespace(ok=case != 'http_error')
+
+    def locator(query):
+        assert query == observer.TIMELINE or query.startswith('span.title')
+        return SimpleNamespace(count=lambda: 1, all_inner_texts=lambda: ['Synthetic'])
+
+    page.goto = goto
+    page.locator = locator
+    clock = [0]
+    monkeypatch.setattr(observer, 'time', SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 0))
+    def wait(ms):
+        clock[0] += ms/1000
+        if ms == 600 and case in ('overlap', 'late_mismatch'):
+            socket.emit('framesent', packet(49, 2, {'chatId': -42, 'from': observer.START_MS+1000}))
+            changed = dict(id=23, time=observer.START_MS+1000, sender=11, text='changed', attaches=[])
+            socket.emit('framereceived', packet(49, 2, {
+                'chatId': -43 if case == 'late_mismatch' else -42, 'messages': [changed]}))
+
+    page.wait_for_timeout = wait
+    pages, fault, _, issues, _ = observer.watch(Path(), Path(), '-42', 'Synthetic', cancel, lambda _: None,
+                                     url=url, step_limit=0)
+    assert visited == [url]
+    if case == 'overlap':
+        assert fault == 'network_overlap_conflict'
+        assert issues.quarantined_ids == {23}
+        assert [m.mid for m in pages[0] if m.mid not in issues.quarantined_ids] == [24]
+    elif case == 'ready':
+        assert len(pages) == 1 and fault == 'network_upper_boundary_not_observed'
+    else:
+        assert not pages
+        assert fault == ('network_response_chat_mismatch' if case in ('other_response', 'late_mismatch')
+                         else 'network_chat_not_confirmed')
