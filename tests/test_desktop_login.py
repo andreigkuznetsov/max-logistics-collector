@@ -310,3 +310,41 @@ def test_failed_admission_never_opens_browser_releases_gate_after_reap(tmp_path,
     monkeypatch.setattr(login,'login_settings',lambda workspace:(tmp_path,{},None))
     with pytest.raises(OSError):login.LoginProcess(tmp_path,worker=cooperative)
     with session_gate(profile_dir=tmp_path,timeout=0):pass
+
+
+@pytest.mark.parametrize('state', [
+    'ready', 'loading', 'wrong_title', 'sidebar', 'unrelated', 'duplicate', 'hidden', 'two_titles',
+])
+def test_window_history_in_login_and_network(page, state):
+    from max_logistics_collector.chat_history_dom import LEGACY_TIMELINE
+    from max_logistics_collector.network_read import observer
+
+    fixture = Path(__file__).parent / 'fixtures/max_window_history.html'
+    page.set_content(fixture.read_text(encoding='utf8'))
+    selector = 'span.title .name .text'
+    headings = page.locator(selector)
+    viewport = page.locator('.windowChatScrollListScrollable')
+    assert page.locator(LEGACY_TIMELINE).count() == 0
+    if state == 'loading':
+        page.locator('.messageWrapper').evaluate('e => e.remove()')
+    elif state == 'wrong_title':
+        headings.evaluate("e => e.textContent = 'Other'")
+    elif state == 'sidebar':
+        viewport.evaluate("e => document.querySelector('aside').append(e)")
+    elif state == 'unrelated':
+        viewport.evaluate("e => e.className = 'scrollable'")
+    elif state == 'duplicate':
+        viewport.evaluate('e => e.after(e.cloneNode(true))')
+    elif state == 'hidden':
+        viewport.evaluate('e => e.hidden = true')
+    elif state == 'two_titles':
+        headings.evaluate("e => {const n=e.cloneNode(true); n.textContent='Other'; e.after(n)}")
+
+    contract = SimpleNamespace(chat_title=selector, timeline=LEGACY_TIMELINE)
+    assert observer.history_ready(page, headings, 'Target', lambda: True) == (state == 'ready')
+    if state == 'ready':
+        login.confirm_login(page, dict(chat_title='Target'), contract)
+        assert not observer.history_ready(page, headings, 'Target', lambda: False)
+    else:
+        with pytest.raises(login.LoginError):
+            login.confirm_login(page, dict(chat_title='Target'), contract)
