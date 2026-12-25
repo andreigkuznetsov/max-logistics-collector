@@ -36,7 +36,8 @@ def confirm_login(page,cfg,contract):
     validate_chat_url(page.url)
     require_authenticated(page)
     title=page.locator(contract.chat_title).and_(page.locator(':not([data-testid="composer"] *)'))
-    timeline=page.locator(contract.timeline)
+    from .chat_history_dom import login_timeline
+    timeline=page.locator(login_timeline(contract.timeline))
     if (title.count()!=1 or not title.is_visible() or title.inner_text()!=cfg['chat_title']
             or timeline.count()!=1 or not timeline.is_visible()):
         raise LoginError('login_target_chat_unconfirmed')

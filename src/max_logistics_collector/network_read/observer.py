@@ -7,6 +7,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
+from ..chat_history_dom import TIMELINE
 from .wire import Binary, frame, numbers
 from .chain_rules import stitch_states
 from .contact_cache import read_cached_names
@@ -34,7 +35,6 @@ def origin(url, scheme):
         return None
     return None
 
-TIMELINE='.scrollListScrollable:has(.messageWrapper)'
 LIMIT=240
 MAX_STEPS=30
 CONTACT_WINDOW_MS=1250
@@ -570,6 +570,13 @@ def close_context(net, context, run):
     return net.pages, fault, net.steps, issues, details
 
 
+def history_ready(page, headings, title, confirmed):
+    if not confirmed():
+        return False
+    titles = [text.strip() for text in headings.all_inner_texts()]
+    return confirmed() and titles == [title] and page.locator(TIMELINE).count() == 1 and confirmed()
+
+
 def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step_limit=MAX_STEPS,
           trusted_page=origin(HOST, 'https'), trusted_wss=TRUSTED_WSS_ORIGINS):
     if not trusted_wss:
@@ -597,10 +604,7 @@ def watch(runtime,profile,chat,title,cancel,progress,*,period=None,url=HOST,step
         rows=page.locator('.scrollListScrollable button.cell:has(h3.title)')
         headings=page.locator('span.title .name .text,span.title .name > .text')
         def target():
-            if not confirmed():
-                return False
-            titles = [text.strip() for text in headings.all_inner_texts()]
-            return confirmed() and titles.count(title) == 1 and page.locator(TIMELINE).count() == 1 and confirmed()
+            return history_ready(page, headings, title, confirmed)
 
         def authorization_required():
             return confirmed() and page.evaluate(_AUTH_UI_JS)
